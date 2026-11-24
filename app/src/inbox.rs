@@ -186,13 +186,17 @@ pub fn receiver_present() -> bool {
 }
 
 /// A short line for the window: where pages come from, and whether that place
-/// exists right now.
+/// exists right now. A folder that exists but cannot be listed (rights taken
+/// away by a cleanup tool or another account) used to look like an empty queue,
+/// and pages from Word disappeared without a word — so it says so instead.
 pub fn place_line() -> String {
     let dir = port_dir();
-    let state = if dir.is_dir() {
-        "папка приёма на месте"
-    } else {
+    let state = if !dir.is_dir() {
         "папки приёма ещё нет — нужна настройка"
+    } else if std::fs::read_dir(&dir).is_err() {
+        "папка приёма не читается — нажмите «Включить приём заданий»"
+    } else {
+        "папка приёма на месте"
     };
     format!("{} ({state})", dir.display())
 }

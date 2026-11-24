@@ -14,6 +14,7 @@ mod emf;
 mod inbox;
 mod install;
 mod jobs;
+mod lang;
 mod pdf;
 mod pkg;
 mod print;
@@ -2206,12 +2207,11 @@ impl App {
                         ui.add_space(8.0);
                     }
                     ui.label(
-                        RichText::new("НЕКРОМАНТ")
+                        RichText::new(lang::tr("НЕКРОМАНТ"))
                             .size(15.0)
                             .strong()
                             .color(TEXT),
-                    );
-                    ui.add_space(2.0);
+                    );                    ui.add_space(2.0);
                     ui.label(RichText::new("·").size(14.0).color(DIM));
                     ui.add_space(2.0);
                     ui.label(RichText::new("LBP810").size(13.0).color(GREEN));
@@ -2219,7 +2219,7 @@ impl App {
                         let settings = if self.page == Page::Settings { "На главную" } else { "Настройки" };
                         if ui
                             .add(
-                                egui::Button::new(RichText::new(settings).size(12.5).color(TEXT))
+                                egui::Button::new(RichText::new(lang::tr(settings)).size(12.5).color(TEXT))
                                     .fill(CARD2)
                                     .rounding(Rounding::same(9.0))
                                     .min_size(Vec2::new(112.0, 34.0)),
@@ -2249,7 +2249,7 @@ impl App {
                                 Phase::Working => ("идёт настройка", GREEN),
                             }
                         };
-                        pill(ui, label, color);
+                        pill(ui, &lang::tr(label), color);
                     });
                 });
                 ui.painter().hline(
@@ -2267,7 +2267,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
-                        RichText::new("Драйверы уже внутри программы · Canon LBP-810")
+                        RichText::new(lang::tr("Драйверы уже внутри программы · Canon LBP-810"))
                             .size(11.0)
                             .color(DIM),
                     );
@@ -2337,10 +2337,10 @@ impl App {
                 ui.add_space(2.0);
             }
             let (head, sub) = self.headline();
-            ui.label(RichText::new(head).size(22.0).strong().color(TEXT));
+            ui.label(RichText::new(lang::tr(&head)).size(22.0).strong().color(TEXT));
             ui.add_space(1.0);
             ui.set_max_width(520.0);
-            ui.label(RichText::new(sub).size(12.0).color(MUTED));
+            ui.label(RichText::new(lang::tr(&sub)).size(12.0).color(MUTED));
             if self.paper_fault {
                 ui.add_space(5.0);
                 notice(
@@ -2384,7 +2384,7 @@ impl App {
                 };
                 let resp = ui.add_enabled(
                     !self.printing(),
-                    egui::Button::new(RichText::new(label).size(14.5).color(Color32::from_rgb(0x04, 0x14, 0x0b)))
+                    egui::Button::new(RichText::new(lang::tr(&label)).size(14.5).color(Color32::from_rgb(0x04, 0x14, 0x0b)))
                         .fill(GREEN)
                         .rounding(Rounding::same(12.0))
                         .min_size(Vec2::new(240.0, 40.0)),
@@ -2414,7 +2414,7 @@ impl App {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new("Проверить снова").size(11.5).color(MUTED),
+                                    RichText::new(lang::tr("Проверить снова")).size(11.5).color(MUTED),
                                 )
                                 .frame(false),
                             )
@@ -2490,10 +2490,10 @@ impl App {
         ui.horizontal(|ui| {
             let text_width = 4.0 * 86.0;
             ui.add_space(((ui.available_width() - text_width) / 2.0).max(0.0));
-            chip(ui, "Драйвер", if drv { Level::Ok } else { Level::Warn });
-            chip(ui, "Очередь", if has_q { Level::Ok } else { Level::Warn });
-            chip(ui, "Принтер", if port { Level::Ok } else { Level::Warn });
-            chip(ui, "Приём", if intake { Level::Ok } else { Level::Warn });
+            chip(ui, &lang::tr("Драйвер"), if drv { Level::Ok } else { Level::Warn });
+            chip(ui, &lang::tr("Очередь"), if has_q { Level::Ok } else { Level::Warn });
+            chip(ui, &lang::tr("Принтер"), if port { Level::Ok } else { Level::Warn });
+            chip(ui, &lang::tr("Приём"), if intake { Level::Ok } else { Level::Warn });
         });
     }
 
@@ -2640,7 +2640,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     dot(ui, if waiting > 0 { AMBER } else { GREEN }, 3.5);
-                    ui.label(RichText::new("Очередь капсулы").size(12.0).color(MUTED));
+                    ui.label(RichText::new(lang::tr("Очередь капсулы")).size(12.0).color(MUTED));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let right = if waiting > 0 {
                             if self.paper_fault {
@@ -2653,7 +2653,7 @@ impl App {
                                 format!("ждут печати: {waiting}")
                             }
                         } else if self.jobs.is_empty() {
-                            "пусто".to_string()
+                            lang::tr("пусто")
                         } else if self.paper_fault {
                             "сохранено в файл".to_string()
                         } else {
@@ -2682,7 +2682,7 @@ impl App {
                     p.text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        "Перетащите файл в окно — или нажмите, чтобы выбрать",
+                        lang::tr("Перетащите файл в окно — или нажмите, чтобы выбрать"),
                         FontId::proportional(11.5),
                         if resp.hovered() { TEXT } else { MUTED },
                     );
@@ -2799,14 +2799,14 @@ impl App {
                 // explanation is already on the settings page.
                 if ui.ctx().screen_rect().height() >= 700.0 {
                     ui.label(
-                        RichText::new(if self.paper_fault {
+                        RichText::new(lang::tr(if self.paper_fault {
                             "Принтер не берёт бумагу: «В файл» сохраняет лист картинкой, \
                              на устройство ничего не уходит."
                         } else {
                             "Текст и картинки капсула печатает сама, прямо в принтер. \
                              Документы Word верстает Word, а её готовую страницу приносит \
                              приём «Некромант»."
-                        })
+                        }))
                         .size(10.0)
                         .color(DIM),
                     );
@@ -2835,22 +2835,47 @@ impl App {
 
     fn settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.add_space(4.0);
-        ui.label(RichText::new("Настройки").size(24.0).strong().color(TEXT));
+        ui.label(RichText::new(lang::tr("Настройки")).size(24.0).strong().color(TEXT));
         ui.add_space(2.0);
         ui.label(
-            RichText::new("Всё, что не нужно каждый день: принтер, драйверы, проверки, журнал и объяснения.")
+            RichText::new(lang::tr("Всё, что не нужно каждый день: принтер, драйверы, проверки, журнал и объяснения."))
                 .size(12.5)
                 .color(MUTED),
         );
         ui.add_space(14.0);
 
+        // Язык: по умолчанию язык Windows, но человек может выбрать вручную.
+        section(ui, "lang", &lang::tr("Язык"), true, |ui| {
+            let stored = sys::read_setting("lang").unwrap_or_else(|| "auto".into());
+            let mut choice = stored.clone();
+            ui.horizontal(|ui| {
+                for (key, label) in [
+                    ("auto", "По системе"),
+                    ("ru", "Русский"),
+                    ("en", "Английский"),
+                ] {
+                    if ui.selectable_label(choice == key, lang::tr(label)).clicked() {
+                        choice = key.to_string();
+                    }
+                }
+            });
+            if choice != stored {
+                sys::write_setting("lang", &choice);
+                lang::set(match choice.as_str() {
+                    "ru" => lang::Lang::Ru,
+                    "en" => lang::Lang::En,
+                    _ => lang::pick(),
+                });
+            }
+        });
+
         // Принтер и печать
-        section(ui, "printer", "Принтер и печать", true, |ui| {
+        section(ui, "printer", &lang::tr("Принтер и печать"), true, |ui| {
             if self.snap.queues.is_empty() {
                 notice(ui, Level::Warn, "Очередей печати пока нет. Нажмите «Повторить настройку» ниже.");
             } else {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Очередь").size(12.0).color(MUTED));
+                    ui.label(RichText::new(lang::tr("Очередь")).size(12.0).color(MUTED));
                     egui::ComboBox::from_id_source("queue")
                         .selected_text(if self.queue_pick.is_empty() {
                             "— не выбрана —".to_string()
@@ -2865,8 +2890,8 @@ impl App {
                         });
                 });
                 if let Some(q) = self.snap.queues.iter().find(|q| q.name == self.queue_pick).cloned() {
-                    kv(ui, "Драйвер", if q.driver.is_empty() { "—" } else { &q.driver });
-                    kv(ui, "Порт", if q.port.is_empty() { "—" } else { &q.port });
+                    kv(ui, &lang::tr("Драйвер"), if q.driver.is_empty() { "—" } else { &q.driver });
+                    kv(ui, &lang::tr("Порт"), if q.port.is_empty() { "—" } else { &q.port });
                     if q.port.to_ascii_uppercase().starts_with("USB") {
                         ui.label(
                             RichText::new(
@@ -2885,7 +2910,7 @@ impl App {
                 .checkbox(
                     &mut fault,
                     RichText::new(
-                        "Принтер не берёт бумагу — ничего не отправлять на устройство",
+                        lang::tr("Принтер не берёт бумагу — ничего не отправлять на устройство"),
                     )
                     .size(12.0),
                 )
@@ -2916,7 +2941,7 @@ impl App {
                 if ui
                     .add_enabled(
                         !self.paper_fault && !self.printing(),
-                        egui::Button::new("Пробная страница"),
+                        egui::Button::new(lang::tr("Пробная страница")),
                     )
                     .clicked()
                 {
@@ -2925,13 +2950,13 @@ impl App {
                 if ui
                     .add_enabled(
                         !self.paper_fault && printer_here && !self.printing(),
-                        egui::Button::new("Печать листа"),
+                        egui::Button::new(lang::tr("Печать листа")),
                     )
                     .clicked()
                 {
                     self.print_text_page();
                 }
-                if ui.button("Сохранить лист в файл…").clicked() {
+                if ui.button(lang::tr("Сохранить лист в файл…")).clicked() {
                     self.export_sheet();
                 }
                 if self.export_dir.is_some() && ui.button("Открыть папку").clicked() {
@@ -2939,7 +2964,7 @@ impl App {
                         sys::open_folder(dir);
                     }
                 }
-                if ui.button("Проверить снова").clicked() {
+                if ui.button(lang::tr("Проверить снова")).clicked() {
                     self.refresh();
                     self.start_monitor();
                 }
@@ -2954,7 +2979,7 @@ impl App {
             }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Страница для печати").size(12.0).color(MUTED));
+                ui.label(RichText::new(lang::tr("Страница для печати")).size(12.0).color(MUTED));
                 if let Some(name) = &self.doc_file {
                     ui.label(RichText::new(format!("файл: {name}")).size(11.0).color(GREEN_SOFT));
                 }
@@ -2966,7 +2991,7 @@ impl App {
                     );
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Открыть текст…").clicked() {
+                    if ui.button(lang::tr("Открыть текст…")).clicked() {
                         if let Some(path) = sys::pick_text_file() {
                             self.load_text_file(&path);
                         }
@@ -2974,12 +2999,12 @@ impl App {
                 });
             });
             ui.label(
-                RichText::new(
+                RichText::new(lang::tr(
                     "Перетащите файл в окно — он встанет в очередь капсулы. \
                      Документ Word печатается со своим форматированием: заголовки, \
                      списки, таблицы, картинки. Текст ниже можно поправить перед печатью; \
                      правка возвращает простую страницу.",
-                )
+                ))
                 .size(10.5)
                 .color(DIM),
             );
@@ -3042,7 +3067,7 @@ impl App {
         });
 
         // Принтер как устройство Windows
-        section(ui, "device", "Принтер в Windows и в Word", true, |ui| {
+        section(ui, "device", &lang::tr("Принтер в Windows и в Word"), true, |ui| {
             let queue = self
                 .our_queue()
                 .map(|q| q.name.clone())
@@ -3241,12 +3266,12 @@ impl App {
         });
 
         // Очередь капсулы: файлы, перетащенные в окно
-        section(ui, "jobs", "Очередь капсулы (перетаскивание файлов)", true, |ui| {
+        section(ui, "jobs", &lang::tr("Очередь капсулы (перетаскивание файлов)"), true, |ui| {
             self.jobs_card(ui);
         });
 
         // Трей и автозапуск
-        section(ui, "tray", "Трей и автозапуск", true, |ui| {
+        section(ui, "tray", &lang::tr("Трей и автозапуск"), true, |ui| {
             if !self.tray_ready {
                 notice(
                     ui,
@@ -3301,7 +3326,7 @@ impl App {
         });
 
         // Кабель и порт: главный вопрос — «обязательно ли USB001?»
-        section(ui, "usb", "Кабель и порт", true, |ui| {
+        section(ui, "usb", &lang::tr("Кабель и порт"), true, |ui| {
             let seen = self.printer_seen();
             let (found, found_level) = match &self.port {
                 Some(p) if !p.port.is_empty() && seen == Some(true) => {
@@ -3392,7 +3417,7 @@ impl App {
         });
 
         // Установка и драйверы
-        section(ui, "install", "Установка и драйверы", true, |ui| {
+        section(ui, "install", &lang::tr("Установка и драйверы"), true, |ui| {
             kv(ui, "Встроенный драйвер", &format!("{} · {}", bundle::CAPT_MODEL, bundle::CAPT_ENGINE));
             kv(ui, "Версия", &format!("{} от {}", bundle::CAPT_DRIVER_VERSION, bundle::CAPT_DRIVER_DATE));
             kv(ui, "Подпись", "Microsoft · WHQL");
@@ -3484,7 +3509,7 @@ impl App {
         });
 
         // Проверка системы
-        section(ui, "checks", "Проверка системы", self.show_checks, |ui| {
+        section(ui, "checks", &lang::tr("Проверка системы"), self.show_checks, |ui| {
             for (title, value, level, hint) in self.checks() {
                 ui.horizontal(|ui| {
                     dot(ui, level.color(), 3.5);
@@ -3501,7 +3526,7 @@ impl App {
         });
 
         // Журнал
-        section(ui, "log", "Журнал", self.show_log, |ui| {
+        section(ui, "log", &lang::tr("Журнал"), self.show_log, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Открыть папку журналов").clicked() {
                     sys::open_folder(&sys::app_dir().join("logs"));
@@ -3530,7 +3555,7 @@ impl App {
         });
 
         // О программе
-        section(ui, "about", "Что такое «Некромант»", self.show_about, |ui| {
+        section(ui, "about", &lang::tr("Что такое «Некромант»"), self.show_about, |ui| {
             ui.label(
                 RichText::new(
                     "Капсула — это небольшая программа-обёртка. Старый принтер не умеет объясняться с \
@@ -4255,6 +4280,13 @@ fn main() -> eframe::Result<()> {
             .and_then(|i| args.get(i + 1))
             .cloned()
     };
+    // The interface speaks the language of Windows unless the person chose one
+    // in the settings; `--lang ru|en` overrides both for a check or a screenshot.
+    lang::set(match arg("--lang").as_deref() {
+        Some("ru") => lang::Lang::Ru,
+        Some("en") => lang::Lang::En,
+        _ => lang::pick(),
+    });
     // Nothing goes to the printer while the owner has marked it as unable to
     // pick paper up. The command-line self-tests are covered by the same rule,
     // so a script cannot send a sheet either; `--force-print` is the explicit

@@ -1,0 +1,212 @@
+//! The language of the interface.
+//!
+//! Russian is the original text of the program; English was added for the
+//! public build. The settings file holds `lang=auto|ru|en`; `auto` follows the
+//! language Windows itself is set to, which is what most people expect after an
+//! install. A line that has no English wording yet stays Russian instead of
+//! showing a key or an empty box.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Lang {
+    Ru,
+    En,
+}
+
+static CURRENT: AtomicU8 = AtomicU8::new(0);
+
+pub fn current() -> Lang {
+    if CURRENT.load(Ordering::Relaxed) == 1 {
+        Lang::En
+    } else {
+        Lang::Ru
+    }
+}
+
+pub fn set(lang: Lang) {
+    CURRENT.store(match lang {
+        Lang::Ru => 0,
+        Lang::En => 1,
+    }, Ordering::Relaxed);
+}
+
+/// The language to start with: the setting when the person chose one by hand,
+/// otherwise the language of Windows.
+pub fn pick() -> Lang {
+    match crate::sys::read_setting("lang").as_deref() {
+        Some("ru") => Lang::Ru,
+        Some("en") => Lang::En,
+        _ => system(),
+    }
+}
+
+/// What Windows itself speaks. A UI language id of 0x19 is Russian; every other
+/// language gets English, which is the common fallback for this program.
+#[cfg(windows)]
+fn system() -> Lang {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    let id = unsafe { GetUserDefaultUILanguage() };
+    if id & 0x03ff == 0x19 {
+        Lang::Ru
+    } else {
+        Lang::En
+    }
+}
+
+#[cfg(not(windows))]
+fn system() -> Lang {
+    Lang::En
+}
+
+/// Translate one line. `ru` is the text as written in the source, and it is also
+/// the key of the table below; a line without an entry comes back unchanged.
+pub fn tr(ru: &str) -> String {
+    if current() == Lang::Ru {
+        return ru.to_string();
+    }
+    // A line with a live value in it: the port number comes from Windows.
+    if let Some(rest) = ru.strip_prefix("Порт ") {
+        if ru.contains("принтер подключён") {
+            let port = rest.split_whitespace().next().unwrap_or("");
+            return format!(
+                "Port {port} — printer is connected; no need to change, any USB port will do."
+            );
+        }
+    }
+    match en(ru) {
+        Some(text) => text.to_string(),
+        None => ru.to_string(),
+    }
+}
+
+fn en(ru: &str) -> Option<&'static str> {
+    Some(match ru {
+        // Window frame
+        "НЕКРОМАНТ" => "NECROMANT",
+        "Настройки" => "Settings",
+        "На главную" => "Home",
+        "всё готово" => "all set",
+        "не настроено" => "not set up",
+        "нужен принтер" => "printer needed",
+        "идёт настройка" => "setting up",
+        "порт сменился" => "port changed",
+        "без бумаги" => "no paper",
+        "принтер не виден" => "printer offline",
+        "Драйверы уже внутри программы · Canon LBP-810" => {
+            "Drivers are bundled with the program · Canon LBP-810"
+        }
+
+        // Main screen
+        "Всё готово" => "All set",
+        "Драйвер и очередь на месте. Можно отправлять страницы на печать." => {
+            "Driver and queue are in place. Send pages to print."
+        }
+        "Пока не настроено" => "Not set up yet",
+        "Одна кнопка. Windows один раз спросит разрешение — это нормально." => {
+            "One button. Windows asks for permission once — that is normal."
+        }
+        "Всё готово, принтер не виден" => "All set, printer not seen",
+        "Драйвер и очередь на месте. Вставьте кабель в любой свободный USB-порт — номер порта не важен, он определится сам." => {
+            "Driver and queue are in place. Plug the cable into any free USB port — the port number does not matter, it is found automatically."
+        }
+        "Можно готовить листы" => "Sheets can be prepared",
+        "Нужен принтер" => "Printer needed",
+        "Готовлю печать" => "Preparing to print",
+        "Задание из другой программы ждёт" => "A job from another program is waiting",
+        "Приём заданий ещё не включён" => "Print intake is not enabled yet",
+        "Программе нужен свой принтер. Одна кнопка создаст «Некромант» и назначит его по умолчанию." => {
+            "The program needs a printer of its own. One button creates “Necromant” and makes it the default."
+        }
+
+        // Buttons and chips
+        "Пробная страница" => "Test page",
+        "Проверить снова" => "Check again",
+        "Настроить" => "Set up",
+        "Напечатать задание" => "Print the job",
+        "Включить приём заданий" => "Enable print intake",
+        "Проверить подключение" => "Check the cable",
+        "Сохранить лист в файл" => "Save the sheet to a file",
+        "Повторить настройку" => "Run setup again",
+        "Идёт печать…" => "Printing…",
+        "Идёт настройка…" => "Setting up…",
+        "Драйвер" => "Driver",
+        "Очередь" => "Queue",
+        "Принтер" => "Printer",
+        "Приём" => "Intake",
+
+        // The capsule queue card
+        "Очередь капсулы" => "Capsule queue",
+        "пусто" => "empty",
+        "Перетащите файл в окно — или нажмите, чтобы выбрать" => {
+            "Drop a file here — or click to choose"
+        }
+        "Текст и картинки капсула печатает сама, прямо в принтер. Документы Word верстает Word, а её готовую страницу приносит приём «Некромант»." => {
+            "Text and pictures the capsule prints itself, straight to the printer. Word documents are laid out by Word, and the finished page arrives through the “Necromant” intake."
+        }
+
+        // Settings sections
+        "Язык" => "Language",
+        "По системе" => "System",
+        "Русский" => "Russian",
+        "Английский" => "English",
+        "Принтер и печать" => "Printer and printing",
+        "Принтер в Windows и в Word" => "The printer in Windows and Word",
+        "Очередь капсулы (перетаскивание файлов)" => "Capsule queue (drag and drop)",
+        "Трей и автозапуск" => "Tray and autostart",
+        "Кабель и порт" => "Cable and port",
+        "Установка и драйверы" => "Installation and drivers",
+        "Проверка системы" => "System check",
+        "Журнал" => "Log",
+        "Порт" => "Port",
+        "Всё, что не нужно каждый день: принтер, драйверы, проверки, журнал и объяснения." => {
+            "Everything that is not needed every day: printer, drivers, checks, log and explanations."
+        }
+        "Принтер не берёт бумагу — ничего не отправлять на устройство" => {
+            "The printer does not pick paper — send nothing to the device"
+        }
+        "Печать листа" => "Print a sheet",
+        "Страница для печати" => "Page to print",
+        "Открыть текст…" => "Open text…",
+        "Сохранить лист в файл…" => "Save the sheet to a file…",
+        "Перетащите файл в окно — он встанет в очередь капсулы. Документ Word печатается со своим форматированием: заголовки, списки, таблицы, картинки. Текст ниже можно поправить перед печатью; правка возвращает простую страницу." => {
+            "Drop a file into the window and it joins the capsule queue. A Word document prints with its own formatting: headings, lists, tables, pictures. The text below can be edited before printing; an edit goes back to a plain page."
+        }
+        "Что такое «Некромант»" => "What “Necromant” is",
+
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_wording_has_an_english_line() {
+        // A missing line is not a crash, but it is a hole in the English build:
+        // this test keeps the two languages in step while they are being filled.
+        set(Lang::En);
+        for ru in [
+            "НЕКРОМАНТ",
+            "Настройки",
+            "Всё готово",
+            "Пробная страница",
+            "Очередь капсулы",
+            "Язык",
+        ] {
+            assert_ne!(tr(ru), ru, "нет английского для «{ru}»");
+        }
+        set(Lang::Ru);
+    }
+
+    #[test]
+    fn russian_is_the_text_as_written() {
+        set(Lang::Ru);
+        assert_eq!(tr("Всё готово"), "Всё готово");
+        assert_eq!(tr("строка без перевода"), "строка без перевода");
+    }
+}
