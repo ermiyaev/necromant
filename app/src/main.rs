@@ -163,6 +163,7 @@ struct App {
 
     net_on: bool,
     net_port: u16,
+    net_manual: String,
     net_stop: Arc<std::sync::atomic::AtomicBool>,
 
     queue_pick: String,
@@ -329,6 +330,7 @@ impl App {
         if net_on {
             net::serve(net_port, net_stop.clone());
         }
+        net::start_discovery(net_port, crate::capt::Printer::present(), net_on);
 
         let queue_pick = snap
             .queues
@@ -366,6 +368,7 @@ impl App {
             renderer,
             net_on,
             net_port,
+            net_manual: sys::read_setting("net_host").unwrap_or_default(),
             net_stop,
             photo: load_photo(&cc.egui_ctx),
             glow: Some(load_glow(&cc.egui_ctx)),
@@ -2944,6 +2947,53 @@ impl App {
                     .color(DIM),
                 );
             }
+
+            ui.add_space(8.0);
+            ui.label(RichText::new(lang::tr("Найдены в сети")).size(11.5).color(MUTED));
+            let found = net::peers();
+            if found.is_empty() {
+                ui.label(
+                    RichText::new(lang::tr("пока никого — включите поиск на другом компьютере"))
+                        .size(10.5)
+                        .color(DIM),
+                );
+            }
+            for peer in found {
+                let mark = if peer.printer {
+                    lang::tr("принтер здесь")
+                } else {
+                    lang::tr("без принтера")
+                };
+                ui.label(
+                    RichText::new(format!("{} · {}:{} · {mark}", peer.name, peer.host, peer.port))
+                        .size(11.0)
+                        .color(if peer.printer { GREEN_SOFT } else { DIM }),
+                );
+            }
+            if let Some(peer) = net::target() {
+                ui.label(
+                    RichText::new(format!(
+                        "{} {}",
+                        lang::tr("Печать пойдёт через:"),
+                        peer.name
+                    ))
+                    .size(11.0)
+                    .color(GREEN_SOFT),
+                );
+            }
+
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(lang::tr("Адрес вручную")).size(11.5).color(MUTED));
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.net_manual)
+                        .hint_text("192.168.1.5:6310")
+                        .desired_width(180.0),
+                );
+                if edit.lost_focus() {
+                    net::set_manual(&self.net_manual);
+                }
+            });
         });
 
         // Принтер и печать
@@ -4504,6 +4554,31 @@ fn main() -> eframe::Result<()> {
                 std::process::exit(2);
             }
         }
+    }
+
+    // Diagnostic: what the network discovery sees, and what this copy calls
+    // itself. Nothing is printed.
+    if args.iter().any(|a| a == "--net-probe") {
+        let port = arg("--port")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(net::DEFAULT_PORT);
+        net::start_discovery(port, crate::capt::Printer::present(), true);
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        println!("сам: {}", net::self_line());
+        let found = net::peers();
+        if found.is_empty() {
+            println!("других «Некромантов» в сети не видно");
+        }
+        for p in found {
+            println!(
+                "{} · {}:{} · принтер={}",
+                p.name,
+                p.host,
+                p.port,
+                if p.printer { "да" } else { "нет" }
+            );
+        }
+        std::process::exit(0);
     }
 
     // Diagnostic: what is waiting in the receiving folder right now.

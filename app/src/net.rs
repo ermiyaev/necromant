@@ -12,11 +12,175 @@
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Mutex;
+
+use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The service Android, iPhone and this program all look for.
+pub const SERVICE: &str = "_ipp._tcp.local.";
+/// What the advertisement calls this copy of the program.
+const INSTANCE_PREFIX: &str = "Necromant";
+
+/// One other copy of the program seen on the network.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Peer {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    /// That copy has the printer on its USB cable, so it can print for others.
+    pub printer: bool,
+    /// Full mDNS name, used to tell this machine from the others.
+    pub fullname: String,
+}
+
+static PEERS: Mutex<Vec<Peer>> = Mutex::new(Vec::new());
+static ADVERT: Mutex<Option<(ServiceDaemon, String)>> = Mutex::new(None);
+static SELF: Mutex<String> = Mutex::new(String::new());
+
+pub fn peers() -> Vec<Peer> {
+    let own = SELF.lock().map(|s| s.clone()).unwrap_or_default();
+    PEERS
+        .lock()
+        .map(|p| p.iter().filter(|x| x.fullname != own).cloned().collect())
+        .unwrap_or_default()
+}
+
+/// What this copy calls itself on the network; useful for a check.
+pub fn self_line() -> String {
+    SELF.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+/// The copy of the program that jobs should be sent to: the first one seen with
+/// the printer on its cable. A manual address wins over discovery.
+pub fn target() -> Option<Peer> {
+    if let Some(manual) = manual_target() {
+        return Some(manual);
+    }
+    peers().into_iter().find(|p| p.printer)
+}
+
+/// An address typed by hand: `192.168.1.5` or `192.168.1.5:6310`.
+pub fn manual_target() -> Option<Peer> {
+    let text = crate::sys::read_setting("net_host")?.trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let (host, port) = match text.rsplit_once(':') {
+        Some((h, p)) => (h.to_string(), p.parse().unwrap_or(DEFAULT_PORT)),
+        None => (text, DEFAULT_PORT),
+    };
+    Some(Peer {
+        name: format!("{host}:{port}"),
+        host,
+        port,
+        printer: true,
+        fullname: String::new(),
+    })
+}
+
+pub fn set_manual(addr: &str) {
+    crate::sys::write_setting("net_host", addr.trim());
+}
+
+/// Announce this copy on every interface and start listening for the others.
+/// Called once; the advertisement is refreshed when the cable state changes.
+pub fn start_discovery(port: u16, has_printer: bool, advertise: bool) {
+    let instance = format!(
+        "{INSTANCE_PREFIX}-{}",
+        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "host".into())
+    );
+    let fullname = format!("{instance}.{SERVICE}");
+
+    if let Ok(mut slot) = ADVERT.lock() {
+        if let Some((daemon, _)) = slot.as_ref() {
+            if advertise {
+                if let Ok(info) = service_info(&instance, &fullname, port, has_printer) {
+                    let _ = daemon.register(info);
+                }
+            }
+            return;
+        }
+    }
+
+    let daemon = match ServiceDaemon::new() {
+        Ok(d) => d,
+        Err(_) => return,
+    };
+    if advertise {
+        if let Ok(info) = service_info(&instance, &fullname, port, has_printer) {
+            let _ = daemon.register(info);
+        }
+    }
+    if let Ok(receiver) = daemon.browse(SERVICE) {
+        let own = fullname.clone();
+        std::thread::spawn(move || {
+            while let Ok(event) = receiver.recv() {
+                let ServiceEvent::ServiceResolved(info) = event else {
+                    continue;
+                };
+                if info.get_property_val_str("ty") != Some("Necromant") {
+                    continue;
+                }
+                let host = info
+                    .get_addresses()
+                    .iter()
+                    .find(|a| a.is_ipv4())
+                    .or_else(|| info.get_addresses().iter().next())
+                    .map(|a| a.to_string());
+                let Some(host) = host else { continue };
+                let peer = Peer {
+                    name: info
+                        .get_property_val_str("name")
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| info.get_hostname().to_string()),
+                    host,
+                    port: info.get_port(),
+                    printer: info.get_property_val_str("printer") == Some("1"),
+                    fullname: info.get_fullname().to_string(),
+                };
+                if peer.fullname == own {
+                    // Still recorded: a check needs to see that the advert made
+                    // the round trip on this very machine.
+                    if let Ok(mut me) = SELF.lock() {
+                        *me = own.clone();
+                    }
+                }
+                if let Ok(mut list) = PEERS.lock() {
+                    list.retain(|p| p.fullname != peer.fullname);
+                    list.push(peer);
+                }
+            }
+        });
+    }
+    if let Ok(mut slot) = ADVERT.lock() {
+        *slot = Some((daemon, fullname));
+    }
+}
+
+fn service_info(instance: &str, fullname: &str, port: u16, has_printer: bool) -> Result<ServiceInfo, String> {
+    ServiceInfo::new(
+        SERVICE,
+        instance,
+        &format!("{instance}.local."),
+        "",
+        port,
+        &[
+            ("rp", "ipp/print"),
+            ("ty", "Necromant"),
+            ("pdl", "application/pdf"),
+            ("printer", if has_printer { "1" } else { "0" }),
+            ("note", "Canon LBP-810"),
+            ("name", "Necromant"),
+        ][..],
+    )
+    .map(|info| info.enable_addr_auto())
+    .map_err(|e| format!("{e}"))
+}
 
 /// Port 631 needs administrator rights on Windows, and mDNS carries the real
 /// port in its SRV record anyway, so a high port is used and advertised.
@@ -52,10 +216,99 @@ pub fn serve(port: u16, stop: Arc<AtomicBool>) {
 }
 
 /// The address of this machine on the local network, for the settings line.
+/// A VPN adapter is ignored when a real local address exists: the phone reaches
+/// the printer over Wi-Fi, not through the tunnel.
 pub fn local_ip() -> Option<String> {
-    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
-    socket.connect("8.8.8.8:80").ok()?;
-    socket.local_addr().ok().map(|a| a.ip().to_string())
+    let adapters = if_addrs::get_if_addrs().ok()?;
+    let mut best: Option<String> = None;
+    for adapter in adapters {
+        if adapter.is_loopback() {
+            continue;
+        }
+        let ip = adapter.ip();
+        let std::net::IpAddr::V4(v4) = ip else { continue };
+        if v4.is_link_local() {
+            continue;
+        }
+        let text = v4.to_string();
+        if v4.is_private() {
+            return Some(text);
+        }
+        best.get_or_insert(text);
+    }
+    best
+}
+
+/// Send a finished page to another copy of the program: the same IPP request a
+/// phone makes, over a plain socket.
+pub fn send_pdf(peer: &Peer, pdf: &[u8], name: &str) -> Result<(), String> {
+    use std::net::SocketAddr;
+    let addr: SocketAddr = format!("{}:{}", peer.host, peer.port)
+        .parse()
+        .map_err(|e| format!("Адрес «{}» не читается: {e}", peer.host))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(6))
+        .map_err(|e| format!("Нет связи с «{}»: {e}", peer.name))?;
+    stream.set_read_timeout(Some(Duration::from_secs(60))).ok();
+    stream.set_write_timeout(Some(Duration::from_secs(60))).ok();
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0x02, 0x00]);
+    put_u16(&mut body, 0x0002);
+    put_u32(&mut body, 1);
+    body.push(0x01);
+    string_attribute(&mut body, 0x47, "attributes-charset", "utf-8");
+    string_attribute(&mut body, 0x48, "attributes-natural-language", "en");
+    string_attribute(
+        &mut body,
+        0x45,
+        "printer-uri",
+        &format!("ipp://{}:{}/ipp/print", peer.host, peer.port),
+    );
+    string_attribute(&mut body, 0x42, "job-name", name);
+    string_attribute(&mut body, 0x49, "document-format", "application/pdf");
+    body.push(0x03);
+    body.extend_from_slice(pdf);
+
+    let head = format!(
+        "POST /ipp/print HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        peer.host,
+        peer.port,
+        body.len()
+    );
+    stream
+        .write_all(head.as_bytes())
+        .and_then(|_| stream.write_all(&body))
+        .and_then(|_| stream.flush())
+        .map_err(|e| format!("Не удалось отправить страницу: {e}"))?;
+
+    let mut reply = Vec::new();
+    let _ = stream.read_to_end(&mut reply);
+    let text = String::from_utf8_lossy(&reply);
+    if !text.starts_with("HTTP/1.1 200") {
+        return Err(format!(
+            "«{}» не принял задание: {}",
+            peer.name,
+            text.lines().next().unwrap_or("пустой ответ")
+        ));
+    }
+    Ok(())
+}
+
+/// Where a page goes when this computer has no printer of its own: to another
+/// copy of the program that has it on the cable. A page that itself came from
+/// the network is never passed on again — that would make a loop.
+pub fn relay_for(source: &std::path::Path) -> Option<Peer> {
+    if crate::capt::Printer::present() {
+        return None;
+    }
+    let from_net = source
+        .file_name()
+        .map(|n| n.to_string_lossy().starts_with("net-"))
+        .unwrap_or(false);
+    if from_net {
+        return None;
+    }
+    target()
 }
 
 /// One request: headers, then an IPP body.

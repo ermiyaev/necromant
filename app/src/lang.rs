@@ -183,6 +183,14 @@ fn en(ru: &str) -> Option<&'static str> {
         "Доступ открыт всем устройствам в этой сети, пока галочка стоит. Пароля и учётной записи у принтера нет." => {
             "Open to every device on this network while the box is ticked. The printer has no password or account."
         }
+        "Найдены в сети" => "Found on the network",
+        "пока никого — включите поиск на другом компьютере" => {
+            "nobody yet — turn discovery on at the other computer"
+        }
+        "принтер здесь" => "printer here",
+        "без принтера" => "no printer",
+        "Печать пойдёт через:" => "Printing will go through:",
+        "Адрес вручную" => "Address by hand",
 
         _ => return None,
     })

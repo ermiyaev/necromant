@@ -67,6 +67,24 @@ try {
   Mark 'spooler' 'fail' ('Служба печати недоступна: ' + $_.Exception.Message)
 }
 
+# --- 1b. firewall ------------------------------------------------------------
+# Printing from a phone or another computer needs an inbound rule; without it
+# Windows drops the packets and the device never sees the printer.
+try {
+  $rule = Get-NetFirewallRule -DisplayName 'Necromant IPP' -ErrorAction SilentlyContinue
+  if (-not $rule) {
+    New-NetFirewallRule -DisplayName 'Necromant IPP' -Direction Inbound -Action Allow `
+      -Protocol TCP -LocalPort 6310 -Profile Private,Domain -ErrorAction Stop | Out-Null
+    New-NetFirewallRule -DisplayName 'Necromant mDNS' -Direction Inbound -Action Allow `
+      -Protocol UDP -LocalPort 5353 -Profile Private,Domain -ErrorAction Stop | Out-Null
+    Mark 'firewall' 'ok' 'Правила брандмауэра для печати по сети добавлены'
+  } else {
+    Mark 'firewall' 'skip' 'Правила брандмауэра уже есть'
+  }
+} catch {
+  Mark 'firewall' 'fail' ('Правила брандмауэра не добавились: ' + $_.Exception.Message)
+}
+
 # --- 2. driver into the Windows driver store --------------------------------
 $dir   = @@DIR@@
 $inf   = Join-Path $dir 'CNAB8STD.INF'

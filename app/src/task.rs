@@ -146,6 +146,12 @@ fn run(
         }
         Body::Queued { id, name } => crate::capture::print_job(&req.queue, *id, name, progress, cancel),
         Body::Arrival { path, name } => {
+            if let Some(peer) = crate::net::relay_for(path) {
+                progress("Принтера здесь нет — отправляю на «Некромант» в сети", 0.05);
+                let bytes = std::fs::read(path).map_err(|e| format!("Файл не читается: {e}"))?;
+                crate::net::send_pdf(&peer, &bytes, name)?;
+                return Ok(format!("отправлено на «Некромант» {} — принтер там", peer.name));
+            }
             progress("Забираю готовую страницу задания", 0.02);
             crate::capture::print_file(path, name, progress, cancel)
         }
@@ -190,6 +196,13 @@ fn print_word(
         let pdf = dir.join("document.pdf");
         match crate::word::export_pdf(path, &pdf) {
             Ok(done) => {
+                if let Some(peer) = crate::net::relay_for(path) {
+                    progress("Принтера здесь нет — отправляю на «Некромант» в сети", 0.1);
+                    let bytes = std::fs::read(&pdf).map_err(|e| format!("PDF не читается: {e}"))?;
+                    crate::net::send_pdf(&peer, &bytes, &name)?;
+                    let _ = std::fs::remove_dir_all(&dir);
+                    return Ok(format!("отправлено на «Некромант» {} — принтер там", peer.name));
+                }
                 progress(
                     &format!("Word свёрстал {} стр. — рисую их", done.pages),
                     0.10,

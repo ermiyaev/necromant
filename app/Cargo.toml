@@ -1,4 +1,4 @@
-﻿[package]
+[package]
 name = "lbp810-capsule"
 version = "0.13.0"
 edition = "2021"
@@ -10,6 +10,8 @@ flate2 = "1.1"
 ab_glyph = "0.2.28"
 image = { version = "0.24.9", default-features = false, features = ["png", "jpeg", "bmp", "gif"] }
 winreg = "0.52.0"
+mdns-sd = "0.22.0"
+if-addrs = "0.15.0"
 
 [build-dependencies]
 image = { version = "0.24.9", default-features = false, features = ["png"] }
