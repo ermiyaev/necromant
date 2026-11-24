@@ -162,6 +162,10 @@ struct App {
 
     queue_pick: String,
     job_text: String,
+    /// True while the sheet is still the sample: switching the language then
+    /// replaces it with the sample of that language instead of leaving a
+    /// Russian test page in an English window.
+    text_is_sample: bool,
     doc_file: Option<String>,
     paper: print::Paper,
     margin_mm: f32,
@@ -340,7 +344,8 @@ impl App {
             log: Vec::new(),
             pulse: 0.0,
             queue_pick,
-            job_text: print::sample_text(),
+            job_text: sample_sheet(),
+            text_is_sample: true,
             doc_file: None,
             paper: print::Paper::A4,
             margin_mm: 12.0,
@@ -1965,6 +1970,7 @@ impl App {
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_else(|| path.display().to_string());
                 self.job_text = text;
+                self.text_is_sample = false;
                 self.doc_file = Some(name.clone());
                 self.preview_docx = None;
                 self.preview_dirty = true;
@@ -2866,6 +2872,12 @@ impl App {
                     "en" => lang::Lang::En,
                     _ => lang::pick(),
                 });
+                // The sample sheet follows the window; a page the person wrote
+                // or opened is never touched.
+                if self.text_is_sample {
+                    self.job_text = sample_sheet();
+                    self.preview_dirty = true;
+                }
             }
         });
 
@@ -3018,6 +3030,7 @@ impl App {
                 self.preview_dirty = true;
                 self.doc_file = None;
                 self.preview_docx = None;
+                self.text_is_sample = false;
             }
             ui.horizontal(|ui| {
                 egui::ComboBox::from_id_source("paper")
@@ -3866,6 +3879,15 @@ impl eframe::App for App {
 }
 
 // ---------- small pieces ----------
+
+/// The test page in the language the window speaks.
+fn sample_sheet() -> String {
+    if lang::current() == lang::Lang::En {
+        print::sample_text_en()
+    } else {
+        print::sample_text()
+    }
+}
 
 /// A window hidden to the tray stops asking for frames, and then the receiving
 /// folder is never looked at: a page printed from Word would wait on disk until

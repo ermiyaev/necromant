@@ -875,3 +875,20 @@ pub fn sample_text() -> String {
 Проверочная строка: абвгдеёжзийклмнопрстуфхцчшщъыьэюя\n"
         .to_string()
 }
+
+/// The same sheet in English: it is printed on its own without any driver, so
+/// the wording has to match the language of the window that offers the button.
+pub fn sample_text_en() -> String {
+    "Canon LBP-810 test page\n\n\
+Necromant prepared this page.\n\
+The driver installed in Windows turns it into the printer's own commands.\n\n\
+If you are reading this on paper, the whole chain works:\n\
+the program, the Windows queue, the driver and the printer.\n\n\
+Page: A4, 12 mm margins.\n\
+Resolution comes from the driver: 600 or 300 dpi — both are in its resources.\n\
+Font: Arial, 10.5 pt.\n\n\
+Test line: 0123456789\n\
+Test line: ABCDEFGHIJKLMNOPQRSTUVWXYZ\n\
+Test line: abcdefghijklmnopqrstuvwxyz\n"
+        .to_string()
+}
