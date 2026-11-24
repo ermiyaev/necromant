@@ -15,6 +15,7 @@ mod inbox;
 mod install;
 mod jobs;
 mod lang;
+mod net;
 mod pdf;
 mod pkg;
 mod print;
@@ -159,6 +160,10 @@ struct App {
 
     log: Vec<LogLine>,
     pulse: f32,
+
+    net_on: bool,
+    net_port: u16,
+    net_stop: Arc<std::sync::atomic::AtomicBool>,
 
     queue_pick: String,
     job_text: String,
@@ -316,6 +321,15 @@ impl App {
 
         let renderer = print::Renderer::new().ok();
 
+        let net_on = sys::read_setting("net").map(|v| v == "1").unwrap_or(false);
+        let net_port = sys::read_setting("net_port")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(net::DEFAULT_PORT);
+        let net_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if net_on {
+            net::serve(net_port, net_stop.clone());
+        }
+
         let queue_pick = snap
             .queues
             .iter()
@@ -350,6 +364,9 @@ impl App {
             paper: print::Paper::A4,
             margin_mm: 12.0,
             renderer,
+            net_on,
+            net_port,
+            net_stop,
             photo: load_photo(&cc.egui_ctx),
             glow: Some(load_glow(&cc.egui_ctx)),
             preview: None,
@@ -2887,6 +2904,45 @@ impl App {
                     self.job_text = sample_sheet();
                     self.preview_dirty = true;
                 }
+            }
+        });
+
+        // Печать по сети
+        section(ui, "net", &lang::tr("Печать по сети"), true, |ui| {
+            let mut on = self.net_on;
+            if ui
+                .checkbox(
+                    &mut on,
+                    RichText::new(lang::tr("Разрешить печать с телефона и других компьютеров"))
+                        .size(12.0),
+                )
+                .changed()
+            {
+                self.net_on = on;
+                sys::write_setting("net", if on { "1" } else { "0" });
+                if on {
+                    self.net_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    net::serve(self.net_port, self.net_stop.clone());
+                } else {
+                    self.net_stop
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            if self.net_on {
+                let host = net::local_ip().unwrap_or_else(|| "…".into());
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new(format!("ipp://{host}:{}/ipp/print", self.net_port))
+                        .size(11.5)
+                        .color(if self.net_on { GREEN_SOFT } else { DIM }),
+                );
+                ui.label(
+                    RichText::new(lang::tr(
+                        "Доступ открыт всем устройствам в этой сети, пока галочка стоит. Пароля и учётной записи у принтера нет.",
+                    ))
+                    .size(10.5)
+                    .color(DIM),
+                );
             }
         });
 

@@ -176,6 +176,13 @@ fn en(ru: &str) -> Option<&'static str> {
             "Drop a file into the window and it joins the capsule queue. A Word document prints with its own formatting: headings, lists, tables, pictures. The text below can be edited before printing; an edit goes back to a plain page."
         }
         "Что такое «Некромант»" => "What “Necromant” is",
+        "Печать по сети" => "Network printing",
+        "Разрешить печать с телефона и других компьютеров" => {
+            "Allow printing from a phone and other computers"
+        }
+        "Доступ открыт всем устройствам в этой сети, пока галочка стоит. Пароля и учётной записи у принтера нет." => {
+            "Open to every device on this network while the box is ticked. The printer has no password or account."
+        }
 
         _ => return None,
     })
