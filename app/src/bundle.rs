@@ -1,17 +1,9 @@
-// Everything the app needs to print is inside the executable: the original
-// 2007 Canon LBP-810 package (the self-extracting archive the person gave us)
-// and the signed 64-bit CAPT driver set that speaks to the same printer
-// language. Nothing is downloaded and nothing has to be found in Downloads.
+// Everything the program needs to print is its own code: the printer is found
+// on the USB cable by its ids and the page is sent straight to it over CAPT 1.
+// No file made by Canon ships inside this executable — the driver is not needed
+// for printing, and passing it on would be passing on somebody else's software.
 
-use std::io::{Cursor, Read};
 use std::path::PathBuf;
-
-/// The untouched original package, byte for byte.
-pub static ORIGINAL_SFX: &[u8] = include_bytes!("../assets/lbp810-original.exe");
-
-/// The 64-bit Canon CAPT driver set (CNAB8STD.INF + signed catalog + modules),
-/// expanded from the LBP3010/3018/3050 package and packed as a zip.
-pub static CAPT_ZIP: &[u8] = include_bytes!("../assets/capt64.zip");
 
 /// A photograph of the machine itself (transparent PNG), so the window shows
 /// the LBP-810 instead of a drawing of it.
@@ -60,20 +52,11 @@ fn bundled_dir() -> PathBuf {
     crate::sys::app_dir().join("bundled")
 }
 
-/// Write the original package out of the executable once, so the reader and
-/// the unpacker work exactly as they did with the person's own copy.
+/// The original Canon package is no longer carried inside the program: it is not
+/// needed to print, and shipping it would mean passing on software that belongs
+/// to Canon. The caller shows this line instead of a package card.
 pub fn ensure_original() -> Result<PathBuf, String> {
-    let dir = bundled_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку программы: {e}"))?;
-    let path = dir.join(original_file_name());
-    let ok = std::fs::metadata(&path)
-        .map(|m| m.len() == ORIGINAL_SFX.len() as u64)
-        .unwrap_or(false);
-    if !ok {
-        std::fs::write(&path, ORIGINAL_SFX)
-            .map_err(|e| format!("Не удалось распаковать оригинальный архив: {e}"))?;
-    }
-    Ok(path)
+    Err("Оригинальный пакет Canon в программу больше не входит и для печати не нужен.".into())
 }
 
 /// The driver folder handed to Windows. Written from the executable, so the
@@ -90,51 +73,16 @@ pub fn capt_ready() -> bool {
     capt_inf().is_file() && capt_dir().join(CAPT_CAT).is_file()
 }
 
-/// Unpack the bundled driver set. Returns the folder. A marker file records
-/// the bundle size, so a newer build replaces an older copy on disk.
+/// The driver folder is kept only for a person who installs Canon's own driver
+/// outside this program. Nothing is unpacked from the executable any more, so the
+/// folder is created empty and the setup script simply skips the driver steps.
 pub fn ensure_capt() -> Result<PathBuf, String> {
     let dir = capt_dir();
-    let marker = dir.join("bundle.size");
-    let want = CAPT_ZIP.len().to_string();
-    let current = std::fs::read_to_string(&marker).unwrap_or_default();
-    if capt_ready() && current.trim() == want {
-        return Ok(dir);
-    }
-    if dir.exists() {
-        std::fs::remove_dir_all(&dir).ok();
-    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("Не удалось создать папку драйвера: {e}"))?;
-
-    let mut archive = zip::ZipArchive::new(Cursor::new(CAPT_ZIP))
-        .map_err(|e| format!("Встроенный набор драйверов повреждён: {e}"))?;
-    for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|e| format!("Не удалось прочитать набор драйверов: {e}"))?;
-        let name = entry.name().to_string();
-        // The bundle is flat; refuse anything that tries to leave the folder.
-        if name.contains('/') || name.contains('\\') || name.contains("..") {
-            continue;
-        }
-        if name.is_empty() {
-            continue;
-        }
-        let mut bytes = Vec::with_capacity(entry.size() as usize);
-        entry
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("Не удалось распаковать {name}: {e}"))?;
-        std::fs::write(dir.join(&name), &bytes)
-            .map_err(|e| format!("Не удалось записать {name}: {e}"))?;
-    }
-    if !capt_ready() {
-        return Err("Во встроенном наборе нет установочного файла драйвера".into());
-    }
-    std::fs::write(dir.join("bundle.size"), want).ok();
     Ok(dir)
 }
 
-/// The library folder (docs and help) is not needed for printing but proves
-/// the original package is intact; keep the size handy for the sheet.
+/// Kept for the report sheet; the original package is no longer shipped.
 pub fn original_len() -> usize {
-    ORIGINAL_SFX.len()
+    0
 }

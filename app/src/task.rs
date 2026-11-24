@@ -82,7 +82,7 @@ fn run(
         Body::Text(lines) => {
             // The LBP-810 gets the page over CAPT directly: its Windows queue
             // is bound to a CAPT 3 driver the firmware never reads.
-            if capt::is_lbp_queue(&req.queue) && req.paper == print::Paper::A4 {
+            if capt::ours(&req.queue) && req.paper == print::Paper::A4 {
                 if !capt::Printer::present() {
                     return Err(
                         "Принтер сейчас не виден на USB. Вставьте кабель в любой свободный порт и повторите: очередь тут не поможет, капсула печатает мимо неё."
@@ -115,7 +115,7 @@ fn run(
         }
         Body::Word { path } => print_word(req, path, cancel, progress),
         Body::Image(path) => {
-            if capt::is_lbp_queue(&req.queue) && req.paper != print::Paper::A4 {
+            if capt::ours(&req.queue) && req.paper != print::Paper::A4 {
                 return Err(
                     "Капсула говорит с LBP-810 напрямую и печатает на A4. Выберите A4 — или сохраните файл без печати."
                         .into(),
@@ -131,7 +131,7 @@ fn run(
         Body::Other(path) => {
             progress("Открываю файл в его программе", 0.3);
             sys::shell_print_to(path, &req.queue).map(|_| {
-                if capt::is_lbp_queue(&req.queue) {
+                if capt::ours(&req.queue) {
                     "открыт в программе; задание уйдёт в очередь, и капсула заберёт его оттуда".to_string()
                 } else {
                     "файл отдан программе, которая его печатает".to_string()
@@ -219,7 +219,7 @@ fn print_word_itself(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&str, f32),
 ) -> Result<String, String> {
-    if capt::is_lbp_queue(&req.queue) && req.paper == print::Paper::A4 {
+    if capt::ours(&req.queue) && req.paper == print::Paper::A4 {
         if !capt::Printer::present() {
             return Err(
                 "Принтер сейчас не виден на USB. Вставьте кабель в любой свободный порт и повторите: \

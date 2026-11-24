@@ -1340,6 +1340,14 @@ pub fn is_lbp_queue(queue: &str) -> bool {
     name.contains("lbp-810") || name.contains("necromant") || queue.contains("Некромант")
 }
 
+/// True when a page belongs to the capsule's own route: either of its queues, or
+/// no queue at all. The last case is the build without the Canon driver: there
+/// is no `Canon LBP-810` queue to name, and the device is found on the cable by
+/// its USB ids, so an empty choice still means "send it to the printer".
+pub fn ours(queue: &str) -> bool {
+    is_lbp_queue(queue) || queue.trim().is_empty()
+}
+
 /// The engine turned, the sheet stayed in the tray: the printer could not pick
 /// paper up. Repeating the same send ends the same way, so the capsule says it
 /// plainly instead of reporting a page that never left the feeder.
@@ -1376,7 +1384,7 @@ pub fn print_lines_if_lbp(
     progress: Progress<'_>,
     cancel: &AtomicBool,
 ) -> Option<Result<String, String>> {
-    if !is_lbp_queue(queue) || paper != Paper::A4 {
+    if !ours(queue) || paper != Paper::A4 {
         return None;
     }
     if !Printer::present() {
@@ -1399,7 +1407,7 @@ pub fn print_image_if_lbp(
     progress: Progress<'_>,
     cancel: &AtomicBool,
 ) -> Option<Result<String, String>> {
-    if !is_lbp_queue(queue) || !Printer::present() {
+    if !ours(queue) || !Printer::present() {
         return None;
     }
     Some((|| {

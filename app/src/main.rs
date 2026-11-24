@@ -745,7 +745,16 @@ impl App {
                     Phase::Ready
                 }
             }
-            None => Phase::NeedsSetup,
+            None => {
+                // A build without the Canon driver has no queue to look for.
+                // The device is found on the cable and the only queue programs
+                // print to is «Некромант», so that queue is the whole check.
+                if self.inbox_ready() {
+                    Phase::Ready
+                } else {
+                    Phase::NeedsSetup
+                }
+            }
         }
     }
 
@@ -2483,7 +2492,7 @@ impl App {
         let demo_ready = self.demo == Demo::Ready || self.demo == Demo::Files;
         let drv = self.driver_ready() || demo_ready;
         let q = self.our_queue();
-        let has_q = q.is_some() || demo_ready;
+        let has_q = q.is_some() || demo_ready || self.inbox_ready();
         let port = match self.printer_seen() {
             Some(seen) => seen || demo_ready,
             None => {
