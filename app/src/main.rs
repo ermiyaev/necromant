@@ -2278,6 +2278,25 @@ impl App {
             });
     }
 
+    /// A window remembered from an earlier session can be taller than the
+    /// screen, and then the bottom of the main page hides under the taskbar.
+    /// The first frame trims the window to the work area; the person can still
+    /// drag it bigger if they want.
+    fn fit_to_screen(&mut self, ctx: &egui::Context) {
+        let Some(screen) = ctx.input(|i| i.viewport().monitor_size) else {
+            return;
+        };
+        let cur = ctx.screen_rect().size();
+        let want = Vec2::new(
+            cur.x.min(screen.x - 40.0),
+            cur.y.min(screen.y - 90.0),
+        );
+        if want.x < cur.x - 1.0 || want.y < cur.y - 1.0 {
+            let want = want.max(Vec2::new(760.0, 560.0));
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(want));
+        }
+    }
+
     fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let phase = self.phase();
         let t = if self.screenshot.is_some() { 0.6 } else { self.pulse };
@@ -2303,8 +2322,8 @@ impl App {
         if self.paper_fault {
             reserve += 46.0;
         }
-        let hero_h = ((ui.available_height() - reserve) * 0.30).clamp(104.0, 200.0);
-        let hero_h = if self.inbox.is_empty() { hero_h } else { hero_h.min(120.0) };
+        let hero_h = ((ui.available_height() - reserve) * 0.30).clamp(84.0, 148.0);
+        let hero_h = if self.inbox.is_empty() { hero_h } else { hero_h.min(104.0) };
         // A short window in the middle of a batch needs the room for the
         // progress and the list more than for the picture: the person is
         // watching sheets, not the printer portrait.
@@ -3739,6 +3758,9 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pulse += 0.016;
         self.ticks += 1;
+        if self.ticks == 1 {
+            self.fit_to_screen(ctx);
+        }
         keep_ticking(ctx);
         self.poll_tray(ctx);
         // Started by the Run key: leave only the icon by the clock.
@@ -5086,8 +5108,8 @@ fn main() -> eframe::Result<()> {
         .any(|a| a == "--minimized" || a == "--tray" || a == "-m");
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size(size.unwrap_or([940.0, 780.0]))
-        .with_min_inner_size([760.0, 620.0])
+        .with_inner_size(size.unwrap_or([1120.0, 720.0]))
+        .with_min_inner_size([760.0, 560.0])
         .with_title("Некромант — LBP810");
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
