@@ -1257,8 +1257,33 @@ pub fn rasterise_sheet(path: &Path) -> Result<Vec<Vec<u8>>, String> {
 
 /// The same crop for a page that was already rasterised in memory (an EMF page
 /// played back by Windows, or a page the capsule laid out itself).
+///
+/// A landscape page cannot be fed sideways: the printer's window is portrait, so
+/// the page used to be squeezed into the upper half of the sheet. It is turned a
+/// quarter clockwise and printed at full size instead — the sheet then has to be
+/// turned back to read, exactly as with any ordinary driver.
 pub fn rows_from_page(page: &crate::print::Page) -> Vec<Vec<u8>> {
+    if page.width > page.height {
+        let (w, h, turned) = turn_clockwise(page.width, page.height, &page.pixels);
+        return rows_from_gray(w, h, &turned);
+    }
     rows_from_gray(page.width, page.height, &page.pixels)
+}
+
+/// Turn a grey raster a quarter clockwise: the left edge of the source becomes
+/// the top edge of the result.
+fn turn_clockwise(w: u32, h: u32, src: &[u8]) -> (u32, u32, Vec<u8>) {
+    let new_w = h;
+    let new_h = w;
+    let mut out = vec![0u8; src.len()];
+    for dy in 0..new_h {
+        for dx in 0..new_w {
+            let y = h - 1 - dx;
+            let x = dy;
+            out[(dy * new_w + dx) as usize] = src[(y * w + x) as usize];
+        }
+    }
+    (new_w, new_h, out)
 }
 
 fn rows_from_gray(w: u32, h: u32, src: &[u8]) -> Vec<Vec<u8>> {
@@ -1603,8 +1628,19 @@ mod tests {
     }
 
     #[test]
-    fn a_picture_becomes_a_full_page_of_rows() {
-        // A 300×120 black bar on white, saved as PNG, must land as dark rows in
+    fn a_landscape_page_is_turned_and_fills_the_sheet() {
+        // 4×2 grey page, one black dot in its top-left corner. After the turn
+        // the page is 2×4 and the dot sits in the top-right corner.
+        let src = vec![255u8, 0, 255, 255, 255, 255, 255, 255];
+        let (w, h, out) = turn_clockwise(4, 2, &src);
+        assert_eq!((w, h), (2, 4));
+        assert_eq!(out.len(), 8);
+        assert_eq!(out[3], 0, "точка должна уехать в правый верхний угол");
+        assert_eq!(out[0], 255);
+    }
+
+    #[test]
+    fn a_picture_becomes_a_full_page_of_rows() {        // A 300×120 black bar on white, saved as PNG, must land as dark rows in
         // the middle of an A4 page and leave the margins empty.
         let path = std::env::temp_dir().join("necromant-capt-image.png");
         let mut img = image::GrayImage::from_pixel(300, 120, image::Luma([255u8]));
