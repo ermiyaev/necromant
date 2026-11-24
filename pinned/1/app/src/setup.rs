@@ -1,0 +1,326 @@
+// One-button setup: a single PowerShell run (one administrator prompt) that
+// puts the signed CAPT driver into the Windows driver store, registers it,
+// finds the port the LBP-810 is attached to and creates the queue.
+//
+// Every step writes a marker line into a log file the window reads, so the
+// person never has to catch a console window: the result, the exact Windows
+// message and the verdict all stay on screen.
+//
+// Two mistakes from the first version are gone on purpose:
+//   * no edited INF (a changed INF no longer matches the catalog signature,
+//     pnputil answers "недопустимые аргументы" and nothing is installed);
+//   * no inventing a driver name ("Canon LBP-810" was never registered, so
+//     Add-Printer answered "Указанный драйвер не существует").
+
+use std::path::Path;
+
+pub const MARK: &str = "AUTO|";
+pub const LOG: &str = "LOG|";
+
+#[derive(Clone, Debug, Default)]
+pub struct Inputs {
+    /// Folder with the unpacked CAPT driver files.
+    pub capt_dir: String,
+    /// Published model name from the INF, e.g. Canon LBP3010/LBP3018/LBP3050.
+    pub model: String,
+    /// Queue name to create or repair.
+    pub queue: String,
+    /// A port found in the registry, may be empty.
+    pub port_hint: String,
+    /// Marker file the window follows.
+    pub log: String,
+}
+
+pub struct Progress {
+    pub key: String,
+    pub state: String,
+    pub text: String,
+}
+
+fn q(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+const TEMPLATE: &str = r#"$ErrorActionPreference = 'Continue'
+$log = @@LOG@@
+function Mark([string]$k, [string]$s, [string]$t) {
+  try { Add-Content -LiteralPath $log -Value ('AUTO|' + $k + '|' + $s + '|' + $t) -Encoding UTF8 } catch {}
+}
+function Say([string]$t) {
+  if ([string]::IsNullOrWhiteSpace($t)) { return }
+  try { Add-Content -LiteralPath $log -Value ('LOG|' + $t.Trim()) -Encoding UTF8 } catch {}
+}
+Set-Content -LiteralPath $log -Value '' -Encoding UTF8
+Say 'Установка запущена с правами администратора'
+Mark 'admin' 'ok' 'Разрешение администратора получено'
+
+# --- 1. print service -------------------------------------------------------
+try {
+  $svc = Get-Service -Name Spooler -ErrorAction Stop
+  if ($svc.Status -ne 'Running') { Start-Service -Name Spooler -ErrorAction Stop }
+  Mark 'spooler' 'ok' 'Служба печати работает'
+} catch {
+  Mark 'spooler' 'fail' ('Служба печати недоступна: ' + $_.Exception.Message)
+}
+
+# --- 2. driver into the Windows driver store --------------------------------
+$dir   = @@DIR@@
+$inf   = Join-Path $dir 'CNAB8STD.INF'
+$model = @@MODEL@@
+$qname = @@QUEUE@@
+$port  = @@PORT@@
+
+if (-not (Test-Path -LiteralPath $inf)) {
+  Mark 'store' 'fail' 'Встроенный драйвер не распаковался — файл CNAB8STD.INF не найден'
+} else {
+  Mark 'store' 'run' 'Передаём подписанный драйвер в хранилище Windows'
+  $out  = (& pnputil.exe /add-driver $inf 2>&1 | Out-String)
+  $code = $LASTEXITCODE
+  Say $out
+  if ($code -eq 0) {
+    Mark 'store' 'ok' 'Windows принял драйвер в своё хранилище'
+  } elseif ($code -eq 259) {
+    Mark 'store' 'ok' 'Драйвер уже был в хранилище Windows'
+  } else {
+    $last = (($out -split "`r?`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -Last 1)
+    Mark 'store' 'fail' ('Хранилище Windows отказало (код ' + $code + '): ' + $last)
+  }
+}
+
+# --- 3. register the printer driver ----------------------------------------
+$driver = Get-PrinterDriver -Name $model -ErrorAction SilentlyContinue
+if ($driver) {
+  Mark 'driver' 'skip' 'Драйвер уже зарегистрирован в системе'
+} else {
+  Mark 'driver' 'run' 'Регистрируем драйвер печати'
+  $err = ''
+  try {
+    Add-PrinterDriver -Name $model -InfPath $inf -ErrorAction Stop
+  } catch {
+    $err = $_.Exception.Message
+    Say ('Первый способ: ' + $err)
+    try {
+      Add-PrinterDriver -Name $model -ErrorAction Stop
+    } catch {
+      $err = $_.Exception.Message
+      Say ('Второй способ: ' + $err)
+    }
+  }
+  $driver = Get-PrinterDriver -Name $model -ErrorAction SilentlyContinue
+  if ($driver) {
+    Mark 'driver' 'ok' 'Драйвер зарегистрирован: ' + $model
+  } else {
+    Mark 'driver' 'fail' ('Не удалось зарегистрировать драйвер: ' + $err)
+  }
+}
+
+# --- 4. the port Windows assigned the printer ------------------------------
+# The port is not something the person chooses: Windows names the socket the
+# cable is in (USB001, USB002, ...). Moving the cable creates a second entry
+# in the registry and leaves the old one behind, so the port is looked up
+# fresh every run, and the queue is pointed at whatever is attached now.
+$source = 'из прошлой настройки'
+$devicePort = ''
+try {
+  $ids = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
+           Where-Object { $_.InstanceId -like 'USBPRINT*' } |
+           ForEach-Object { $_.InstanceId })
+  foreach ($iid in $ids) {
+    if ($iid -notmatch 'LBP-?810') { continue }
+    $path = 'HKLM:\SYSTEM\CurrentControlSet\Enum\' + $iid
+    $pn = (Get-ItemProperty -LiteralPath $path -Name PortName -ErrorAction SilentlyContinue).PortName
+    if (-not $pn) {
+      $pn = (Get-ItemProperty -LiteralPath ($path + '\Device Parameters') -Name PortName -ErrorAction SilentlyContinue).PortName
+    }
+    if ($pn) { $devicePort = $pn; break }
+  }
+} catch { Say ('Живой поиск устройства: ' + $_.Exception.Message) }
+if ($devicePort) { $port = $devicePort; $source = 'устройство подключено сейчас' }
+if (-not $devicePort) {
+  $root = 'HKLM:\SYSTEM\CurrentControlSet\Enum\USBPRINT'
+  if (Test-Path -LiteralPath $root) {
+    foreach ($dev in Get-ChildItem -LiteralPath $root -ErrorAction SilentlyContinue) {
+      foreach ($inst in Get-ChildItem -LiteralPath $dev.PSPath -ErrorAction SilentlyContinue) {
+        $pn = (Get-ItemProperty -LiteralPath (Join-Path $inst.PSPath 'Device Parameters') -Name PortName -ErrorAction SilentlyContinue).PortName
+        if (-not $pn) { continue }
+        if ($dev.PSChildName -match 'LBP-?810' -or $inst.PSChildName -match 'LBP-?810') {
+          if (-not $port) { $port = $pn }
+        }
+      }
+    }
+  }
+}
+if (-not $port) {
+  $used = @(Get-Printer -ErrorAction SilentlyContinue | ForEach-Object { $_.PortName })
+  $free = @(Get-PrinterPort -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -like 'USB*' -and ($used -notcontains $_.Name) } |
+            Select-Object -First 1)
+  if ($free.Count -gt 0) { $port = $free[0].Name; $source = 'свободный порт USB' }
+}
+if ($port) {
+  Mark 'port' 'ok' ('Порт принтера: ' + $port + ' (' + $source + ') — подойдёт любой USB-порт')
+} else {
+  Mark 'port' 'skip' 'Принтер не найден по USB — вставьте кабель в любой свободный порт и запустите настройку ещё раз'
+}
+
+# --- 5. the queue -----------------------------------------------------------
+if ($driver -and $port) {
+  $existing = Get-Printer -Name $qname -ErrorAction SilentlyContinue
+  if ($existing) {
+    if ($existing.DriverName -eq $model -and $existing.PortName -eq $port) {
+      Mark 'queue' 'skip' 'Очередь уже настроена правильно: порт ' + $port
+    } else {
+      $moved = ($existing.PortName -ne $port)
+      try {
+        Set-Printer -Name $qname -DriverName $model -PortName $port -ErrorAction Stop
+        if ($moved) {
+          Mark 'queue' 'ok' ('Принтер в другом USB-порту — очередь перевязана с ' + $existing.PortName + ' на ' + $port)
+        } else {
+          Mark 'queue' 'ok' ('Очередь исправлена: драйвер ' + $model + ', порт ' + $port)
+        }
+      } catch {
+        Mark 'queue' 'fail' ('Не удалось исправить очередь: ' + $_.Exception.Message)
+      }
+    }
+  } else {
+    try {
+      Add-Printer -Name $qname -DriverName $model -PortName $port -ErrorAction Stop
+      Mark 'queue' 'ok' ('Создана очередь «' + $qname + '» на порту ' + $port)
+    } catch {
+      Mark 'queue' 'fail' ('Не удалось создать очередь: ' + $_.Exception.Message)
+    }
+  }
+} else {
+  Mark 'queue' 'skip' 'Очередь не создана: ждём подключения принтера'
+}
+
+# --- 6. verdict -------------------------------------------------------------
+$final = Get-Printer -Name $qname -ErrorAction SilentlyContinue
+if ($final) {
+  Mark 'done' 'ok' ('Готово: «' + $qname + '» — драйвер ' + $final.DriverName + ', порт ' + $final.PortName)
+} else {
+  $why = @()
+  $why += 'очередь не создана'
+  if (-not $driver) { $why += 'драйвер не зарегистрирован' }
+  if (-not $port) { $why += 'принтер не подключён' }
+  Mark 'done' 'fail' ('Не всё готово: ' + ($why -join ', '))
+}
+"#;
+
+pub fn build_script(i: &Inputs) -> String {
+    TEMPLATE
+        .replace("@@LOG@@", &q(&i.log))
+        .replace("@@DIR@@", &q(&i.capt_dir))
+        .replace("@@MODEL@@", &q(&i.model))
+        .replace("@@QUEUE@@", &q(&i.queue))
+        .replace("@@PORT@@", &q(&i.port_hint))
+}
+
+pub fn write_script(i: &Inputs, dir: &Path) -> Result<std::path::PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("Не удалось создать папку: {e}"))?;
+    let path = dir.join("autosetup.ps1");
+    let text = build_script(i);
+    // PowerShell 5.1 reads a .ps1 without a BOM as ANSI, which would garble
+    // the Russian progress lines. Write UTF-8 with a BOM.
+    let mut bytes = vec![0xef, 0xbb, 0xbf];
+    bytes.extend_from_slice(text.as_bytes());
+    std::fs::write(&path, bytes).map_err(|e| format!("Не удалось записать сценарий: {e}"))?;
+    Ok(path)
+}
+
+/// Start the prepared script with one UAC prompt. The window reads the log.
+pub fn launch(script: &Path) -> Result<(), String> {
+    crate::sys::run_elevated_file(script)
+}
+
+pub fn parse_line(line: &str) -> Option<Progress> {
+    let line = line.trim().trim_start_matches('\u{feff}');
+    let body = line.strip_prefix(MARK)?;
+    let mut parts = body.splitn(3, '|');
+    let key = parts.next()?.trim().to_string();
+    let state = parts.next().unwrap_or("").trim().to_string();
+    let text = parts.next().unwrap_or("").trim().to_string();
+    if key.is_empty() {
+        return None;
+    }
+    Some(Progress { key, state, text })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inputs() -> Inputs {
+        Inputs {
+            capt_dir: "C:\\Users\\me\\AppData\\Local\\Necromant-LBP810\\capt64".into(),
+            model: crate::bundle::CAPT_MODEL.into(),
+            queue: crate::bundle::QUEUE_NAME.into(),
+            port_hint: "USB001".into(),
+            log: "C:\\Temp\\auto.log".into(),
+        }
+    }
+
+    #[test]
+    fn script_installs_the_signed_driver_without_editing_it() {
+        let text = build_script(&inputs());
+        assert!(text.contains("pnputil.exe /add-driver $inf"));
+        assert!(!text.contains("/install"), "pnputil /install rejects printer INFs");
+        assert!(text.contains("Add-PrinterDriver -Name $model -InfPath $inf"));
+        assert!(text.contains("Add-Printer -Name $qname"));
+        assert!(text.contains("Set-Printer -Name $qname"));
+        assert!(!text.contains("LBP810_Bridge"));
+        assert!(!text.contains("RunAs"));
+    }
+
+    #[test]
+    fn marks_the_port_and_the_verdict() {
+        let text = build_script(&inputs());
+        assert!(text.contains("Mark 'port' 'ok'"));
+        assert!(text.contains("Mark 'done'"));
+        assert!(text.contains("Enum\\USBPRINT"));
+        assert!(text.contains("$qname = 'Canon LBP-810'"));
+    }
+
+    #[test]
+    fn looks_for_the_printer_on_any_usb_port() {
+        let text = build_script(&inputs());
+        // The attached device wins over a stale registry entry from an old socket.
+        assert!(text.contains("Get-PnpDevice -PresentOnly"));
+        assert!(text.contains("Where-Object { $_.InstanceId -like 'USBPRINT*' }"));
+        assert!(text.contains("if ($devicePort) { $port = $devicePort"));
+        // A moved cable is repaired, not reported as an error.
+        assert!(text.contains("Set-Printer -Name $qname"));
+        assert!(text.contains("перевязана с "));
+        assert!(text.contains("подойдёт любой USB-порт"));
+    }
+
+    #[test]
+    fn parses_progress_markers() {
+        let p = parse_line("AUTO|driver|ok|Драйвер зарегистрирован").expect("marker");
+        assert_eq!(p.key, "driver");
+        assert_eq!(p.state, "ok");
+        assert_eq!(p.text, "Драйвер зарегистрирован");
+        assert!(parse_line("noise").is_none());
+        assert!(parse_line("\u{feff}AUTO|admin|ok|Права получены").is_some());
+    }
+
+    #[test]
+    fn script_is_valid_powershell() {
+        let dir = std::env::temp_dir().join("necromant-setup-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = write_script(&inputs(), &dir).expect("script");
+        let quoted = path.display().to_string().replace('\'', "''");
+        let check = format!(
+            "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('{quoted}',[ref]$t,[ref]$e);\
+             if ($e.Count -gt 0) {{ $e | ForEach-Object {{ $_.Message }}; exit 2 }} else {{ 'ok' }}"
+        );
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &check])
+            .output()
+            .expect("powershell");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "PowerShell rejected the setup script: {text}");
+        assert!(text.contains("ok"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

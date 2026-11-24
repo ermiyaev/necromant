@@ -1,0 +1,10 @@
+# Build output
+target/
+# Craft Anything artifacts (regenerated, large)
+checks/
+shots/
+investigation.cany/
+# Runtime work folders
+work/
+inbox/
+*.log

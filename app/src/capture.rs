@@ -1,0 +1,295 @@
+//! A finished page from another program, turned into paper on the LBP-810.
+//!
+//! Two things can arrive here:
+//!   * a PDF that «Некромант» received from Word, Chrome or a PDF viewer (the
+//!     receiver queue in `inbox.rs`), or a PDF the capsule itself asked Word to
+//!     write for a dropped `.docx`;
+//!   * an XPS or EMF page, e.g. a spool file a person saved by hand.
+//!
+//! In both cases the page is already laid out by the program that made it, so
+//! the capsule never re-flows text: Windows draws the pages at 600 dpi, each
+//! page is mapped onto the printer's own page window at its true size, and the
+//! dots go over CAPT 1 exactly like a picture dropped into the window.
+
+use crate::{capt, emf, pdf, print, spool, xps};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Where one document's pages are unpacked while it is printed.
+pub fn work_dir(tag: &str) -> PathBuf {
+    crate::sys::app_dir().join("work").join(tag)
+}
+
+pub fn any_queued(queue: &str) -> Option<spool::Job> {
+    let jobs = spool::jobs(queue).ok()?;
+    jobs.into_iter()
+        .find(|j| !j.spooling() && !j.deleting())
+}
+
+fn image_page(path: &Path) -> Result<print::Page, String> {
+    let img = image::open(path)
+        .map_err(|e| format!("Страница задания не открылась: {e}"))?
+        .to_luma8();
+    Ok(print::Page {
+        width: img.width(),
+        height: img.height(),
+        pixels: img.into_raw(),
+    })
+}
+
+/// Send every page to the device. Returns how many sheets went out.
+pub fn send_pages(
+    pages: &[print::Page],
+    progress: &mut dyn FnMut(&str, f32),
+    cancel: &AtomicBool,
+) -> Result<usize, String> {
+    if pages.is_empty() {
+        return Err("В задании не оказалось ни одной страницы.".into());
+    }
+    if !capt::Printer::present() {
+        return Err(
+            "Принтер сейчас не виден на USB. Задание осталось на месте: включите принтер \
+             и нажмите «Напечатать» ещё раз."
+                .into(),
+        );
+    }
+    let mut printer = capt::Printer::open()?;
+    let total = pages.len();
+    for (index, page) in pages.iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(capt::CANCELLED.into());
+        }
+        let share = index as f32 / total as f32;
+        progress(
+            &format!("Готовлю страницу {} из {total}", index + 1),
+            0.15 + share * 0.25,
+        );
+        let rows = capt::rows_from_page(page);
+        progress(
+            &format!(
+                "Отправляю страницу {} из {total} в принтер ({}×{} точек)",
+                index + 1,
+                page.width,
+                page.height
+            ),
+            0.40 + share * 0.55,
+        );
+        printer.send_page(&rows, capt::A4_LINE_BYTES, capt::A4_ROWS, progress, cancel)?;
+    }
+    progress("Последняя страница ушла", 0.96);
+    Ok(total)
+}
+
+/// Draw a page file with the reader Windows has for its format.
+fn pages_of(source: &Path, dir: &Path, progress: &mut dyn FnMut(&str, f32))
+    -> Result<Vec<print::Page>, String>
+{
+    let ext = source
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let magic = std::fs::read(source)
+        .map(|b| b[..b.len().min(64)].to_vec())
+        .unwrap_or_default();
+    let is_pdf = magic.starts_with(b"%PDF");
+    let is_zip = magic.starts_with(b"PK");
+    let is_emf = magic.windows(4).any(|w| w == b" EMF");
+
+    if is_pdf || ext == "pdf" {
+        progress("Рисую страницы задания в 600 dpi", 0.08);
+        let rendered = pdf::render(source, dir, 600)?;
+        let mut pages = Vec::with_capacity(rendered.len());
+        for file in rendered {
+            pages.push(image_page(&file.path)?);
+        }
+        return Ok(pages);
+    }
+    if is_zip || ext == "xps" || ext == "oxps" {
+        progress("Рисую страницы задания в 600 dpi", 0.08);
+        let rendered = xps::render(source, dir, 600)?;
+        let mut pages = Vec::with_capacity(rendered.len());
+        for file in rendered {
+            pages.push(image_page(&file.path)?);
+        }
+        return Ok(pages);
+    }
+    if is_emf || ext == "emf" {
+        progress("Рисую страницы задания в 600 dpi", 0.08);
+        return emf::render(&std::fs::read(source).map_err(|e| format!("Файл не читается: {e}"))?, 600);
+    }
+    Err(format!(
+        "Не понятно, что лежит в файле {}: это не PDF, не XPS и не EMF.",
+        source.display()
+    ))
+}
+
+/// Print one finished page file (PDF, XPS or EMF) on the LBP-810.
+pub fn print_file(
+    source: &Path,
+    name: &str,
+    progress: &mut dyn FnMut(&str, f32),
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    progress("Разбираю задание", 0.02);
+    let tag = format!(
+        "page-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    );
+    let dir = work_dir(&tag);
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Не удалось создать рабочую папку задания: {e}"))?;
+    let pages = match pages_of(source, &dir, progress) {
+        Ok(pages) => pages,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    let total = match send_pages(&pages, progress, cancel) {
+        Ok(total) => total,
+        Err(e) => {
+            // The page file itself stays where it was, so nothing is lost.
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    let pages_word = match total {
+        1 => "1 страница".to_string(),
+        n => format!("{n} страницы"),
+    };
+    Ok(format!("«{name}»: {pages_word} напечатано"))
+}
+
+/// Print one job that is still in the old Windows queue as a spool file. Kept
+/// for a saved XPS/EMF file and for the `--queue-print` check; the normal way a
+/// page arrives is `print_file`.
+pub fn print_job(
+    queue: &str,
+    id: u32,
+    name: &str,
+    progress: &mut dyn FnMut(&str, f32),
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    progress("Забираю страницу из очереди Windows", 0.02);
+    let spooled = spool::load_job(queue, id)?;
+    if spooled.format == spool::Format::Other {
+        return Err(format!(
+            "Задание сохранено в формате, который капсула не читает ({} байт, первые байты: {}).",
+            spooled.bytes,
+            spool::hex_head(&spooled.head)
+        ));
+    }
+    let dir = work_dir(&format!("job-{id}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Не удалось создать рабочую папку задания: {e}"))?;
+    let source = dir.join(match spooled.format {
+        spool::Format::Xps => "job.xps",
+        _ => "job.emf",
+    });
+    let body: &[u8] = if spooled.format == spool::Format::Xps && !spooled.data.starts_with(b"PK") {
+        let scan = &spooled.data[..spooled.data.len().min(4096)];
+        let at = scan
+            .windows(4)
+            .position(|w| w == b"PK\x03\x04")
+            .unwrap_or(0);
+        &spooled.data[at..]
+    } else {
+        &spooled.data
+    };
+    std::fs::write(&source, body).map_err(|e| format!("Не удалось сохранить страницу: {e}"))?;
+    drop(spooled);
+
+    let pages = match pages_of(&source, &dir, progress) {
+        Ok(pages) => pages,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    let total = match send_pages(&pages, progress, cancel) {
+        Ok(total) => total,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(e);
+        }
+    };
+    progress("Убираю задание из очереди Windows", 0.98);
+    spool::delete_job(queue, id)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    let pages_word = match total {
+        1 => "1 страница".to_string(),
+        n => format!("{n} страницы"),
+    };
+    Ok(format!("«{name}»: {pages_word} напечатано, задание убрано из очереди"))
+}
+
+/// The diagnostic line for one job: what the queue holds and whether the
+/// capsule would be able to read it. Used by `--queue-probe`.
+pub fn probe(queue: &str, id: u32) -> String {
+    match spool::load_job(queue, id) {
+        Ok(spooled) => format!(
+            "задание {id}: файл {}, {} байт, формат {}",
+            spooled
+                .path
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "?".into()),
+            spooled.bytes,
+            spooled.format.label()
+        ),
+        Err(e) => format!("задание {id}: {e}"),
+    }
+}
+
+/// The same for a page already on disk.
+pub fn probe_file(path: &Path) -> String {
+    match std::fs::read(path) {
+        Ok(bytes) => format!(
+            "{}: {} байт, формат {}, первые байты {}",
+            path.display(),
+            bytes.len(),
+            spool::detect_format(&bytes).label(),
+            spool::hex_head(&bytes[..bytes.len().min(16)])
+        ),
+        Err(e) => format!("{}: {e}", path.display()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_work_folder_is_inside_the_program_folder() {
+        let dir = work_dir("page-12");
+        assert!(dir.ends_with("page-12"));
+        assert!(dir.starts_with(crate::sys::app_dir()));
+    }
+
+    #[test]
+    fn a_missing_unknown_file_is_explained_not_ignored() {
+        let dir = std::env::temp_dir().join("necromant-capture-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("strange.bin");
+        std::fs::write(&file, b"not a page").unwrap();
+        let mut say = |_: &str, _: f32| {};
+        let err = pages_of(&file, &dir, &mut say).unwrap_err();
+        assert!(err.contains("не PDF"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nothing_is_sent_when_there_are_no_pages() {
+        let cancel = AtomicBool::new(false);
+        let mut say = |_: &str, _: f32| {};
+        let err = send_pages(&[], &mut say, &cancel).unwrap_err();
+        assert!(err.contains("ни одной страницы"), "{err}");
+    }
+}

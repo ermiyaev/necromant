@@ -1,0 +1,1090 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "stub marker",
+      "group": "package",
+      "value": "NMC\\x01sfx\\x02",
+      "source": "8-byte block at 0x407918 (file byte 25368)"
+    },
+    {
+      "name": "header crc",
+      "group": "package",
+      "value": "0xE6A1C9A4",
+      "source": "field 0x407920; computed by 0x4036af -> 0x403a1a -> 0x401709"
+    },
+    {
+      "name": "header length",
+      "group": "package",
+      "value": 28222,
+      "unit": "bytes",
+      "source": "field 0x407924 (0x6E3E); also the first local ZIP header"
+    },
+    {
+      "name": "payload section start",
+      "group": "package",
+      "value": 28160,
+      "unit": "bytes",
+      "source": "field 0x407928 (0x6E00); PE section _winzip_ raw pointer 0x6e00"
+    },
+    {
+      "name": "end of central directory",
+      "group": "package",
+      "value": 1954529,
+      "unit": "bytes",
+      "source": "field 0x40792c; signature PK 05 06 read at startup by 0x402dea"
+    },
+    {
+      "name": "unpacked total",
+      "group": "package",
+      "value": 3368567,
+      "unit": "bytes",
+      "source": "field 0x407930; equals the sum of uncompressed sizes in the ZIP directory"
+    },
+    {
+      "name": "stub flags",
+      "group": "package",
+      "value": "0x10A0A",
+      "source": "field 0x407934; bits 0x2, 0x8, 0x200, 0x800, 0x10000"
+    },
+    {
+      "name": "sfx header ready word",
+      "group": "package",
+      "value": "0xFFFF",
+      "source": "word at 0x407942 (block+0x2A); 0x403218 shows message 0 and refuses the dialog when it is zero"
+    },
+    {
+      "name": "flag 0x2",
+      "group": "package",
+      "value": "overwrite without asking is on by default",
+      "source": "0x403218 -> DAT_004078d4 -> 0x401ab2"
+    },
+    {
+      "name": "flag 0x200",
+      "group": "package",
+      "value": "silent: no message boxes, window closes itself",
+      "source": "0x402511 -> DAT_00407e30"
+    },
+    {
+      "name": "flag 0x800",
+      "group": "package",
+      "value": "header CRC starts after the PE headers",
+      "source": "0x4036af tests byte 1 & 8 -> 0x403a1a (e_lfanew + 0xF8)"
+    },
+    {
+      "name": "flag 0x1000",
+      "group": "package",
+      "value": "multi-part archive: 0x40132a asks for the next disk and the progress timer is skipped; not set here",
+      "source": "0x402dea sets DAT_00407e14, tested by 0x402511 and 0x40132a"
+    },
+    {
+      "name": "flag 0x8000",
+      "group": "package",
+      "value": "next volumes use the .EXE extension instead of .ZIP (0x4079b8 vs 0x4079b0); not set here",
+      "source": "0x402dea sets DAT_00407e18, used at the end of 0x40132a"
+    },
+    {
+      "name": "crc polynomial",
+      "group": "package",
+      "value": "0xEDB88320, init 0xFFFFFFFF, final xor",
+      "source": "0x401709 (table at 0x407ea0)"
+    },
+    {
+      "name": "archive entries",
+      "group": "package",
+      "value": 37,
+      "source": "ZIP central directory at 1951004"
+    },
+    {
+      "name": "package files",
+      "group": "package",
+      "value": 34,
+      "source": "ZIP central directory (3 of the 37 entries are folders)"
+    },
+    {
+      "name": "compressed total",
+      "group": "package",
+      "value": 1919849,
+      "unit": "bytes",
+      "source": "sum of compressed sizes in the ZIP directory"
+    },
+    {
+      "name": "archive size",
+      "group": "package",
+      "value": 1926594,
+      "unit": "bytes",
+      "source": "file size 1954816 minus header length 28222"
+    },
+    {
+      "name": "max file name",
+      "group": "package",
+      "value": 200,
+      "unit": "bytes",
+      "source": "0x403d36 rejects DAT_00408416 > 200, message 50"
+    },
+    {
+      "name": "max path",
+      "group": "package",
+      "value": "260 bytes accepted, 261 rejected (folder + 1 + name < 0x105)",
+      "source": "0x40176e and 0x401877 append only while < 0x105; messages 28 and 32"
+    },
+    {
+      "name": "drive letter rule",
+      "group": "package",
+      "value": "only a ':' in the second character is checked, by GetDriveTypeA",
+      "source": "0x401877 -> 0x401849; invalid drive is message 45"
+    },
+    {
+      "name": "extract buffer",
+      "group": "package",
+      "value": 2048,
+      "unit": "bytes",
+      "source": "0x403a27 flush at 0x800"
+    },
+    {
+      "name": "progress refresh",
+      "group": "package",
+      "value": 65536,
+      "unit": "bytes",
+      "source": "0x4015a5 (0x10000)"
+    },
+    {
+      "name": "progress counted bytes",
+      "group": "package",
+      "value": "only full 2048-byte buffers; each file contributes floor(size / 2048) * 2048, this package 3336192 of 3368567",
+      "source": "0x403a27 calls 0x4015a5 only when a 0x800 buffer fills; the last partial buffer is written by 0x403a27 but never counted, so 0x4015a5 ends at 99 %"
+    },
+    {
+      "name": "progress formula",
+      "group": "package",
+      "value": "bytes*100/total, or bytes/(total/100) when total >= 100",
+      "source": "0x4015a5, 0x401ab2; total = field 0x407930"
+    },
+    {
+      "name": "meter timer",
+      "group": "package",
+      "value": 500,
+      "unit": "ms",
+      "source": "0x402511 SetTimer(0x45, 500), only when EOCD (0x40792c) < 0x80000 and flag 0x1000 is clear"
+    },
+    {
+      "name": "meter eocd limit",
+      "group": "package",
+      "value": 524288,
+      "unit": "bytes",
+      "source": "0x402511 compares DAT_0040792c with 0x80000 before calling SetTimer(0x45, 500)"
+    },
+    {
+      "name": "meter threshold divisor",
+      "group": "package",
+      "value": 3,
+      "source": "0x402511 WM_TIMER 0x45: while DAT_00407e1c < DAT_00407930 / 3 it hides the status line and shows the bar, then kills the timer"
+    },
+    {
+      "name": "meter visibility",
+      "group": "package",
+      "value": "the timer reveals the bar while progress < total/3 and then removes itself; without a timer the bar shows at once",
+      "source": "0x402511 WM_TIMER 0x113 and the SetTimer branch"
+    },
+    {
+      "name": "message 40 format",
+      "group": "package",
+      "value": "%s\\n\\n%s\\n",
+      "source": "decoded table at 0x407000; 0x402511 About passes only the seventh settings string, so the second %s comes from the stack"
+    },
+    {
+      "name": "header flag 0x100",
+      "group": "package",
+      "value": "initial 'password needed' value, replaced per entry by the ZIP flag bit 0x1",
+      "source": "0x403218 -> DAT_00407e08; 0x403d36 overwrites it from DAT_00408402 & 1; 0x4022b8 reads it"
+    },
+    {
+      "name": "meter font",
+      "group": "package",
+      "value": "MS Sans Serif, height -(LOGPIXELSY*6/72), charset 0x80",
+      "source": "0x4020a8"
+    },
+    {
+      "name": "default folder order",
+      "group": "package",
+      "value": "%TMP%, then %TEMP%, then the Windows directory (only when the settings string is empty)",
+      "source": "0x4024a5, called by 0x402511"
+    },
+    {
+      "name": "folder field limit",
+      "group": "package",
+      "value": 260,
+      "unit": "chars",
+      "source": "0x402511 SendDlgItemMessage(0x6a, 0xc5, 0x104) = EM_SETLIMITTEXT"
+    },
+    {
+      "name": "folder separator check",
+      "group": "package",
+      "value": "0x402397 only refuses / or \\ inside a double-byte character (CharNextA step > 1), so message 52 never fires on Russian Windows",
+      "source": "0x402397 (cmp eax,1 / jle skips the check), 0x402511"
+    },
+    {
+      "name": "dos time clamp",
+      "group": "package",
+      "value": "sec field <= 29, min field <= 0x760, hour field <= 0xB800",
+      "source": "0x401224"
+    },
+    {
+      "name": "dos date clamp",
+      "group": "package",
+      "value": "day 1..31 (0 becomes 1), month 1..12",
+      "source": "0x401224"
+    },
+    {
+      "name": "message table",
+      "group": "package",
+      "value": "54 offsets, 53 strings, 1808 compressed -> 4060 bytes: 3410 text + 650 dialog template, OEM CP866",
+      "source": "0x4037a3 inflates 0x4070d8 into a 0x1530 buffer; 0x40108f indexes offsets at 0x407000; 0x403218 uses entry 53 as the dialog template"
+    },
+    {
+      "name": "message buffer guard",
+      "group": "package",
+      "value": "5424-byte buffer, guard 0xDEAD at 0x152E",
+      "source": "0x4037a3: LocalAlloc(0x1530), writes 0xDE before and 0xAD at 0x152F, refuses the block if the inflater overwrites them"
+    },
+    {
+      "name": "message count",
+      "group": "package",
+      "value": 53,
+      "source": "0x40108f(0..52): 54 offsets at 0x407000, entry 53 is the dialog template, so 53 strings are messages"
+    },
+    {
+      "name": "message table entries",
+      "group": "package",
+      "value": 54,
+      "source": "dword count at 0x407000 read by 0x4037a3/0x40108f; index 53 = 3410 points at the template"
+    },
+    {
+      "name": "message table address",
+      "group": "package",
+      "value": "0x407000",
+      "source": "0x4037a3 sets DAT_0040841c = 0x4070d8 for the text; the offsets themselves live at 0x407000"
+    },
+    {
+      "name": "dialog template offset",
+      "group": "package",
+      "value": 3410,
+      "source": "offset table entry 53; 0x403218 copies it as FUN_0040108f(0x35) into DialogBoxIndirectParamA"
+    },
+    {
+      "name": "dialog template length",
+      "group": "package",
+      "value": 650,
+      "source": "0x4070d4 says 3410 text bytes, the inflated block is 4060, so the template is 4060 - 3410"
+    },
+    {
+      "name": "message block bytes",
+      "group": "package",
+      "value": 1808,
+      "source": "0x4037a3 sets DAT_004083d4 = 0x710 before calling the inflater on 0x4070d8"
+    },
+    {
+      "name": "settings strings",
+      "group": "package",
+      "value": 8,
+      "source": "0x403858 copies eight null-terminated strings into 0x407ce8, 0x407e40, 0x407e44, 0x407c80, 0x407ce4, 0x407e4c, 0x407e48, 0x407e50"
+    },
+    {
+      "name": "message 7 offset",
+      "group": "package",
+      "value": 367,
+      "source": "offset table entry 7; 0x40302c compares the first command-line word with message 7 (NOAUTO)"
+    },
+    {
+      "name": "settings block",
+      "group": "package",
+      "value": "62 -> 56 bytes, eight strings",
+      "source": "0x403858 reads DAT_00407924 - DAT_00407928 bytes at file offset 28 160 (0x40A000) and inflates them"
+    },
+    {
+      "name": "settings folder",
+      "group": "package",
+      "value": ".",
+      "source": "first string -> DAT_00407ce8; '.' is expanded by 0x4010e5 to the current directory, which 0x403218 set to the .exe folder"
+    },
+    {
+      "name": "settings licensee",
+      "group": "package",
+      "value": "Canon Europe Ltd",
+      "source": "fourth string -> DAT_00407c80; 0x402511 tests only whether it is empty: empty -> message 42 in the status line and WM_COMMAND 199, About (0x70) -> messages 43/44"
+    },
+    {
+      "name": "settings command line",
+      "group": "package",
+      "value": "-win32 -le -auto -d* -overwrite",
+      "source": "eighth string -> DAT_00407e50"
+    },
+    {
+      "name": "empty licensee wipes the CRC table",
+      "group": "package",
+      "value": "0x401056(0x407ea0, 0, 0x400) after 0x4016e9 built the 256-entry table",
+      "source": "0x402dea checks DAT_00407c80 (the licensee from 0x403858) and zeroes the 1024-byte table; 0x401709 then returns a constant, so the first 0x403a27 file check fails with message 30. Not triggered here: Canon Europe Ltd"
+    },
+    {
+      "name": "settings open file",
+      "group": "package",
+      "value": "empty, so the open-when-done box is hidden",
+      "source": "second string -> DAT_00407e40; 0x402511 hides control 0x6f"
+    },
+    {
+      "name": "entry point",
+      "group": "package",
+      "value": "0x4039d8",
+      "source": "PE header"
+    },
+    {
+      "name": "entry point self-check",
+      "group": "package",
+      "value": "0x39d8, compared with PE+0x28; a mismatch is message 39",
+      "source": "0x403178 reads 0x40 DOS bytes, seeks e_lfanew, reads 0xF8 PE bytes and compares the dword at 0x40794e"
+    },
+    {
+      "name": "end record signatures",
+      "group": "package",
+      "value": "PK 05 06 или PK 05 05",
+      "source": "0x402dea compares the 4 bytes at 0x40792c with both signatures"
+    },
+    {
+      "name": "info switch",
+      "group": "package",
+      "value": "-info prints the eighth settings string and exits",
+      "source": "0x403218 compares the command line with the 5 bytes at 0x407a60 and shows DAT_00407e50 in a message box"
+    },
+    {
+      "name": "WinMain",
+      "group": "package",
+      "value": "0x403218",
+      "source": "entry calls it; DialogBoxIndirectParamA inside"
+    },
+    {
+      "name": "dialog procedure",
+      "group": "package",
+      "value": "0x402511",
+      "source": "DialogBoxIndirectParamA in WinMain"
+    },
+    {
+      "name": "driver version",
+      "group": "package",
+      "value": "1.10.1.014",
+      "source": "INF DriverVer (WinVista/CAP1ASTK.INF)"
+    },
+    {
+      "name": "driver date",
+      "group": "package",
+      "value": "2007-05-21",
+      "source": "INF DriverVer"
+    },
+    {
+      "name": "driver architecture",
+      "group": "package",
+      "value": "x86 only",
+      "source": "INF sections NTx86.5.1 / NTx86.6.0"
+    },
+    {
+      "name": "driver files",
+      "group": "package",
+      "value": 20,
+      "source": "INF CopyFiles=CAPT_ALL_FILES"
+    },
+    {
+      "name": "driver file",
+      "group": "package",
+      "value": "CAP1K.DLL",
+      "source": "INF DriverFile"
+    },
+    {
+      "name": "config file",
+      "group": "package",
+      "value": "CAP1UIK.DLL",
+      "source": "INF ConfigFile"
+    },
+    {
+      "name": "help file",
+      "group": "package",
+      "value": "CAP1A.HLP",
+      "source": "INF HelpFile"
+    },
+    {
+      "name": "language monitor",
+      "group": "package",
+      "value": "CAPT Monitor,CAPMONK.DLL",
+      "source": "INF LanguageMonitor"
+    },
+    {
+      "name": "catalog file",
+      "group": "package",
+      "value": "CAP1ASTK.CAT",
+      "source": "INF CatalogFile"
+    },
+    {
+      "name": "printer class guid",
+      "group": "package",
+      "value": "{4D36E979-E325-11CE-BFC1-08002BE10318}",
+      "source": "INF ClassGUID"
+    },
+    {
+      "name": "spool drivers dir id",
+      "group": "package",
+      "value": 66002,
+      "source": "INF [DestinationDirs] CAPT_SYS_FILES"
+    },
+    {
+      "name": "driver dir id",
+      "group": "package",
+      "value": 66000,
+      "source": "INF [DestinationDirs] DefaultDestDir"
+    },
+    {
+      "name": "resolution 600",
+      "group": "printing",
+      "value": 600,
+      "unit": "dpi",
+      "source": "label in CAP1UIK.DLL resources 0x6a944c78"
+    },
+    {
+      "name": "resolution 300",
+      "group": "printing",
+      "value": 300,
+      "unit": "dpi",
+      "source": "label in CAP1UIK.DLL resources 0x6a944c88"
+    },
+    {
+      "name": "paper Letter",
+      "group": "printing",
+      "value": "Letter",
+      "source": "UTF-16 resource string in CAP1UIK.DLL at file offset 0x440da"
+    },
+    {
+      "name": "paper Legal",
+      "group": "printing",
+      "value": "Legal",
+      "source": "UTF-16 resource string in CAP1UIK.DLL at file offset 0x1cdda"
+    },
+    {
+      "name": "paper A4",
+      "group": "printing",
+      "value": "A4",
+      "source": "UTF-16 resource string in CAP1UIK.DLL at file offset 0x440f4 (next to B5, DL, C5, Monarch)"
+    },
+    {
+      "name": "default paper",
+      "group": "printing",
+      "value": "A4",
+      "source": "the driver's own paper list contains A4; the capsule keeps it as the default"
+    },
+    {
+      "name": "preview resolution",
+      "group": "printing",
+      "value": 300,
+      "unit": "dpi",
+      "source": "CAP1UIK.DLL resources 0x1e9ae '600 dpi.' and 0x1e9da '300 dpi.'; preview uses the lower real setting"
+    },
+    {
+      "name": "default margin",
+      "group": "printing",
+      "value": 12,
+      "unit": "mm",
+      "estimated": true
+    },
+    {
+      "name": "job font size",
+      "group": "printing",
+      "value": 10.5,
+      "unit": "pt",
+      "estimated": true
+    },
+    {
+      "name": "usb hardware id",
+      "group": "bridge",
+      "value": "USBPRINT\\CanonLBP-810AC2D",
+      "source": "INF [Manufacturer] model list"
+    },
+    {
+      "name": "lpt hardware id",
+      "group": "bridge",
+      "value": "LPTENUM\\CanonLBP-810AC2D",
+      "source": "INF [Manufacturer] model list"
+    },
+    {
+      "name": "bridge model name",
+      "group": "bridge",
+      "value": "Canon LBP-810",
+      "source": "INF DEVICE string"
+    },
+    {
+      "name": "monitor interface",
+      "group": "package",
+      "value": "InitializePrintMonitor",
+      "source": "CAPMONK.DLL export table"
+    },
+    {
+      "name": "graphics driver exports",
+      "group": "package",
+      "value": "DrvEnableDriver, DrvDisableDriver, DrvQueryDriverInfo",
+      "source": "CAP1K.DLL export table"
+    },
+    {
+      "name": "installed driver model",
+      "group": "bridge",
+      "value": "Canon LBP3010/LBP3018/LBP3050",
+      "source": "CNAB8STD.INF line 19"
+    },
+    {
+      "name": "installed driver version",
+      "group": "bridge",
+      "value": "1.10.0.0",
+      "source": "CNAB8STD.INF DriverVer"
+    },
+    {
+      "name": "installed driver date",
+      "group": "bridge",
+      "value": "2012-10-29",
+      "source": "CNAB8STD.INF DriverVer"
+    },
+    {
+      "name": "installed driver architecture",
+      "group": "bridge",
+      "value": "x64",
+      "source": "PE machine 0x8664 in CNAB8M.DLL, CNAB8MUI.DLL, CNAP2LMD.DLL, CNAB8STD.DLL"
+    },
+    {
+      "name": "installed driver signature",
+      "group": "bridge",
+      "value": "Microsoft Windows Hardware Compatibility Publisher",
+      "source": "Authenticode signature of cnab8std.cat: Valid"
+    },
+    {
+      "name": "installed driver language",
+      "group": "bridge",
+      "value": "CAPT 3",
+      "source": "MISC/INSDRV.INI CAPTVERSION=300"
+    },
+    {
+      "name": "bundled driver files",
+      "group": "bridge",
+      "value": 41,
+      "source": "app/assets/capt64 (39 driver files + INF + CAT, README)"
+    },
+    {
+      "name": "bundled driver size",
+      "group": "bridge",
+      "value": 19686980,
+      "unit": "bytes",
+      "source": "sum of the expanded CAPT driver folder"
+    },
+    {
+      "name": "bundled original size",
+      "group": "bridge",
+      "value": 1954816,
+      "unit": "bytes",
+      "source": "LBP-810_R110_V110_Win_x32_RU_7.exe"
+    },
+    {
+      "name": "queue name",
+      "group": "bridge",
+      "value": "Canon LBP-810",
+      "source": "app/src/bundle.rs QUEUE_NAME"
+    },
+    {
+      "name": "administrator prompts",
+      "group": "install",
+      "value": 1,
+      "source": "setup.rs: one Start-Process -Verb RunAs, the rest runs hidden"
+    },
+    {
+      "name": "install timeout",
+      "group": "install",
+      "value": 240,
+      "unit": "s",
+      "source": "main.rs poll_setup"
+    },
+    {
+      "name": "install silent warning",
+      "group": "install",
+      "value": 70,
+      "unit": "s",
+      "source": "main.rs poll_setup, no marker yet"
+    },
+    {
+      "name": "port lookup key",
+      "group": "install",
+      "value": "SYSTEM\\CurrentControlSet\\Enum\\USBPRINT\\<id>\\<instance>\\Device Parameters\\PortName",
+      "source": "install.rs lbp810_port, written by usbprint.sys"
+    },
+    {
+      "name": "driver store call",
+      "group": "install",
+      "value": "pnputil.exe /add-driver <INF>",
+      "source": "setup.rs; no /install, which Windows rejects for printer INFs"
+    },
+    {
+      "name": "driver registration call",
+      "group": "install",
+      "value": "Add-PrinterDriver -Name <INF model> -InfPath <INF>",
+      "source": "setup.rs"
+    },
+    {
+      "name": "queue creation call",
+      "group": "install",
+      "value": "Add-Printer -Name <queue> -DriverName <registered model> -PortName <registry port>",
+      "source": "setup.rs"
+    },
+    {
+      "name": "inf edit",
+      "group": "install",
+      "value": "none — the signed INF and its catalog stay untouched",
+      "source": "setup.rs; a patched INF breaks CNAB8STD.CAT"
+    },
+    {
+      "name": "screenshot frames",
+      "group": "ui",
+      "value": 120,
+      "source": "main.rs handle_screenshot"
+    },
+    {
+      "name": "eye radius",
+      "group": "ui",
+      "value": 0.32,
+      "unit": "of the 300 px canvas",
+      "source": "main.rs hal_eye",
+      "estimated": true
+    },
+    {
+      "name": "default theme",
+      "group": "ui",
+      "value": "dark",
+      "source": "main.rs App::new uses Visuals::dark; requested by the person"
+    },
+    {
+      "name": "main screen top bar",
+      "group": "layout",
+      "value": 70,
+      "unit": "pt",
+      "source": "app/src/main.rs top_bar exact_height; the 2007 package has only a small dialog, so this is a capsule layout choice"
+    },
+    {
+      "name": "main screen footer",
+      "group": "layout",
+      "value": 34,
+      "unit": "pt",
+      "source": "app/src/main.rs footer exact_height"
+    },
+    {
+      "name": "printer picture height",
+      "group": "layout",
+      "value": "30 % of the free height, clamped to 104..200",
+      "source": "app/src/main.rs home(): (available - reserve) * 0.30 clamp(104, 200)"
+    },
+    {
+      "name": "picture reserve with files waiting",
+      "group": "layout",
+      "value": 170,
+      "unit": "pt",
+      "source": "app/src/main.rs home(): reserve when the capsule queue is not empty"
+    },
+    {
+      "name": "picture reserve with a notice",
+      "group": "layout",
+      "value": 54,
+      "unit": "pt",
+      "source": "app/src/main.rs home(): reserve when auto_msg is shown"
+    },
+    {
+      "name": "setup steps columns",
+      "group": "layout",
+      "value": "2 columns x 3 rows, row height 18, gap 3",
+      "source": "app/src/main.rs steps_view(); replaced the single tall list to keep the process card at 80 pt instead of 130"
+    },
+    {
+      "name": "setup card padding",
+      "group": "layout",
+      "value": "14 x 9",
+      "unit": "pt",
+      "source": "app/src/main.rs steps_view() inner_margin"
+    },
+    {
+      "name": "drop zone height",
+      "group": "layout",
+      "value": 40,
+      "unit": "pt",
+      "source": "app/src/main.rs jobs_card(); was 56 before the compact pass, and it is hidden once files are waiting"
+    },
+    {
+      "name": "file list max height",
+      "group": "layout",
+      "value": 112,
+      "unit": "pt",
+      "source": "app/src/main.rs jobs_card() ScrollArea max_height"
+    },
+    {
+      "name": "minimum window",
+      "group": "layout",
+      "value": "760 x 620",
+      "unit": "pt",
+      "source": "app/src/main.rs main() with_min_inner_size"
+    },
+    {
+      "name": "paper list",
+      "group": "printing",
+      "value": "A4, Letter, Legal (the DLL also names B5, C5, Monarch)",
+      "source": "CAP1UIK.DLL UTF-16 resources A4 0x440f4, Letter 0x440da, Legal 0x1cdda, B5 0x440fa, C5 0x4410e, Monarch 0x447aa; print.rs Paper offers the three"
+    },
+    {
+      "name": "devmode paper ids",
+      "group": "printing",
+      "value": "A4=9, Letter=1, Legal=5",
+      "source": "Windows DMPAPER_A4/LETTER/LEGAL constants used in print.rs dm_paper"
+    },
+    {
+      "name": "document encodings",
+      "group": "printing",
+      "value": "UTF-8, UTF-8 with BOM, UTF-16LE with BOM, Windows-1251",
+      "source": "print.rs read_text_file; a capsule choice, not a number in the 2007 driver",
+      "estimated": true
+    },
+    {
+      "name": "document size limit",
+      "group": "printing",
+      "value": 4194304,
+      "unit": "bytes",
+      "source": "print.rs read_text_file MAX, a capsule choice",
+      "estimated": true
+    },
+    {
+      "name": "self-test pages",
+      "group": "printing",
+      "value": 2,
+      "source": "90 lines through Microsoft Print to PDF on 2026-11-10 produced /Count 2"
+    },
+    {
+      "name": "self-test A4 box",
+      "group": "printing",
+      "value": "595.32 x 841.92",
+      "unit": "pt",
+      "source": "PDF MediaBox from the Microsoft Print to PDF job with A4 DEVMODE"
+    },
+    {
+      "name": "self-test Letter box",
+      "group": "printing",
+      "value": "612 x 792",
+      "unit": "pt",
+      "source": "PDF MediaBox from the Microsoft Print to PDF job with Letter DEVMODE"
+    },
+    {
+      "name": "print job path",
+      "group": "printing",
+      "value": "CreateDCW(WINSPOOL) -> StartDocW -> StartPage/TextOutW/EndPage -> EndDoc",
+      "source": "print.rs print_text_to; verified end to end with the Microsoft Print to PDF queue"
+    },
+    {
+      "name": "hardware print check",
+      "group": "printing",
+      "value": true,
+      "source": "ev_6a4ff010…: two --print-self sends moved the Canon LBP-810 queue from 2 jobs/2 pages to 3/3 with JobErrors 0; device USBPRINT\\CANONLBP-810 present"
+    },
+    {
+      "name": "verified queue driver",
+      "group": "printing",
+      "value": "Canon LBP3010/LBP3018/LBP3050 (Windows x64)",
+      "source": "ev_307da65c…: Get-PrinterDriver name, environment and manufacturer; queue Canon LBP-810 on port USB001"
+    },
+    {
+      "name": "usb presence probe",
+      "group": "install",
+      "value": "Get-PnpDevice -PresentOnly",
+      "source": "diag.rs live_check; setup.rs step 4 — the only way to tell a live socket from a leftover registry entry"
+    },
+    {
+      "name": "usb printer vid/pid",
+      "group": "install",
+      "value": "USB\\VID_04A9&PID_260A",
+      "source": "diag.rs live_check USBCABLE line; read from this PC with Get-PnpDevice 13.11.2026 (Canon LBP-810 raw USB node, instance 5730Q8PF)"
+    },
+    {
+      "name": "attached port filter",
+      "group": "install",
+      "value": "USBPRINT*",
+      "source": "setup.rs step 4: Get-PnpDevice -PresentOnly | Where-Object { $_.InstanceId -like 'USBPRINT*' }"
+    },
+    {
+      "name": "port rebind call",
+      "group": "install",
+      "value": "Set-Printer -Name $qname",
+      "source": "setup.rs step 5 — runs when the queue port differs from the port Windows reports now"
+    },
+    {
+      "name": "any usb port allowed",
+      "group": "install",
+      "value": true,
+      "source": "setup.rs steps 4-5; checked 13.11.2026 on this PC: the port block returns USB001 (remembered instance, device not attached), so the name is read, never required"
+    },
+    {
+      "name": "old socket entries kept",
+      "group": "install",
+      "value": true,
+      "source": "install.rs lbp810_ports: every matching USBPRINT instance is collected, because Windows keeps the entry of a socket the printer left"
+    },
+    {
+      "name": "port reassurance wording",
+      "group": "install",
+      "value": "подойдёт любой USB-порт",
+      "source": "main.rs port_line and setup.rs step 4 — the exact words the window uses"
+    },
+    {
+      "name": "moved cable headline",
+      "group": "install",
+      "value": "Перевязать на",
+      "source": "main.rs home button label when port_moved() is Some"
+    },
+    {
+      "name": "idle status byte",
+      "group": "capt",
+      "value": "0x10",
+      "source": "0xA0A0 basic byte of the LBP-810 measured with --printer-status 16.11.2026"
+    },
+    {
+      "name": "status busy bit",
+      "group": "capt",
+      "value": "0x08",
+      "source": "0xA0A0 basic & 0x08: set in 0x18 right after a page and in 0x58 after a failed job, clear in 0x10"
+    },
+    {
+      "name": "status page-pending bit",
+      "group": "capt",
+      "value": "0x40",
+      "source": "0xA0A0 basic & 0x40 distinguishes 0x58 from 0x18; cleared by 0xE0A3/0xE0A2/0xE0A4 on an idle printer"
+    },
+    {
+      "name": "paper sensor byte",
+      "group": "capt",
+      "value": "0xfd",
+      "source": "0xA0A1 payload byte 12 = 0xfd while a sheet is in the feeder; the byte reads 0x00 right after the sheet is pulled"
+    },
+    {
+      "name": "idle wait before a page",
+      "group": "capt",
+      "value": 15,
+      "unit": "s",
+      "source": "capt.rs IDLE_WAIT_SECS: poll 0xA0A0 every 400 ms until bit 0x08 clears; measured page stays 5-10 s in the tract"
+    },
+    {
+      "name": "idle grace when the error bit is latched",
+      "group": "capt",
+      "value": 4,
+      "unit": "s",
+      "source": "capt.rs send_page: bit 0x40 survived 0xE0A3/0xE0A2/0xE0A4 and 30 min of idle on 16.11.2026, so only a short grace is given"
+    },
+    {
+      "name": "status reply timeout",
+      "group": "capt",
+      "value": 2,
+      "unit": "s",
+      "source": "capt.rs STATUS_TIMEOUT_MS: the printer answers 0xA0A0 in milliseconds; 3 attempts cover a late reply"
+    },
+    {
+      "name": "status reply attempts",
+      "group": "capt",
+      "value": 3,
+      "source": "capt.rs STATUS_ATTEMPTS"
+    },
+    {
+      "name": "latched error bit",
+      "group": "capt",
+      "value": "0x40 of the 0xA0A0 basic byte",
+      "source": "measured 16.11.2026: idle 0x10, sheet in tract 0x18, after a failed job 0x58 = 0x40|0x10|0x08; stays set across clear commands"
+    },
+    {
+      "name": "frozen window before the fix",
+      "group": "capt",
+      "value": 90.7,
+      "unit": "s",
+      "source": "measured --print-capt 16.11.2026 before the change: send_page waited 90 s on a printer at 0x58"
+    },
+    {
+      "name": "refusal time after the fix",
+      "group": "capt",
+      "value": 16,
+      "unit": "s",
+      "source": "measured --print-capt 16.11.2026 after the change: 16.4 s and 16.1 s; clear, short grace, then a plain message, window keeps drawing"
+    },
+    {
+      "name": "page data packet",
+      "group": "capt",
+      "value": 2048,
+      "unit": "bytes",
+      "source": "capt.rs send_page 0xC0A0 packet size"
+    },
+    {
+      "name": "page data pause",
+      "group": "capt",
+      "value": 5,
+      "unit": "ms",
+      "source": "capt.rs send_page sleep between 0xC0A0 packets"
+    },
+    {
+      "name": "usb write timeout",
+      "group": "capt",
+      "value": 20,
+      "unit": "s",
+      "source": "capt.rs USB_WRITE_TIMEOUT_MS: a packet takes milliseconds; 20 s means the device stopped reading"
+    },
+    {
+      "name": "image printable window",
+      "group": "capt",
+      "value": "4736 x 6778",
+      "unit": "dots at 600 dpi",
+      "source": "capt.rs A4_WINDOW_W = A4_LINE_BYTES*8 and A4_ROWS, the same window as the text path"
+    },
+    {
+      "name": "image line art threshold",
+      "group": "capt",
+      "value": 160,
+      "source": "capt.rs rasterise_image: pixels below 160 become black when the picture has few mid-tones"
+    },
+    {
+      "name": "image halftone threshold",
+      "group": "capt",
+      "value": "Bayer 8x8 when more than 12 % of sampled dots are mid-tone",
+      "source": "capt.rs rasterise_image mid-tone sampling every 7th dot"
+    },
+    {
+      "name": "image stream size",
+      "group": "capt",
+      "value": 308279,
+      "unit": "bytes",
+      "source": "app/assets/printer.png through rasterise_image and encode_page, measured 16.11.2026"
+    },
+    {
+      "name": "image page time",
+      "group": "capt",
+      "value": 35,
+      "unit": "s",
+      "source": "--print-image on the attached LBP-810, 16.11.2026, answer basic 0x18 controller 0x00"
+    },
+    {
+      "name": "text page time",
+      "group": "capt",
+      "value": 33,
+      "unit": "s",
+      "source": "--print-capt on the attached LBP-810, 16.11.2026"
+    },
+    {
+      "name": "picture formats",
+      "group": "capsule",
+      "value": "PNG, JPEG, BMP, GIF, TIF, WebP",
+      "source": "jobs.rs classify plus the image crate features in Cargo.toml"
+    },
+    {
+      "name": "files the capsule prints alone",
+      "group": "capsule",
+      "value": "text and pictures; PDF and Word open in their own program",
+      "source": "main.rs print_job: Kind::Text, Kind::Image direct over CAPT, Kind::Other through ShellExecute"
+    },
+    {
+      "name": "printing runs off the window thread",
+      "group": "capsule",
+      "value": true,
+      "source": "task.rs spawn: the job runs in its own thread and reports stage lines; main.rs poll_print applies the answer"
+    },
+    {
+      "name": "cancel check",
+      "group": "capsule",
+      "value": "between page packets and between spooler pages",
+      "source": "capt.rs send_page loop and print.rs print_text_with page loop read the cancel flag"
+    },
+    {
+      "name": "progress repaint",
+      "group": "capsule",
+      "value": 250,
+      "unit": "ms",
+      "source": "main.rs update: request_repaint_after 250 ms while a page is going out"
+    },
+    {
+      "name": "slow page hint",
+      "group": "capsule",
+      "value": 45,
+      "unit": "s",
+      "source": "main.rs print_progress_ui: after 45 s the card suggests cancelling instead of waiting"
+    },
+    {
+      "name": "scoa block limit",
+      "group": "printing",
+      "value": 31456,
+      "unit": "bytes",
+      "source": "CAP1K.DLL 0x403852: a block is closed once its length passes 0x7ADF (0x7AE0 bytes)"
+    },
+    {
+      "name": "scoa odd block pad",
+      "group": "printing",
+      "value": "0x40",
+      "source": "CAP1K.DLL 0x403852 pads an odd block with NOP before 0x403dd0 sends it"
+    },
+    {
+      "name": "block packet length",
+      "group": "capt",
+      "value": "payload + 4",
+      "source": "CAP1K.DLL 0x403dd0 writes word 0x416102 = payload + 4 for every 0xC0A0 block"
+    },
+    {
+      "name": "driver write chunk",
+      "group": "capt",
+      "value": 4096,
+      "unit": "bytes",
+      "source": "CAP1K.DLL 0x40376d flushes through WritePrinter in pieces of at most 0x1000 and requires the exact count"
+    },
+    {
+      "name": "write buffer fields",
+      "group": "capt",
+      "value": "ctx+0xACAA pointer, ctx+0xACAE count, ctx+0xACA6 capacity",
+      "source": "CAP1K.DLL 0x40376d / 0x403801"
+    },
+    {
+      "name": "page parameter block",
+      "group": "printing",
+      "value": 34,
+      "unit": "bytes",
+      "source": "CAP1K.DLL 0x402d57: packet 0xD0A0 declared as 0x26 = 38 = 34 + 4 header"
+    },
+    {
+      "name": "page block model",
+      "group": "printing",
+      "value": "0x01A4",
+      "source": "CAP1K.DLL 0x402d57 payload bytes 2..4"
+    },
+    {
+      "name": "page block paper slot",
+      "group": "printing",
+      "value": 0,
+      "source": "CAP1K.DLL 0x402d57 writes cl = 0 at payload byte 4; the page geometry comes from ctx+0x16DE..0x16E8, not from a paper code"
+    },
+    {
+      "name": "page block trailing fields",
+      "group": "printing",
+      "value": "left 0x16E8, top 0x16E6, line bytes (0x16E4+0x1F)>>3 & 0xFFFC, rows 0x16E2+3, width 0x16E0, height 0x16DE",
+      "source": "CAP1K.DLL 0x402d57 payload bytes 22..34"
+    },
+    {
+      "name": "page start and end commands",
+      "group": "capt",
+      "value": "0xD0A1 then 0xD0A2, empty 4-byte packets",
+      "source": "CAP1K.DLL 0x402eaf and 0x402ed7 build D0 A1 04 00 and D0 A2 04 00"
+    },
+    {
+      "name": "job start command",
+      "group": "capt",
+      "value": "0x0004, 6-byte packet with a 2-byte body",
+      "source": "CAP1K.DLL 0x402eff: 04 00 | 06 00 | flag | 00"
+    },
+    {
+      "name": "scoa opcodes",
+      "group": "printing",
+      "value": "0x40 nop, 0x41 same line, 0x80+(n/8) skip, 0xA0-based runs, 0xC8 short run, 0x43 ends a run",
+      "source": "CAP1K.DLL 0x403852 with the run counter 0x403bf5"
+    }
+  ]
+}

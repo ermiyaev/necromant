@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "id": 1,
+  "name": "Успех",
+  "mode": "frozen",
+  "created_ms": 1794894169773,
+  "round": 7,
+  "bytes": 58697107,
+  "shared_bytes": 0,
+  "program": "target\\debug\\lbp810-capsule.exe"
+}

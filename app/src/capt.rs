@@ -1,0 +1,1633 @@
+//! Direct CAPT v1 printing for the Canon LBP-810.
+//!
+//! The 2007 package ships an x86-only driver, and Windows x64 refuses to load
+//! 32-bit printer drivers. A CAPT 3 driver for the LBP3010 family installs on
+//! x64 but speaks a newer command set: it spools the job, the queue reports it
+//! as printed, and the LBP-810 firmware ignores every byte of it. That is why
+//! nothing came out of the printer.
+//!
+//! This module talks to the printer the way its own driver did: it renders the
+//! page at 600 dpi, compresses it with SCoA (the LBP-810's raster format) and
+//! sends CAPT v1 commands straight to the USB print device, which Windows
+//! exposes to user mode as a file. Nothing in the spooler is involved.
+//!
+//! Command numbers, the 34-byte page-parameter block, the SCoA opcodes and the
+//! status bytes follow the 2004 reverse-engineered LBP-810 driver (N. Boichat,
+//! capt-0.1) and the later libcapt implementation of the same printer.
+
+use crate::print::{Paper, Renderer};
+use std::ffi::c_void;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long one USB write may wait for the printer to take a packet. The
+/// printer takes a packet in milliseconds; a quarter of a minute means the
+/// device stopped reading, and waiting longer only freezes the job.
+const USB_WRITE_TIMEOUT_MS: u32 = 20_000;
+/// A status reply arrives in well under a second. Three attempts cover a
+/// late answer from the previous command without stalling for half a minute.
+const STATUS_TIMEOUT_MS: u64 = 2_000;
+const STATUS_ATTEMPTS: usize = 3;
+
+// ---------- Win32 ----------
+
+type Handle = *mut c_void;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Guid {
+    data1: u32,
+    data2: u16,
+    data3: u16,
+    data4: [u8; 8],
+}
+
+/// GUID_DEVINTERFACE_USBPRINT
+const USBPRINT_GUID: Guid = Guid {
+    data1: 0x28d7_8fad,
+    data2: 0x5a12,
+    data3: 0x11d1,
+    data4: [0xae, 0x5b, 0x00, 0x00, 0xf8, 0x03, 0xa8, 0xc2],
+};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SpDeviceInterfaceData {
+    cb_size: u32,
+    interface_class_guid: Guid,
+    flags: u32,
+    reserved: usize,
+}
+
+#[repr(C)]
+struct Overlapped {
+    internal: usize,
+    internal_high: usize,
+    offset: u32,
+    offset_high: u32,
+    event: Handle,
+}
+
+const DIGCF_PRESENT: u32 = 0x0000_0002;
+const DIGCF_DEVICEINTERFACE: u32 = 0x0000_0010;
+const GENERIC_READ: u32 = 0x8000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const FILE_SHARE_READ: u32 = 0x0000_0001;
+const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+const OPEN_EXISTING: u32 = 3;
+const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+const ERROR_IO_PENDING: i32 = 997;
+const WAIT_OBJECT_0: u32 = 0;
+const INVALID_HANDLE_VALUE: Handle = -1isize as Handle;
+
+#[link(name = "setupapi")]
+extern "system" {
+    fn SetupDiGetClassDevsW(
+        class: *const Guid,
+        enumerator: *const u16,
+        parent: Handle,
+        flags: u32,
+    ) -> Handle;
+    fn SetupDiEnumDeviceInterfaces(
+        devices: Handle,
+        dev_info: *const c_void,
+        guid: *const Guid,
+        index: u32,
+        data: *mut SpDeviceInterfaceData,
+    ) -> i32;
+    fn SetupDiGetDeviceInterfaceDetailW(
+        devices: Handle,
+        data: *const SpDeviceInterfaceData,
+        detail: *mut c_void,
+        detail_size: u32,
+        needed: *mut u32,
+        dev_info: *mut c_void,
+    ) -> i32;
+    fn SetupDiDestroyDeviceInfoList(devices: Handle) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateFileW(
+        name: *const u16,
+        access: u32,
+        share: u32,
+        security: *const c_void,
+        disposition: u32,
+        flags: u32,
+        template: Handle,
+    ) -> Handle;
+    fn CreateEventW(
+        security: *const c_void,
+        manual: i32,
+        initial: i32,
+        name: *const u16,
+    ) -> Handle;
+    fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+    fn GetOverlappedResult(
+        file: Handle,
+        ov: *const Overlapped,
+        transferred: *mut u32,
+        wait: i32,
+    ) -> i32;
+    fn CancelIoEx(file: Handle, ov: *const Overlapped) -> i32;
+    fn WriteFile(
+        file: Handle,
+        buf: *const u8,
+        len: u32,
+        written: *mut u32,
+        ov: *mut Overlapped,
+    ) -> i32;
+    fn ReadFile(
+        file: Handle,
+        buf: *mut u8,
+        len: u32,
+        read: *mut u32,
+        ov: *mut Overlapped,
+    ) -> i32;
+    fn CloseHandle(handle: Handle) -> i32;
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Every USB print interface Windows knows about, newest first.
+fn usb_print_paths() -> Vec<String> {
+    let mut out = Vec::new();
+    unsafe {
+        let devices = SetupDiGetClassDevsW(&USBPRINT_GUID, std::ptr::null(), std::ptr::null_mut(), DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+        if devices == INVALID_HANDLE_VALUE {
+            return out;
+        }
+        let mut index = 0u32;
+        loop {
+            let mut data = SpDeviceInterfaceData {
+                cb_size: std::mem::size_of::<SpDeviceInterfaceData>() as u32,
+                interface_class_guid: USBPRINT_GUID,
+                flags: 0,
+                reserved: 0,
+            };
+            if SetupDiEnumDeviceInterfaces(devices, std::ptr::null(), &USBPRINT_GUID, index, &mut data) == 0 {
+                break;
+            }
+            index += 1;
+            let mut buf = vec![0u8; 2048];
+            let cb = if cfg!(target_pointer_width = "64") { 8u32 } else { 6u32 };
+            (buf.as_mut_ptr() as *mut u32).write_unaligned(cb);
+            if SetupDiGetDeviceInterfaceDetailW(
+                devices,
+                &data,
+                buf.as_mut_ptr() as *mut c_void,
+                buf.len() as u32,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            ) == 0
+            {
+                continue;
+            }
+            // DevicePath starts right after cbSize.
+            let start = if cfg!(target_pointer_width = "64") { 4 } else { 4 };
+            let units: Vec<u16> = buf[start..]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|u| *u != 0)
+                .collect();
+            out.push(String::from_utf16_lossy(&units));
+        }
+        SetupDiDestroyDeviceInfoList(devices);
+    }
+    out
+}
+
+fn is_lbp810(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.contains("vid_04a9&pid_260a") || lower.contains("canonlbp-810")
+}
+
+// ---------- Status ----------
+
+/// What 0xA1A1 says: the model, the firmware version and the block size the
+/// printer wants video data in.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PrinterInfo {
+    pub device_id: u8,
+    pub version_major: u8,
+    pub version_minor: u8,
+    pub block_size: u16,
+    pub buffers: u16,
+}
+/// What the printer says about itself, decoded with the meaning the CAPT 1
+/// protocol gives each bit (libcapt: BasicStatus, AuxStatus, ControllerStatus,
+/// EngineReadyStatus). The earlier build read 0x40 as "error"; in this protocol
+/// 0x40 is `UNIT_FREE` — the printer has no job reserved — so that reading
+/// turned a normal idle state into a demand to power-cycle the printer.
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    pub basic: u8,
+    pub changed: u8,
+    pub aux: u8,
+    pub controller: u8,
+    pub paper_bits: u8,
+    pub engine: u16,
+    pub start: u16,
+    pub printing: u16,
+    pub shipped: u16,
+    pub printed: u16,
+    pub raw: Vec<u8>,
+}
+
+impl Status {
+    /// Decode the payload of a 0xA0A0 reply: basic, changed, auxiliary,
+    /// controller, paper bits, one reserved byte, engine (u16), then the page
+    /// counters start/printing/shipped/printed.
+    pub fn from_reply(payload: &[u8]) -> Status {
+        let at = |i: usize| payload.get(i).copied().unwrap_or(0);
+        let word = |i: usize| u16::from_le_bytes([at(i), at(i + 1)]);
+        Status {
+            basic: at(0),
+            changed: at(1),
+            aux: at(2),
+            controller: at(3),
+            paper_bits: at(4),
+            engine: word(6),
+            start: word(8),
+            printing: word(10),
+            shipped: word(12),
+            printed: word(14),
+            raw: payload.to_vec(),
+        }
+    }
+
+    /// 0x80: the controller reports an error of its own.
+    pub fn error(&self) -> bool {
+        self.basic & 0x80 != 0
+    }
+    /// 0x02: the printer cannot take a command right now.
+    pub fn not_ready(&self) -> bool {
+        self.basic & 0x02 != 0
+    }
+    /// 0x08: the image-data buffer still holds raster and takes no more.
+    /// This is the bit the page transfer has to wait on — the previous build
+    /// never checked it while sending, so the printer's buffer overran and the
+    /// page stopped after the first blocks.
+    pub fn image_busy(&self) -> bool {
+        self.basic & 0x08 != 0
+    }
+    /// 0x10 is `OFFLINE`: the bit is set while the printer is not online.
+    pub fn online(&self) -> bool {
+        self.basic & 0x10 == 0
+    }
+    /// 0x40 is `UNIT_FREE`: the bit is set while no job owns the printer.
+    pub fn unit_reserved(&self) -> bool {
+        self.basic & 0x40 == 0
+    }
+    /// 0x04 of the controller byte: the printer threw the page away.
+    pub fn rejected(&self) -> bool {
+        self.controller & 0x40 != 0
+    }
+    /// 0x02/0x04 of the auxiliary byte: the engine is working on a sheet.
+    pub fn sheet_moving(&self) -> bool {
+        self.aux & 0x06 != 0
+    }
+    pub fn paper_loaded(&self) -> bool {
+        self.paper_bits & 0x80 != 0
+    }
+    /// Raster faults the controller reports after a page.
+    pub fn video_fault(&self) -> Option<&'static str> {
+        if self.controller & 0x01 != 0 {
+            Some("переполнение буфера кадра (overrun): данные шли быстрее, чем принтер их разбирал")
+        } else if self.controller & 0x02 != 0 {
+            Some("нехватка данных (underrun): контроллер не успевал получать строки страницы")
+        } else if self.controller & 0x04 != 0 {
+            Some("в потоке не нашлось конца страницы (EOP)")
+        } else if self.controller & 0x08 != 0 {
+            Some("контроллер счёл данные страницы неверными")
+        } else {
+            None
+        }
+    }
+    /// Engine faults that have nothing to do with the data stream.
+    pub fn engine_fault(&self) -> Option<&'static str> {
+        if self.engine & 0x4000 != 0 {
+            Some("у принтера открыта крышка")
+        } else if self.engine & 0x2000 != 0 {
+            Some("в принтере нет картриджа")
+        } else if self.engine & 0x0100 != 0 {
+            Some("в принтере замятие бумаги")
+        } else if self.engine & 0x0200 != 0 {
+            Some("в лотке нет бумаги")
+        } else if self.engine & 0x0002 != 0 {
+            Some("принтер просит сервисное обслуживание")
+        } else {
+            None
+        }
+    }
+    pub fn describe(&self) -> String {
+        let mut parts = vec![
+            format!("basic {:#04x}", self.basic),
+            format!("controller {:#04x}", self.controller),
+        ];
+        if self.error() {
+            parts.push("ошибка контроллера".into());
+        }
+        parts.push(if self.online() { "онлайн".into() } else { "офлайн".into() });
+        if self.unit_reserved() {
+            parts.push("задание занято".into());
+        }
+        parts.push(format!(
+            "бумага {}",
+            if self.paper_loaded() { "есть" } else { "нет" }
+        ));
+        if self.engine & 0x0200 != 0 {
+            parts.push("лоток пуст".into());
+        } else if let Some(fault) = self.engine_fault() {
+            parts.push(fault.to_string());
+        }
+        parts.join(", ")
+    }
+}
+
+// ---------- SCoA ----------
+
+const NOP: u8 = 0x40;
+const EOL: u8 = 0x41;
+const EOP: u8 = 0x42;
+
+/// Largest SCoA block the original driver lets out: `0x403852` stops filling a
+/// block as soon as its length passes `0x7ADF`, pads an odd block with `0x40`
+/// and hands it to `0x403dd0`, which wraps it in `0xC0A0` with
+/// length = payload + 4. `0x7AE0` is even, so a full block never needs padding.
+pub const SCOA_BLOCK_MAX: usize = 0x7AE0;
+
+/// How many bytes of the stream go into the next `0xC0A0` packet.
+///
+/// The driver's transport size is `0x7AE0`, and a block boundary is not
+/// crossed: bytes past it wait for the next packet. The printer's own block
+/// size (it reports it on `0xA1A1`) can make a packet smaller, never larger.
+pub fn transport_take(offset: usize, remaining: usize, printer_block: usize) -> usize {
+    let block = printer_block.clamp(1024, SCOA_BLOCK_MAX);
+    let room = SCOA_BLOCK_MAX - offset % SCOA_BLOCK_MAX;
+    remaining.min(block).min(room)
+}
+
+fn push_repeat(out: &mut Vec<u8>, mut count: usize, byte: u8) {
+    while count > 0 {
+        let take = count.min(255);
+        if take < 2 {
+            out.push(((take & 7) << 3) as u8);
+            out.push(byte);
+        } else if take < 8 {
+            out.push(0x40 | ((take & 7) << 3) as u8);
+            out.push(byte);
+        } else {
+            out.push(0xa0 | ((take >> 3) & 0x1f) as u8);
+            out.push(0x80 | ((take & 7) << 3) as u8);
+            out.push(byte);
+        }
+        count -= take;
+    }
+}
+
+fn push_raw(out: &mut Vec<u8>, data: &[u8]) {
+    let mut i = 0;
+    while i < data.len() {
+        let take = (data.len() - i).min(255);
+        let chunk = &data[i..i + take];
+        if take < 8 {
+            out.push(((take & 7) << 3) as u8);
+            out.extend_from_slice(chunk);
+        } else {
+            out.push(0xa0 | ((take >> 3) & 0x1f) as u8);
+            out.push(0xc0 | ((take & 7) << 3) as u8);
+            out.extend_from_slice(chunk);
+        }
+        i += take;
+    }
+}
+
+/// Encode the first `length` bytes of a line: repeated bytes become repeat
+/// commands, everything else is sent as raw data. The rest of the line is
+/// declared unchanged with EOL, so the printer copies it from the line above.
+fn encode_prefix(out: &mut Vec<u8>, line: &[u8], length: usize) {
+    let mut i = 0;
+    while i < length {
+        let byte = line[i];
+        let mut j = i + 1;
+        while j < length && line[j] == byte {
+            j += 1;
+        }
+        if j - i >= 2 {
+            push_repeat(out, j - i, byte);
+            i = j;
+        } else {
+            let mut k = i + 1;
+            while k < length && k - i < 255 {
+                if k + 1 < length && line[k] == line[k + 1] {
+                    break;
+                }
+                k += 1;
+            }
+            push_raw(out, &line[i..k]);
+            i = k;
+        }
+    }
+}
+
+/// Full page raster -> SCoA video stream. Bands of 104 rows are marked with
+/// NOP, exactly like the 2004 driver, and the page ends with EOP.
+pub fn encode_page(lines: &[Vec<u8>], line_size: usize) -> Vec<u8> {
+    const BAND_ROWS: usize = 104;
+    let mut out = Vec::with_capacity(16 * 1024);
+    let prev = vec![0u8; line_size];
+    let mut prev_line: &[u8] = &prev;
+    let mut first = true;
+    let mut i = 0;
+    while i < lines.len() {
+        let band = &lines[i..(i + BAND_ROWS).min(lines.len())];
+        out.push(NOP);
+        for line in band {
+            let mut diff = 0;
+            if first {
+                // The printer's line buffer is not guaranteed to be blank at
+                // the start of a page, so the first row is always sent whole.
+                diff = line_size;
+                first = false;
+            } else {
+                for x in (0..line_size).rev() {
+                    if line[x] != prev_line[x] {
+                        diff = x + 1;
+                        break;
+                    }
+                }
+            }
+            if diff > 0 {
+                encode_prefix(&mut out, line, diff);
+            }
+            if diff < line_size {
+                out.push(EOL);
+            }
+            prev_line = line;
+        }
+        out.push(NOP);
+        i += BAND_ROWS;
+    }
+    out.push(EOP);
+    out
+}
+
+// ---------- Device ----------
+
+pub struct Printer {
+    handle: Handle,
+    pending: Vec<u8>,
+}
+
+impl Printer {
+    /// Open the first LBP-810 USB print interface.
+    pub fn open() -> Result<Printer, String> {
+        let paths = usb_print_paths();
+        let path = paths
+            .iter()
+            .find(|p| is_lbp810(p))
+            .cloned()
+            .ok_or_else(|| "LBP-810 не найден среди USB-устройств печати.".to_string())?;
+        let name = wide(&path);
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_READ | GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err("Принтер найден, но Windows не отдала его программе (занят очередью?).".into());
+        }
+        let mut printer = Printer {
+            handle,
+            pending: Vec::new(),
+        };
+        printer.drain(250);
+        Ok(printer)
+    }
+
+    pub fn present() -> bool {
+        usb_print_paths().iter().any(|p| is_lbp810(p))
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<(), String> {
+        let mut written = 0u32;
+        unsafe {
+            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+            let mut ov = Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                offset_high: 0,
+                event,
+            };
+            let ok = WriteFile(
+                self.handle,
+                data.as_ptr(),
+                data.len() as u32,
+                &mut written,
+                &mut ov,
+            );
+            if ok == 0 && std::io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING) {
+                CloseHandle(event);
+                return Err(format!(
+                    "Принтер не принял команду: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            let wait = WaitForSingleObject(event, USB_WRITE_TIMEOUT_MS);
+            let mut got = 0u32;
+            GetOverlappedResult(self.handle, &ov, &mut got, 0);
+            if wait != WAIT_OBJECT_0 {
+                CancelIoEx(self.handle, &ov);
+                WaitForSingleObject(event, 2000);
+                CloseHandle(event);
+                return Err("Принтер перестал принимать данные (таймаут USB).".into());
+            }
+            CloseHandle(event);
+        }
+        Ok(())
+    }
+
+    fn read_some(&mut self, ms: u32) -> Option<Vec<u8>> {
+        let mut buf = vec![0u8; 1024];
+        let mut got = 0u32;
+        unsafe {
+            let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
+            let mut ov = Overlapped {
+                internal: 0,
+                internal_high: 0,
+                offset: 0,
+                offset_high: 0,
+                event,
+            };
+            let ok = ReadFile(
+                self.handle,
+                buf.as_mut_ptr(),
+                buf.len() as u32,
+                &mut got,
+                &mut ov,
+            );
+            if ok == 0 && std::io::Error::last_os_error().raw_os_error() != Some(ERROR_IO_PENDING) {
+                CloseHandle(event);
+                return None;
+            }
+            let wait = WaitForSingleObject(event, ms);
+            GetOverlappedResult(self.handle, &ov, &mut got, 0);
+            if wait != WAIT_OBJECT_0 {
+                CancelIoEx(self.handle, &ov);
+                WaitForSingleObject(event, 1000);
+                CloseHandle(event);
+                return Some(Vec::new());
+            }
+            CloseHandle(event);
+        }
+        buf.truncate(got as usize);
+        Some(buf)
+    }
+
+    fn drain(&mut self, idle_ms: u32) {
+        self.pending.clear();
+        while let Some(chunk) = self.read_some(idle_ms) {
+            if chunk.is_empty() {
+                break;
+            }
+            self.pending.extend_from_slice(&chunk);
+        }
+        self.pending.clear();
+    }
+
+    /// Read one CAPT reply (header + payload). Replies longer than six bytes
+    /// arrive split at a 64-byte boundary, so bytes are collected until the
+    /// size field is satisfied.
+    fn read_packet(&mut self, timeout: Duration) -> Result<Vec<u8>, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.pending.len() >= 4 {
+                let size = (self.pending[2] as usize) | ((self.pending[3] as usize) << 8);
+                if size >= 4 && self.pending.len() >= size {
+                    let packet = self.pending[..size].to_vec();
+                    self.pending.drain(..size);
+                    return Ok(packet);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err("Принтер не ответил.".into());
+            }
+            match self.read_some(150) {
+                Some(chunk) if !chunk.is_empty() => self.pending.extend_from_slice(&chunk),
+                Some(_) => {}
+                None => return Err("Принтер отключился во время обмена.".into()),
+            }
+        }
+    }
+
+    pub fn cmd(&mut self, op: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
+        let mut packet = Vec::with_capacity(4 + payload.len());
+        packet.push((op & 0xff) as u8);
+        packet.push((op >> 8) as u8);
+        let size = (payload.len() + 4) as u16;
+        packet.push((size & 0xff) as u8);
+        packet.push((size >> 8) as u8);
+        packet.extend_from_slice(payload);
+        self.write(&packet)?;
+        // One-way commands (page parameters, page data, end of page) do not
+        // answer at all; a missing reply is normal there.
+        match self.read_packet(Duration::from_millis(800)) {
+            Ok(packet) => Ok(packet),
+            Err(_) => {
+                self.pending.clear();
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn packet(&mut self, op: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::with_capacity(4 + payload.len());
+        bytes.push((op & 0xff) as u8);
+        bytes.push((op >> 8) as u8);
+        let size = (payload.len() + 4) as u16;
+        bytes.push((size & 0xff) as u8);
+        bytes.push((size >> 8) as u8);
+        bytes.extend_from_slice(payload);
+        self.write(&bytes)?;
+        // The printer sometimes sends the previous reply late; skip anything
+        // that does not belong to this command instead of failing the job.
+        let mut seen = Vec::new();
+        for _ in 0..STATUS_ATTEMPTS {
+            let packet = self.read_packet(Duration::from_millis(STATUS_TIMEOUT_MS))?;
+            if std::env::var_os("CAPT_DEBUG").is_some() {
+                eprintln!("  {op:#06x} <- {}", hex(&packet));
+            }
+            if packet.len() >= 2 && packet[0] == (op & 0xff) as u8 && packet[1] == (op >> 8) as u8 {
+                return Ok(packet[4..].to_vec());
+            }
+            seen.push(hex(&packet));
+        }
+        Err(format!(
+            "Принтер ответил не на {op:#06x}: {}",
+            seen.join(" / ")
+        ))
+    }
+
+    pub fn status(&mut self) -> Result<Status, String> {
+        let payload = self.packet(0xA0A0, &[])?;
+        Ok(Status::from_reply(&payload))
+    }
+
+    /// What the printer is: model id, firmware version and the block size it
+    /// wants raster in (0xA1A1). The block size is not a guess — the printer
+    /// reports it, and the reference CAPT 1 implementation sends video data in
+    /// exactly that block size.
+    pub fn info(&mut self) -> Result<PrinterInfo, String> {
+        let payload = self.packet(0xA1A1, &[])?;
+        if payload.len() < 8 {
+            return Err("Принтер не рассказал о себе (короткий ответ на 0xA1A1).".into());
+        }
+        Ok(PrinterInfo {
+            device_id: payload[2],
+            version_major: payload[4],
+            version_minor: payload[5],
+            block_size: u16::from_le_bytes([payload[6], payload[7]]),
+            buffers: if payload.len() >= 10 {
+                u16::from_le_bytes([payload[8], payload[9]])
+            } else {
+                0
+            },
+        })
+    }
+
+    /// 0xA0A1 carries the feeder state in byte 12 (0xfd = paper present).
+    pub fn status_paper(&mut self) -> Result<Status, String> {
+        let mut st = self.status()?;
+        if let Ok(payload) = self.packet(0xA0A1, &[]) {
+            if payload.get(12).copied() == Some(0xfd) {
+                st.paper_bits |= 0x80;
+            }
+        }
+        Ok(st)
+    }
+
+    /// The feeder answer alone: `Some(true)` means a sheet is in the tray,
+    /// `Some(false)` means it is empty, `None` means the printer did not
+    /// answer — so silence is never read as "the sheet is still there".
+    pub fn tray_has_paper(&mut self) -> Option<bool> {
+        let payload = self.packet(0xA0A1, &[]).ok()?;
+        (payload.len() > 12).then(|| payload[12] == 0xfd)
+    }
+
+    /// One protocol command with its reply, for the diagnostic switch: shows
+    /// which clear command actually moves the printer out of a stale state.
+    pub fn probe(&mut self, op: u16) -> Result<Vec<u8>, String> {
+        self.packet(op, &[])
+    }
+
+    /// One protocol command with a payload and its reply, for the diagnostic
+    /// switch: shows which clear command actually moves the printer out of a
+    /// stale state.
+    pub fn probe_payload(&mut self, op: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
+        self.packet(op, payload)
+    }
+
+    /// Basic status without the extended block: what the data path waits on.
+    fn basic_status(&mut self) -> Result<(u8, u8), String> {
+        let payload = self.packet(0xE0A0, &[])?;
+        Ok((
+            payload.first().copied().unwrap_or(0),
+            payload.get(1).copied().unwrap_or(0),
+        ))
+    }
+
+    /// Wait until the image-data buffer has room for the next block. The
+    /// printer clears bit 0x08 as it consumes raster; sending while it is set
+    /// is what made the page stop after the first packets.
+    fn wait_for_room(
+        &mut self,
+        secs: u64,
+        progress: &mut dyn FnMut(&str, f32),
+        cancel: &AtomicBool,
+    ) -> Result<(), String> {
+        let start = Instant::now();
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(CANCELLED.into());
+            }
+            let (basic, _) = self.basic_status()?;
+            if basic & 0x02 != 0 {
+                return Err("Принтер не готов принимать данные (бит 0x02 в статусе).".into());
+            }
+            if basic & 0x08 == 0 {
+                return Ok(());
+            }
+            if start.elapsed() > Duration::from_secs(secs) {
+                return Err(BUFFER_STUCK.into());
+            }
+            progress("Жду, пока принтер разберёт принятое", 0.2);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    /// Take the unit for this job (0xA2A0) and check that it really happened.
+    fn reserve(&mut self) -> Result<Status, String> {
+        let reply = self.packet(0xA2A0, &[])?;
+        if reply.first().copied().unwrap_or(0) != 0 {
+            return Err(format!(
+                "Принтер отказался занять устройство (код 0x{:02x}).",
+                reply.first().copied().unwrap_or(0)
+            ));
+        }
+        let st = self.status()?;
+        if !st.unit_reserved() {
+            return Err("Принтер не подтвердил, что занял устройство под задание.".into());
+        }
+        Ok(st)
+    }
+
+    /// Drop whatever the previous job left: clear the error, discard the
+    /// unfinished raster, clear a misprint and reset the engine link if it
+    /// broke. These are the same commands the CAPT 1 driver sends, in the same
+    /// order, and only meaningful while the unit is reserved.
+    fn clear_previous(&mut self, st: &Status) {
+        let _ = self.packet(0xE0A2, &[]);
+        let _ = self.packet(0xE0A4, &[]);
+        if st.engine & 0x00c0 != 0 {
+            let _ = self.packet(0xE0A3, &[]);
+        }
+        if st.controller & 0x10 != 0 {
+            let _ = self.packet(0xE0A1, &[]);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+
+    /// Send one page. `lines` are full rows of `line_size` bytes, 1 = black.
+    ///
+    /// The order follows the CAPT 1 protocol: reserve the unit, clear what the
+    /// previous job left, go online, send the page parameters, then send the
+    /// SCoA stream in the block size the printer reports, waiting on its
+    /// image-data bit before every block. The unit is released on every exit.
+    pub fn send_page(
+        &mut self,
+        lines: &[Vec<u8>],
+        line_size: usize,
+        rows: usize,
+        progress: &mut dyn FnMut(&str, f32),
+        cancel: &AtomicBool,
+    ) -> Result<Status, String> {
+        let result = self.send_page_inner(lines, line_size, rows, progress, cancel);
+        let _ = self.packet(0xE0A9, &[]);
+        result
+    }
+
+    fn send_page_inner(
+        &mut self,
+        lines: &[Vec<u8>],
+        line_size: usize,
+        rows: usize,
+        progress: &mut dyn FnMut(&str, f32),
+        cancel: &AtomicBool,
+    ) -> Result<Status, String> {
+        progress("Спрашиваю принтер о состоянии", 0.01);
+        let info = self.info()?;
+        // The printer names the raster block it wants (0xA1A1); the driver
+        // never puts more than one 0x7AE0 block in a packet, so the smaller
+        // limit wins — transport_take applies both.
+        let block = (info.block_size as usize).clamp(1024, 32767);
+        let before = self.status_paper()?;
+        if before.error() {
+            return Err(format!(
+                "Принтер сообщает об ошибке контроллера (basic {:#04x}). Выключите и включите его.",
+                before.basic
+            ));
+        }
+        if let Some(fault) = before.engine_fault() {
+            return Err(format!("Печать невозможна: {fault}."));
+        }
+        let force = std::env::var_os("CAPT_FORCE").is_some();
+        if !before.online() && !force {
+            // Going online is part of the sequence below, so being offline on
+            // entry is normal; only a printer that refuses to come back is a
+            // problem, and that shows up after 0xE0A5.
+        }
+
+        progress("Занимаю устройство", 0.03);
+        let reserved = self.reserve()?;
+        if reserved.image_busy() {
+            progress("Сбрасываю остатки прошлого задания", 0.04);
+        }
+        self.clear_previous(&reserved);
+
+        // The image buffer has to drain after the discard. If it never does,
+        // the controller is holding raster nobody will finish; that is handled
+        // below by starting the page, which makes the controller consume it.
+        let _ = self.wait_for_room(3, progress, cancel);
+
+        progress("Перевожу принтер в онлайн", 0.07);
+        let page = reserved.printed.wrapping_add(1);
+        let online = [
+            0xee,
+            0xdb,
+            0xea,
+            0xad,
+            (page & 0xff) as u8,
+            (page >> 8) as u8,
+            0,
+            0,
+        ];
+        let reply = self.packet(0xE0A5, &online)?;
+        if std::env::var_os("CAPT_DEBUG").is_some() {
+            eprintln!("  0xE0A5 <- {:?}", reply);
+        }
+        // The reply byte mirrors the printer's own state on this firmware, so
+        // the real answer is the status: online means the command took.
+        let start = Instant::now();
+        let mut st = self.status()?;
+        while !st.online() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(300));
+            st = self.status()?;
+        }
+        if !st.online() {
+            return Err(ONLINE_REFUSED.into());
+        }
+        if let Some(fault) = st.engine_fault() {
+            return Err(format!("Печать невозможна: {fault}."));
+        }
+
+        // 34-byte page-parameter block of the LBP-810 driver (0xD0A0).
+        let params = page_params(line_size, rows);
+        self.cmd(0xD0A0, &params)?;
+        self.cmd(0xD0A1, &[])?;
+
+        progress("Готовлю растр страницы", 0.12);
+        let stream = encode_page(lines, line_size);
+        let mut offset = 0;
+        // A previous job can leave its raster in the controller: the unit was
+        // released but the buffer still reports `IM_DATA_BUSY` and no command
+        // empties it. Starting a new page is what makes the controller consume
+        // it, so the first small block goes out after a short grace and every
+        // later block waits for the buffer properly.
+        let mut grace = true;
+        while offset < stream.len() {
+            if cancel.load(Ordering::Relaxed) {
+                self.clear_previous(&st);
+                return Err(CANCELLED.into());
+            }
+            let wait = if grace { 2 } else { 30 };
+            match self.wait_for_room(wait, progress, cancel) {
+                Ok(()) => {}
+                Err(e) if grace && e == BUFFER_STUCK => {
+                    progress("Принтер не отдал старый буфер — начинаю страницу поверх", 0.14);
+                }
+                Err(e) => return Err(e),
+            }
+            grace = false;
+            // The driver hands the stream over in blocks of at most 0x7AE0
+            // bytes (0x403852) and pads an odd block with 0x40 (a NOP) so the
+            // controller always gets whole words. The first 2048 bytes go out
+            // early on purpose: that is what makes a controller holding a
+            // previous job's raster start consuming it.
+            let take = if offset == 0 {
+                stream.len().min(2048)
+            } else {
+                transport_take(offset, stream.len() - offset, block)
+            };
+            let mut chunk = stream[offset..offset + take].to_vec();
+            let last = offset + take == stream.len();
+            if last && chunk.len() % 2 == 1 {
+                chunk.push(NOP);
+            }
+            let mut packet = Vec::with_capacity(chunk.len() + 4);
+            packet.push(0xa0);
+            packet.push(0xc0);
+            let size = (chunk.len() + 4) as u16;
+            packet.push((size & 0xff) as u8);
+            packet.push((size >> 8) as u8);
+            packet.extend_from_slice(&chunk);
+            self.write(&packet)?;
+            offset += take;
+            let done = offset as f32 / stream.len() as f32;
+            progress(
+                &format!("Передаю страницу: {:.0}%", done * 100.0),
+                0.15 + done * 0.68,
+            );
+        }
+
+        progress("Закрываю страницу", 0.86);
+        self.cmd(0xD0A2, &[])?;
+
+        progress("Жду, пока лист пройдёт через принтер", 0.9);
+        let (last, delivered) = self.wait_print_end(progress, cancel)?;
+        progress("Проверяю, ушёл ли лист", 0.97);
+
+        if let Some(fault) = last.video_fault() {
+            return Err(format!("Страница не прошла: {fault}."));
+        }
+        if last.rejected() {
+            return Err(PAGE_REJECTED.into());
+        }
+        if last.error() {
+            return Err(format!(
+                "Принтер сообщил об ошибке после страницы (basic {:#04x}).",
+                last.basic
+            ));
+        }
+        if !delivered {
+            // Engine faults explain a page that never moved; a jam or an open
+            // cover is worth naming before the pickup hint.
+            if let Some(fault) = last.engine_fault() {
+                return Err(format!("Принтер остановился: {fault}."));
+            }
+        }
+        // The engine's own paper-delivery bit is the proof a sheet left the
+        // tray. The tray sensor is not: it sees the stack, so a sheet can be
+        // picked while the sensor still says "paper" — and the previous build
+        // called that a feed fault after a page that went out fine.
+        if !delivered && before.paper_loaded() && last.paper_loaded() {
+            return Err(NO_PICKUP.into());
+        }
+        Ok(last)
+    }
+
+    /// Watch the sheet through the engine: raster accepted, paper fed, engine
+    /// idle. Returns the last status and whether the engine reported paper
+    /// delivery — that bit, not the tray sensor, is the proof a sheet moved.
+    fn wait_print_end(
+        &mut self,
+        progress: &mut dyn FnMut(&str, f32),
+        cancel: &AtomicBool,
+    ) -> Result<(Status, bool), String> {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(90);
+        let mut delivered = false;
+        let mut last = self.status()?;
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            if cancel.load(Ordering::Relaxed) {
+                self.clear_previous(&last);
+                return Err(CANCELLED.into());
+            }
+            last = self.status()?;
+            if last.aux & 0x04 != 0 {
+                delivered = true;
+            }
+            if last.error() || last.video_fault().is_some() || last.rejected() {
+                return Ok((last, delivered));
+            }
+            let moving = last.image_busy() || last.sheet_moving() || last.printing != last.start;
+            if !moving && start.elapsed() > Duration::from_secs(2) {
+                return Ok((last, delivered));
+            }
+            if Instant::now() > deadline {
+                progress("Принтер всё ещё занят листом", 0.92);
+                return Ok((last, delivered));
+            }
+        }
+    }
+
+    pub fn close(&mut self) {
+        unsafe {
+            CloseHandle(self.handle);
+        }
+        self.handle = INVALID_HANDLE_VALUE;
+    }
+}
+
+impl Drop for Printer {
+    fn drop(&mut self) {
+        if self.handle != INVALID_HANDLE_VALUE {
+            self.close();
+        }
+    }
+}
+
+fn hex(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
+}
+
+// ---------- Page pipeline ----------
+
+/// A4 geometry the LBP-810 driver uses at 600 dpi: 112 px side margins,
+/// 120 px at the top, 6778 printable rows, 592 bytes per row.
+pub const A4_LINE_BYTES: usize = 592;
+pub const A4_ROWS: usize = 6778;
+
+/// Length of the `0xD0A0` page-parameter payload. The driver's builder at
+/// `0x402d57` declares the packet as `0x26` = 38 bytes, which is this payload
+/// plus the 4-byte packet header.
+pub const PAGE_PARAM_BYTES: usize = 34;
+
+/// Printer model the driver names in the page block (`0x01A4` at payload
+/// bytes 2..4 in `0x402d57`).
+pub const PAGE_MODEL: u16 = 0x01A4;
+
+/// Left and top margin of the A4 window on the sheet, in dots at 600 dpi.
+pub const A4_LEFT_PX: u16 = 112;
+pub const A4_TOP_PX: u16 = 120;
+
+/// Paper slot of the page block. The driver's own builder writes zero here and
+/// takes the window from its DEVMODE-derived fields, so this is not a paper
+/// code in the driver's sense; the value is the one this printer already
+/// accepts, kept unchanged until a second paper size is tested on the device.
+pub const PAGE_PAPER_SLOT_A4: u8 = 0x02;
+
+/// Page frame the driver reports in the page block: the full A4 sheet at
+/// 600 dpi, `4960 × 7015` dots, of which `112 × 120` dots on each side are the
+/// margins. It comes from the driver's DEVMODE window (fields `0x16E0` and
+/// `0x16DE`), not from a paper code.
+pub const A4_PAGE_W_PX: u16 = 4960;
+pub const A4_PAGE_H_PX: u16 = 7015;
+
+/// The 34-byte `0xD0A0` payload, laid out field by field as the driver's
+/// builder at `0x402d57` does it (see MECHANICS.md §27):
+///
+/// | bytes | driver source |
+/// |---|---|
+/// | 0..2 | zero |
+/// | 2..4 | model `0x01A4` |
+/// | 4 | paper slot |
+/// | 5..8 | `01 00 00` |
+/// | 8..12 | density line `1F 1F 1F 1F` |
+/// | 12..22 | fixed run |
+/// | 22..24 | left margin, dots (`0x16E8`) |
+/// | 24..26 | top margin, dots (`0x16E6`) |
+/// | 26..28 | bytes per raster line, rounded to a multiple of four (`0x16E4`) |
+/// | 28..30 | rows (`0x16E2`, the driver adds 3) |
+/// | 30..32 | page width, dots (`0x16E0`) |
+/// | 32..34 | page height, dots (`0x16DE`) |
+pub fn page_params(line_size: usize, rows: usize) -> Vec<u8> {
+    let mut p = Vec::with_capacity(PAGE_PARAM_BYTES);
+    p.extend_from_slice(&[0x00, 0x00]);
+    p.extend_from_slice(&PAGE_MODEL.to_le_bytes());
+    p.push(PAGE_PAPER_SLOT_A4);
+    p.extend_from_slice(&[0x01, 0x00, 0x00]);
+    p.extend_from_slice(&[0x1f, 0x1f, 0x1f, 0x1f]);
+    p.extend_from_slice(&[0x00, 0x11, 0x03, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x00]);
+    p.extend_from_slice(&A4_LEFT_PX.to_le_bytes());
+    p.extend_from_slice(&A4_TOP_PX.to_le_bytes());
+    p.extend_from_slice(&(line_size as u16).to_le_bytes());
+    p.extend_from_slice(&(rows as u16).to_le_bytes());
+    p.extend_from_slice(&A4_PAGE_W_PX.to_le_bytes());
+    p.extend_from_slice(&A4_PAGE_H_PX.to_le_bytes());
+    debug_assert_eq!(p.len(), PAGE_PARAM_BYTES);
+    p
+}
+
+/// Render `lines` at 600 dpi, crop them to the printable window and return
+/// rows of 1-bit pixels, one byte per eight dots, 1 = black.
+pub fn rasterise(lines: &[String], margin_mm: f32, font_pt: f32) -> Result<Vec<Vec<u8>>, String> {
+    let renderer = Renderer::new()?;
+    let dpi = 600u32;
+    let px = font_pt * dpi as f32 / 72.0;
+    let page = renderer.render_page(lines, dpi, Paper::A4, margin_mm, px, false);
+    let left = 112u32;
+    let top = 120u32;
+    let width = A4_LINE_BYTES as u32 * 8;
+    let mut rows = Vec::with_capacity(A4_ROWS);
+    for y in 0..A4_ROWS as u32 {
+        let sy = top + y;
+        let mut row = vec![0u8; A4_LINE_BYTES];
+        if sy < page.height {
+            for x in 0..width {
+                let sx = left + x;
+                if sx >= page.width {
+                    continue;
+                }
+                let value = page.pixels[(sy * page.width + sx) as usize];
+                if value < 140 {
+                    row[(x / 8) as usize] |= 0x80 >> (x % 8);
+                }
+            }
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// The driver's page window: 4736 × 6778 dots at 600 dpi inside an A4 sheet,
+/// offset 112 × 120 dots. A picture is centred in the same window.
+pub const A4_WINDOW_W: u32 = A4_LINE_BYTES as u32 * 8;
+
+/// Turn a picture into the same one-bit rows the printer takes for text.
+///
+/// Line art, screenshots and scans keep their edges (a plain threshold), while
+/// photographs are halftoned with an 8×8 ordered dither so they do not turn into
+/// black blobs at one bit per dot.
+pub fn rasterise_image(path: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let img = image::open(path).map_err(|e| format!("Картинка не открылась: {e}"))?;
+    // Transparency is laid over white paper, not over black: a PNG with a cut
+    // out background must not turn into a solid black page.
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return Err("Картинка пустая.".into());
+    }
+    let gray = image::GrayImage::from_fn(w, h, |x, y| {
+        let p = rgba.get_pixel(x, y);
+        let a = p[3] as u32;
+        let lum = (p[0] as u32 * 30 + p[1] as u32 * 59 + p[2] as u32 * 11) / 100;
+        image::Luma([((lum * a + 255 * (255 - a)) / 255) as u8])
+    });
+    // Fit inside the printable window without cropping; small pictures are
+    // enlarged so a 600 dpi sheet is not a stamp in the corner.
+    let scale = (A4_WINDOW_W as f32 / w as f32).min(A4_ROWS as f32 / h as f32);
+    let tw = ((w as f32 * scale).round() as u32).clamp(1, A4_WINDOW_W);
+    let th = ((h as f32 * scale).round() as u32).clamp(1, A4_ROWS as u32);
+    let fitted = image::imageops::resize(&gray, tw, th, image::imageops::FilterType::Lanczos3);
+
+    let paper_white = 255u8;
+    let mut canvas = vec![paper_white; (A4_WINDOW_W as usize) * (A4_ROWS as usize)];
+    let ox = (A4_WINDOW_W - tw) / 2;
+    let oy = (A4_ROWS as u32 - th) / 2;
+    for y in 0..th as usize {
+        let src = y * tw as usize;
+        let dst = (oy as usize + y) * A4_WINDOW_W as usize + ox as usize;
+        canvas[dst..dst + tw as usize].copy_from_slice(&fitted.as_raw()[src..src + tw as usize]);
+    }
+
+    // Mid-tones mean a photograph; then halftone, otherwise threshold.
+    let mut mid = 0usize;
+    let mut seen = 0usize;
+    for y in (0..A4_ROWS as usize).step_by(7) {
+        for x in (0..A4_WINDOW_W as usize).step_by(7) {
+            let v = canvas[y * A4_WINDOW_W as usize + x];
+            if (40..215).contains(&v) {
+                mid += 1;
+            }
+            seen += 1;
+        }
+    }
+    let halftone = seen > 0 && mid * 100 > seen * 12;
+
+    const BAYER: [[u8; 8]; 8] = [
+        [0, 32, 8, 40, 2, 34, 10, 42],
+        [48, 16, 56, 24, 50, 18, 58, 26],
+        [12, 44, 4, 36, 14, 46, 6, 38],
+        [60, 28, 52, 20, 62, 30, 54, 22],
+        [3, 35, 11, 43, 1, 33, 9, 41],
+        [51, 19, 59, 27, 49, 17, 57, 25],
+        [15, 47, 7, 39, 13, 45, 5, 37],
+        [63, 31, 55, 23, 61, 29, 53, 21],
+    ];
+
+    let mut rows = Vec::with_capacity(A4_ROWS);
+    for y in 0..A4_ROWS {
+        let mut row = vec![0u8; A4_LINE_BYTES];
+        for x in 0..A4_WINDOW_W {
+            let v = canvas[y as usize * A4_WINDOW_W as usize + x as usize];
+            let black = if halftone {
+                v < BAYER[(y % 8) as usize][(x % 8) as usize].saturating_mul(4)
+            } else {
+                v < 160
+            };
+            if black {
+                row[(x / 8) as usize] |= 0x80 >> (x % 8);
+            }
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
+/// Turn a rendered document page into the printer's one-bit rows.
+///
+/// Unlike a picture, a page must not be scaled to fill the window: its text is
+/// already at the right size. A PNG of the whole A4 sheet at 600 dpi (the size
+/// the XPS renderer produces, 4960 × 7015) is cropped to the driver's window;
+/// a page that is already just the printable area is placed at its origin, and
+/// only a page larger than the window is shrunk to fit.
+pub fn rasterise_sheet(path: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let img = image::open(path)
+        .map_err(|e| format!("Страница задания не открылась: {e}"))?
+        .to_luma8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return Err("Страница задания пустая.".into());
+    }
+    Ok(rows_from_gray(w, h, img.as_raw()))
+}
+
+/// The same crop for a page that was already rasterised in memory (an EMF page
+/// played back by Windows, or a page the capsule laid out itself).
+pub fn rows_from_page(page: &crate::print::Page) -> Vec<Vec<u8>> {
+    rows_from_gray(page.width, page.height, &page.pixels)
+}
+
+fn rows_from_gray(w: u32, h: u32, src: &[u8]) -> Vec<Vec<u8>> {
+    let window_w = A4_LINE_BYTES as u32 * 8;
+    let window_h = A4_ROWS as u32;
+    let full_sheet = (w as i64 - A4_PAGE_W_PX as i64).abs() <= 8
+        && (h as i64 - A4_PAGE_H_PX as i64).abs() <= 8;
+    let (ox, oy, scale) = if full_sheet {
+        (A4_LEFT_PX as f32, A4_TOP_PX as f32, 1.0f32)
+    } else {
+        let fit = (window_w as f32 / w as f32).min(window_h as f32 / h as f32);
+        (0.0, 0.0, if fit < 1.0 { fit } else { 1.0 })
+    };
+    let mut rows = Vec::with_capacity(window_h as usize);
+    for y in 0..window_h {
+        let mut row = vec![0u8; A4_LINE_BYTES];
+        // The window starts (ox, oy) dots inside the sheet, so the source dot
+        // for a window dot is the window dot plus that offset.
+        let sy = ((y as f32 + oy) / scale).floor();
+        if sy >= 0.0 {
+            let sy = sy as u32;
+            if sy < h {
+                let base = (sy * w) as usize;
+                for x in 0..window_w {
+                    let sx = ((x as f32 + ox) / scale).floor();
+                    if sx < 0.0 {
+                        continue;
+                    }
+                    let sx = sx as u32;
+                    if sx >= w {
+                        continue;
+                    }
+                    if src[base + sx as usize] < 160 {
+                        row[(x / 8) as usize] |= 0x80 >> (x % 8);
+                    }
+                }
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+/// Direct print for the LBP-810 only. Returns None when the queue is not
+/// this printer or when no device is attached, so the caller can fall back
+/// to the normal Windows queue.
+/// True when the chosen Windows queue is the capsule's own LBP-810 queue.
+/// True when the chosen Windows queue is the capsule's own: the LBP-810 queue
+/// or the receiver «Некромант». A page sent to either of them is printed by the
+/// capsule over CAPT 1; sending it to the receiver instead would just hand the
+/// same page back to the capsule.
+pub fn is_lbp_queue(queue: &str) -> bool {
+    let name = queue.to_ascii_lowercase();
+    name.contains("lbp-810") || name.contains("necromant") || queue.contains("Некромант")
+}
+
+/// The engine turned, the sheet stayed in the tray: the printer could not pick
+/// paper up. Repeating the same send ends the same way, so the capsule says it
+/// plainly instead of reporting a page that never left the feeder.
+pub const NO_PICKUP: &str = "Мотор принтера отработал и остановился, а лист остался в лотке: принтер не смог его захватить. Разрыхлите колоду, дотолкните её до упора и протрите ролик захвата — повторять отправку подряд смысла нет.";
+
+/// The printer keeps bit `0x08` (`IM_DATA_BUSY`) set: its image buffer still
+/// holds raster from a job nobody finished, and the clear commands did not
+/// empty it. Sending more would only pile onto the stale page.
+pub const BUFFER_STUCK: &str = "Принтер держит непереданную страницу в буфере: в статусе всё время стоит бит 0x08, и команды сброса его не снимают. Выключите принтер кнопкой, подождите пять секунд и включите снова — после этого страница пойдёт с чистого листа.";
+
+/// 0xE0A5 was accepted but the printer still reports offline.
+pub const ONLINE_REFUSED: &str = "Принтер не вышел в онлайн после команды 0xE0A5. Выключите его кнопкой, подождите пять секунд и включите снова.";
+
+/// Controller bit 0x40: the printer threw the page away instead of printing it.
+pub const PAGE_REJECTED: &str = "Принтер отклонил страницу (controller 0x40): данные дошли, но контроллер отказался их печатать. Так бывает после сбоя предыдущего задания — выключите и включите принтер и повторите.";
+
+/// The person pressed "Отменить" while the page was going out.
+pub const CANCELLED: &str = "Печать отменена. Принтер получил команду сбросить недописанную страницу.";
+
+/// What a print job reports while it works: a short stage and 0…1.
+pub type Progress<'a> = &'a mut dyn FnMut(&str, f32);
+
+/// Whether an error text is that feed fault rather than a USB or data problem.
+pub fn pickup_failed(text: &str) -> bool {
+    text.contains("лист остался в лотке")
+}
+
+pub fn print_lines_if_lbp(
+    queue: &str,
+    lines: &[String],
+    margin_mm: f32,
+    font_pt: f32,
+    paper: Paper,
+    progress: Progress<'_>,
+    cancel: &AtomicBool,
+) -> Option<Result<String, String>> {
+    if !is_lbp_queue(queue) || paper != Paper::A4 {
+        return None;
+    }
+    if !Printer::present() {
+        return None;
+    }
+    Some((|| {
+        let mut printer = Printer::open()?;
+        progress("Верстаю страницу в 600 dpi", 0.01);
+        let rows = rasterise(lines, margin_mm, font_pt)?;
+        let status = printer.send_page(&rows, A4_LINE_BYTES, A4_ROWS, progress, cancel)?;
+        Ok(format!("принтер принял страницу напрямую по CAPT ({})", status.describe()))
+    })())
+}
+
+/// A picture printed the same way: the capsule rasterises it and speaks CAPT
+/// itself, because the x64 queue's CAPT 3 driver never reaches this firmware.
+pub fn print_image_if_lbp(
+    queue: &str,
+    path: &Path,
+    progress: Progress<'_>,
+    cancel: &AtomicBool,
+) -> Option<Result<String, String>> {
+    if !is_lbp_queue(queue) || !Printer::present() {
+        return None;
+    }
+    Some((|| {
+        let mut printer = Printer::open()?;
+        progress("Готовлю картинку к печати", 0.02);
+        let rows = rasterise_image(path)?;
+        let status = printer.send_page(&rows, A4_LINE_BYTES, A4_ROWS, progress, cancel)?;
+        Ok(format!(
+            "принтер принял картинку напрямую по CAPT ({})",
+            status.describe()
+        ))
+    })())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode(stream: &[u8], width: usize, rows: usize) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::with_capacity(width * rows);
+        let mut i = 0usize;
+        let byte = |i: &mut usize| {
+            let b = stream[*i];
+            *i += 1;
+            b
+        };
+        let copy = |out: &mut Vec<u8>, count: usize, width: usize| {
+            if count > 0 {
+                let start = out.len() - width;
+                let tail: Vec<u8> = out[start..start + count].to_vec();
+                out.extend_from_slice(&tail);
+            }
+        };
+        while out.len() < width * rows {
+            let cmd = byte(&mut i);
+            match cmd {
+                0x42 => break,
+                0x41 => {
+                    let rest = width - (out.len() % width);
+                    copy(&mut out, rest, width);
+                }
+                0x40 => {}
+                c if c & 0xe0 == 0xa0 => {
+                    let ext = ((c & 0x1f) as usize) << 3;
+                    let c2 = byte(&mut i);
+                    match c2 & 0xc0 {
+                        0x00 => {
+                            let n = ext + ((c2 >> 3) & 7) as usize;
+                            out.extend(std::iter::repeat(0x43).take(n));
+                        }
+                        0x80 => {
+                            let cc = (c2 & 7) as usize;
+                            let n = ext + ((c2 >> 3) & 7) as usize;
+                            let b = byte(&mut i);
+                            copy(&mut out, cc, width);
+                            out.extend(std::iter::repeat(b).take(n));
+                        }
+                        0x40 => {
+                            let raw = ext + (c2 & 7) as usize;
+                            let rc = ((c2 >> 3) & 7) as usize;
+                            let b = byte(&mut i);
+                            out.extend(std::iter::repeat(b).take(rc));
+                            out.extend_from_slice(&stream[i..i + raw]);
+                            i += raw;
+                        }
+                        _ => {
+                            let cc = (c2 & 7) as usize;
+                            let raw = ext + ((c2 >> 3) & 7) as usize;
+                            copy(&mut out, cc, width);
+                            out.extend_from_slice(&stream[i..i + raw]);
+                            i += raw;
+                        }
+                    }
+                }
+                c if c & 0xe0 == 0x80 => {
+                    let n = ((c & 0x1f) as usize) << 3;
+                    copy(&mut out, n, width);
+                }
+                c if c & 0xc0 == 0x40 => {
+                    let cc = (c & 7) as usize;
+                    let rc = ((c >> 3) & 7) as usize;
+                    let b = byte(&mut i);
+                    copy(&mut out, cc, width);
+                    out.extend(std::iter::repeat(b).take(rc));
+                }
+                c if c & 0xc0 == 0x00 => {
+                    let cc = (c & 7) as usize;
+                    let raw = ((c >> 3) & 7) as usize;
+                    copy(&mut out, cc, width);
+                    out.extend_from_slice(&stream[i..i + raw]);
+                    i += raw;
+                }
+                c => {
+                    let cc = (c & 7) as usize;
+                    let rc = ((c >> 3) & 7) as usize;
+                    if cc > 0 && rc == 0 {
+                        copy(&mut out, cc, width);
+                    } else if cc == 0 && rc > 0 {
+                        out.extend(std::iter::repeat(0x43).take(rc));
+                    } else {
+                        let b = byte(&mut i);
+                        out.extend(std::iter::repeat(b).take(rc));
+                        out.extend_from_slice(&stream[i..i + cc]);
+                        i += cc;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn status_bits_are_read_the_way_capt1_defines_them() {
+        // 0x08 is IM_DATA_BUSY, 0x10 is OFFLINE, 0x40 is UNIT_FREE and 0x80 is
+        // the controller error bit — not the other way round as the previous
+        // build assumed (it read 0x40 as "error" and told the owner to power
+        // cycle a healthy printer).
+        let idle = Status::from_reply(&[0x08, 0x0c, 0x02, 0x00, 0x80, 0, 0, 0]);
+        assert!(idle.image_busy());
+        assert!(idle.unit_reserved(), "0x40 clear means a job still owns the unit");
+        assert!(idle.online());
+        assert!(!idle.error());
+        assert!(idle.paper_loaded());
+
+        let free = Status::from_reply(&[0x58, 0, 0, 0, 0, 0, 0, 0]);
+        assert!(!free.online(), "0x10 set means offline");
+        assert!(free.image_busy());
+        assert!(!free.unit_reserved(), "0x58 sets UNIT_FREE");
+
+        let rejected = Status::from_reply(&[0x08, 0, 0, 0x40, 0, 0, 0, 0]);
+        assert!(rejected.rejected(), "controller 0x40 is a rejected page");
+        assert_eq!(rejected.video_fault(), None);
+
+        let overrun = Status::from_reply(&[0x08, 0, 0, 0x01, 0, 0, 0, 0]);
+        assert!(overrun.video_fault().unwrap().contains("overrun"));
+
+        let jam = Status::from_reply(&[0, 0, 0, 0, 0, 0, 0x00, 0x01]);
+        assert_eq!(jam.engine, 0x0100);
+        assert!(jam.engine_fault().unwrap().contains("замятие"));
+    }
+
+    #[test]
+    fn pickup_fault_is_recognised() {
+        assert!(pickup_failed(NO_PICKUP));
+        assert!(!pickup_failed("Не удалось открыть очередь «Canon LBP-810»."));
+        assert!(NO_PICKUP.contains("лист остался в лотке"));
+        assert!(NO_PICKUP.contains("ролик захвата"));
+    }
+
+    #[test]
+    fn scoa_round_trip() {
+        let w = 32;
+        let mut a = vec![0u8; w];
+        let mut b = vec![0u8; w];
+        for x in 4..12 {
+            b[x] = 0xff;
+        }
+        let mut c = b.clone();
+        for x in 0..w {
+            c[x] = 0x80;
+        }
+        let rows = vec![a.clone(), b.clone(), b.clone(), c.clone(), a];
+        let stream = encode_page(&rows, w);
+        let flat = decode(&stream, w, 5);
+        let expected: Vec<u8> = rows.iter().flat_map(|r| r.iter().copied()).collect();
+        assert_eq!(flat, expected);
+    }
+
+    #[test]
+    fn page_start_is_marked_and_ends_with_eop() {
+        let rows = vec![vec![0u8; 8]; 104];
+        let stream = encode_page(&rows, 8);
+        assert_eq!(stream[0], NOP);
+        assert_eq!(*stream.last().unwrap(), EOP);
+    }
+
+    #[test]
+    fn transport_blocks_follow_the_driver_limit() {
+        // 0x403852 stops filling a block once its length passes 0x7ADF and
+        // 0x403dd0 sends one block per 0xC0A0, so no packet carries more than
+        // 0x7AE0 bytes and the driver's block size is even.
+        assert_eq!(SCOA_BLOCK_MAX, 31456);
+        assert_eq!(SCOA_BLOCK_MAX % 2, 0);
+        let len = 100_000usize;
+        let mut offset = 0usize;
+        let mut packets = 0usize;
+        while offset < len {
+            let take = if offset == 0 {
+                len.min(2048)
+            } else {
+                transport_take(offset, len - offset, 32767)
+            };
+            assert!(take > 0 && take <= SCOA_BLOCK_MAX);
+            // A block boundary is never crossed.
+            assert_eq!(offset / SCOA_BLOCK_MAX, (offset + take - 1) / SCOA_BLOCK_MAX);
+            offset += take;
+            packets += 1;
+        }
+        assert_eq!(offset, len);
+        assert_eq!(packets, 5);
+    }
+
+    #[test]
+    fn page_params_are_the_block_the_printer_accepts() {
+        let p = page_params(A4_LINE_BYTES, A4_ROWS);
+        assert_eq!(p.len(), PAGE_PARAM_BYTES);
+        assert_eq!(u16::from_le_bytes([p[2], p[3]]), PAGE_MODEL);
+        assert_eq!(u16::from_le_bytes([p[22], p[23]]), A4_LEFT_PX);
+        assert_eq!(u16::from_le_bytes([p[24], p[25]]), A4_TOP_PX);
+        assert_eq!(u16::from_le_bytes([p[26], p[27]]) as usize, A4_LINE_BYTES);
+        assert_eq!(u16::from_le_bytes([p[28], p[29]]) as usize, A4_ROWS);
+        assert_eq!(u16::from_le_bytes([p[30], p[31]]), A4_PAGE_W_PX);
+        assert_eq!(u16::from_le_bytes([p[32], p[33]]), A4_PAGE_H_PX);
+        let expect: Vec<u8> = vec![
+            0x00, 0x00, 0xa4, 0x01, 0x02, 0x01, 0x00, 0x00, 0x1f, 0x1f, 0x1f, 0x1f, 0x00, 0x11,
+            0x03, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x00, 0x70, 0x00, 0x78, 0x00, 0x50, 0x02,
+            0x7a, 0x1a, 0x60, 0x13, 0x67, 0x1b,
+        ];
+        assert_eq!(p, expect);
+    }
+
+    #[test]
+    fn margins_match_the_driver_template() {
+        assert_eq!(A4_LINE_BYTES * 8 + 2 * 112, 4960);
+        assert_eq!(A4_ROWS + 120 + 117, 7015);
+    }
+
+    #[test]
+    fn a_picture_becomes_a_full_page_of_rows() {
+        // A 300×120 black bar on white, saved as PNG, must land as dark rows in
+        // the middle of an A4 page and leave the margins empty.
+        let path = std::env::temp_dir().join("necromant-capt-image.png");
+        let mut img = image::GrayImage::from_pixel(300, 120, image::Luma([255u8]));
+        for y in 40..80 {
+            for x in 60..240 {
+                img.put_pixel(x, y, image::Luma([0u8]));
+            }
+        }
+        img.save(&path).unwrap();
+        let rows = rasterise_image(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(rows.len(), A4_ROWS);
+        assert!(rows.iter().all(|r| r.len() == A4_LINE_BYTES));
+        let ink: usize = rows
+            .iter()
+            .map(|r| r.iter().map(|b| b.count_ones() as usize).sum::<usize>())
+            .sum();
+        // The bar covers 180×40 of a 300×120 picture scaled to the page width,
+        // so at least a few hundred thousand dots are black and the page is not
+        // a solid block either.
+        assert!(ink > 100_000, "ink {ink}");
+        assert!(ink < A4_ROWS * A4_LINE_BYTES * 8 / 2, "ink {ink}");
+        assert!(rows[0].iter().all(|b| *b == 0));
+        assert!(rows[A4_ROWS - 1].iter().all(|b| *b == 0));
+    }
+}
