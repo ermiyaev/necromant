@@ -1,8 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
-<!-- The mark of icon concept 10: a heavy N with a mint dot where the right
-     stem meets the top edge. The stem is cut by the dot's circle (drawn as an
-     explicit arc, not a knock-out), so a thin spike stays beside the dot.
-     Scaled to 66% so the launcher mask shows the proportions of the flat icon. -->
+<!-- Icon concept 3: a printer with a mint sheet coming out, the sheet carries
+     a dark N. The shape says "printer" before the name is read. Drawn in tile
+     units and scaled to 66% so the launcher mask shows the whole printer. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
@@ -15,17 +14,35 @@
         android:scaleX="0.66"
         android:scaleY="0.66">
 
+        <!-- paper tray lid -->
         <path
             android:fillColor="#E8F5EE"
-            android:pathData="M24,22 h16 v62 h-16 z" />
+            android:pathData="M33.3,19.2 h33.9 a2.6,2.6 0 0 1 2.6,2.6 v3.5 a2.6,2.6 0 0 1 -2.6,2.6 h-33.9 a2.6,2.6 0 0 1 -2.6,-2.6 v-3.5 a2.6,2.6 0 0 1 2.6,-2.6 z" />
+
+        <!-- body -->
         <path
             android:fillColor="#E8F5EE"
-            android:pathData="M40,22 L56,22 L84,84 L68,84 z" />
-        <path
-            android:fillColor="#E8F5EE"
-            android:pathData="M68,22 L70.92,22 A9.5,9.5 0 0 0 84,35.08 L84,84 L68,84 z" />
+            android:pathData="M20.4,32 h59.3 a7.4,7.4 0 0 1 7.4,7.4 v20.6 a7.4,7.4 0 0 1 -7.4,7.4 h-59.3 a7.4,7.4 0 0 1 -7.4,-7.4 v-20.6 a7.4,7.4 0 0 1 7.4,-7.4 z" />
+
+        <!-- the sheet -->
         <path
             android:fillColor="#57D08D"
-            android:pathData="M79,19.5 a7.5,7.5 0 1,0 0,15 a7.5,7.5 0 1,0 0,-15 z" />
+            android:pathData="M28.9,54 L68,54 L76.3,94 L24.2,94 z" />
+
+        <!-- N on the sheet -->
+        <path
+            android:fillColor="#0F2A1C"
+            android:pathData="M38.2,61.5 h6 v26 h-6 z" />
+        <path
+            android:fillColor="#0F2A1C"
+            android:pathData="M55.5,61.5 h6 v26 h-6 z" />
+        <path
+            android:fillColor="#0F2A1C"
+            android:pathData="M44.2,61.5 L50.2,61.5 L61.5,87.5 L55.5,87.5 z" />
+
+        <!-- output slot, in the background colour, over the sheet top -->
+        <path
+            android:fillColor="#0F2A1C"
+            android:pathData="M24.2,49.9 h51.6 a1.5,1.5 0 0 1 1.5,1.5 v3.9 a1.5,1.5 0 0 1 -1.5,1.5 h-51.6 a1.5,1.5 0 0 1 -1.5,-1.5 v-3.9 a1.5,1.5 0 0 1 1.5,-1.5 z" />
     </group>
 </vector>
