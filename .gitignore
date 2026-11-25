@@ -13,3 +13,6 @@ inbox/
 art/skull-egg/node_modules/
 art/skull-egg/frames/
 art/skull-egg/preview/
+office-proto/build/
+office-proto/.gradle/
+office-proto/local.properties
