@@ -352,6 +352,9 @@ impl App {
             net::serve(net_port, net_stop.clone());
         }
         net::start_discovery(net_port, crate::capt::Printer::present(), net_on);
+        // One watcher for the receiving folder, alive for the whole run.
+        static WORKER: std::sync::Once = std::sync::Once::new();
+        WORKER.call_once(start_inbox_worker);
 
         let queue_pick = snap
             .queues
@@ -4516,7 +4519,8 @@ impl eframe::App for App {
         self.poll_setup();
         self.poll_print();
         self.poll_inbox();
-        self.consider_inbox();
+        // Задания из папки приёма печатает отдельный поток (start_inbox_worker):
+        // скрытое в трей окно не рисует кадры, и опрос из интерфейса замирал.
         if self.mon_rx.is_none() && self.mon_at.elapsed() > Duration::from_secs(4) {
             self.start_monitor();
         }
@@ -4673,6 +4677,37 @@ fn bar_chip(
 }
 
 /// The test page in the language the window speaks.
+// The receiving folder is watched by a thread of its own: a window hidden to the
+// tray stops drawing frames, so polling from the interface would stop with it.
+// Both the print and the claim live here, independent of the window.
+static INBOX_BUSY: AtomicBool = AtomicBool::new(false);
+static INBOX_LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn start_inbox_worker() {
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_millis(400));
+        if sys::read_setting("capture_auto").map(|v| v == "0").unwrap_or(false) {
+            continue;
+        }
+        if INBOX_BUSY.swap(true, Ordering::SeqCst) {
+            continue;
+        }
+        if let Some(arrival) = inbox::arrivals().into_iter().find(|a| a.finished()) {
+            let name = arrival.name();
+            if let Ok(path) = inbox::claim(&arrival) {
+                let cancel = Arc::new(AtomicBool::new(false));
+                let mut quiet = |_: &str, _: f32| {};
+                let answer = capture::print_file(&path, &name, &mut quiet, &cancel)
+                    .unwrap_or_else(|e| e);
+                if let Ok(mut slot) = INBOX_LAST.lock() {
+                    *slot = answer;
+                }
+            }
+        }
+        INBOX_BUSY.store(false, Ordering::SeqCst);
+    });
+}
+
 fn sample_sheet() -> String {
     if lang::current() == lang::Lang::En {
         print::sample_text_en()
