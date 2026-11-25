@@ -2267,15 +2267,7 @@ impl App {
                     ui.label(RichText::new("LBP810").size(13.0).color(GREEN));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let settings = if self.page == Page::Settings { "На главную" } else { "Настройки" };
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new(lang::tr(settings)).size(12.5).color(TEXT))
-                                    .fill(CARD2)
-                                    .rounding(Rounding::same(9.0))
-                                    .min_size(Vec2::new(112.0, 34.0)),
-                            )
-                            .clicked()
-                        {
+                        if bar_chip(ui, &lang::tr(settings), None, Sense::click()).clicked() {
                             self.page = if self.page == Page::Settings {
                                 Page::Home
                             } else {
@@ -2284,31 +2276,16 @@ impl App {
                         }
                         ui.add_space(10.0);
                         let net_on = self.net_on;
-                        // Drawn by hand: the default font has no bullet glyph,
-                        // and the indicator has to be a real lamp, not a square.
-                        let (rect, resp) = ui.allocate_exact_size(
-                            Vec2::new(96.0, 34.0),
-                            egui::Sense::click(),
-                        );
-                        let p = ui.painter();
-                        p.rect_filled(rect, Rounding::same(9.0), CARD2);
-                        p.circle_filled(
-                            egui::pos2(rect.left() + 20.0, rect.center().y),
-                            4.0,
-                            if net_on { GREEN } else { DIM },
-                        );
-                        p.text(
-                            egui::pos2(rect.left() + 34.0, rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            lang::tr("Сеть"),
-                            egui::FontId::proportional(11.5),
-                            if net_on { GREEN } else { TEXT },
-                        );
-                        if resp
-                            .on_hover_text(lang::tr(
-                                "Печать по сети: нажмите, чтобы включить или выключить",
-                            ))
-                            .clicked()
+                        if bar_chip(
+                            ui,
+                            &lang::tr("Сеть"),
+                            Some(if net_on { GREEN } else { DIM }),
+                            Sense::click(),
+                        )
+                        .on_hover_text(lang::tr(
+                            "Печать по сети: нажмите, чтобы включить или выключить",
+                        ))
+                        .clicked()
                         {
                             let want = !net_on;
                             self.toggle_net(want);
@@ -2330,7 +2307,7 @@ impl App {
                                 Phase::Working => ("идёт настройка", GREEN),
                             }
                         };
-                        pill(ui, &lang::tr(label), color);
+                        bar_chip(ui, &lang::tr(label), Some(color), Sense::hover());
                     });
                 });
                 ui.painter().hline(
@@ -4047,6 +4024,31 @@ impl eframe::App for App {
 }
 
 // ---------- small pieces ----------
+
+/// One control in the title bar. Every control is drawn here — same width, same
+/// fill, same rounding — so the row reads as one set instead of three widgets
+/// from three different toolkits. The dot is painted, not typed: the default
+/// font has no bullet.
+fn bar_chip(ui: &mut egui::Ui, label: &str, dot: Option<Color32>, sense: Sense) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(118.0, 34.0), sense);
+    let p = ui.painter();
+    let fill = if resp.hovered() { CARD } else { CARD2 };
+    p.rect_filled(rect, Rounding::same(10.0), fill);
+    p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, BORDER));
+    let mut left = rect.left() + 18.0;
+    if let Some(color) = dot {
+        p.circle_filled(egui::pos2(rect.left() + 19.0, rect.center().y), 3.5, color);
+        left = rect.left() + 32.0;
+    }
+    p.text(
+        egui::pos2(left, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.0),
+        TEXT,
+    );
+    resp
+}
 
 /// The test page in the language the window speaks.
 fn sample_sheet() -> String {

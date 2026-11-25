@@ -178,11 +178,20 @@ pub fn rescan(port: u16, has_printer: bool, advertise: bool) {
 }
 
 fn service_info(instance: &str, fullname: &str, port: u16, has_printer: bool) -> Result<ServiceInfo, String> {
+    // Only addresses of real local networks: a VPN tunnel answers on
+    // 198.18.0.0/15, the phone takes that address from the record and then
+    // cannot reach the printer at all.
+    let addrs = lan_addresses();
+    let ip_list: &[std::net::IpAddr] = if addrs.is_empty() {
+        &[]
+    } else {
+        &addrs
+    };
     ServiceInfo::new(
         SERVICE,
         instance,
         &format!("{instance}.local."),
-        "",
+        ip_list,
         port,
         &[
             ("rp", "ipp/print"),
@@ -203,8 +212,25 @@ fn service_info(instance: &str, fullname: &str, port: u16, has_printer: bool) ->
             ("air", "none"),
         ][..],
     )
-    .map(|info| info.enable_addr_auto())
     .map_err(|e| format!("{e}"))
+}
+
+/// IPv4 addresses of the real local networks, VPN tunnels left out.
+fn lan_addresses() -> Vec<std::net::IpAddr> {
+    let mut out = Vec::new();
+    if let Ok(adapters) = if_addrs::get_if_addrs() {
+        for adapter in adapters {
+            if adapter.is_loopback() {
+                continue;
+            }
+            let std::net::IpAddr::V4(v4) = adapter.ip() else { continue };
+            if v4.is_link_local() || !v4.is_private() {
+                continue;
+            }
+            out.push(std::net::IpAddr::V4(v4));
+        }
+    }
+    out
 }
 
 /// Port 631 needs administrator rights on Windows, and mDNS carries the real
