@@ -157,6 +157,9 @@ pub fn print_file(
             return Err(e);
         }
     };
+    // Keep a copy for the journal before the work folder is thrown away: the
+    // person may want the same page again, or the file itself.
+    crate::journal::add(name, source, total, true, "");
     let _ = std::fs::remove_dir_all(&dir);
     let pages_word = match total {
         1 => "1 страница".to_string(),

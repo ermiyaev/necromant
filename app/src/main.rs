@@ -14,6 +14,7 @@ mod emf;
 mod inbox;
 mod install;
 mod jobs;
+mod journal;
 mod lang;
 mod net;
 mod pdf;
@@ -170,6 +171,16 @@ struct App {
     intro_start: Option<Instant>,
     /// For a still: pretend the introduction is at this second.
     intro_at: Option<f32>,
+
+    /// The journal window: open or not, which entry is chosen, and the page
+    /// drawn on the right.
+    journal_open: bool,
+    journal_sel: Option<usize>,
+    journal_image: Option<egui::TextureHandle>,
+    journal_page: usize,
+    journal_pages: usize,
+    journal_for: String,
+    journal_files: Vec<std::path::PathBuf>,
 
     queue_pick: String,
     job_text: String,
@@ -383,6 +394,13 @@ impl App {
                 Some(Instant::now())
             },
             intro_at: None,
+            journal_open: false,
+            journal_sel: None,
+            journal_image: None,
+            journal_page: 0,
+            journal_pages: 0,
+            journal_for: String::new(),
+            journal_files: Vec::new(),
             photo: load_photo(&cc.egui_ctx),
             gear: load_gear(&cc.egui_ctx),
             wifi: load_icon(&cc.egui_ctx, "wifi", crate::bundle::WIFI_PNG),
@@ -2326,6 +2344,24 @@ impl App {
                             self.toggle_net(want);
                         }
                         ui.add_space(10.0);
+                        if bar_chip(
+                            ui,
+                            &lang::tr("Журнал"),
+                            None,
+                            None,
+                            None,
+                            button_fill,
+                            Sense::click(),
+                        )
+                        .main
+                        .clicked()
+                        {
+                            self.journal_open = true;
+                            self.journal_sel = None;
+                            self.journal_image = None;
+                            self.journal_files.clear();
+                        }
+                        ui.add_space(10.0);
                         let phase = self.phase();
                         let unseen = self.printer_seen() == Some(false);
                         let (label, color) = if self.port_moved().is_some() {
@@ -2504,6 +2540,177 @@ impl App {
             self.intro_start = None;
             self.intro_at = None;
         }
+    }
+
+    /// The journal: printed jobs on the left, the chosen page on the right, with
+    /// a way to print the same document again.
+    fn journal(&mut self, ctx: &egui::Context) {
+        if !self.journal_open {
+            return;
+        }
+        let mut open = true;
+        let mut repeat: Option<journal::Entry> = None;
+        let mut clear = false;
+        let mut goto: Option<usize> = None;
+        egui::Window::new(lang::tr("Журнал"))
+            .open(&mut open)
+            .default_width(940.0)
+            .default_height(580.0)
+            .min_width(900.0)
+            .resizable(true)
+            .frame(
+                Frame::none()
+                    .fill(CARD)
+                    .rounding(Rounding::same(12.0))
+                    .stroke(Stroke::new(1.0_f32, BORDER))
+                    .inner_margin(Margin::same(14.0)),
+            )
+            .show(ctx, |ui| {
+                let entries = journal::all();
+                ui.set_min_width(900.0);
+                if self.journal_sel.is_none() && !entries.is_empty() {
+                    self.journal_sel = Some(0);
+                    let first = entries[0].clone();
+                    self.preview_journal(ctx, &first);
+                }
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui(Vec2::new(300.0, 500.0), |ui| {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if entries.is_empty() {
+                                    ui.label(
+                                        RichText::new(lang::tr("пока пусто")).size(11.5).color(DIM),
+                                    );
+                                }
+                                for (i, e) in entries.iter().enumerate() {
+                                    let text = format!(
+                                        "{}\n{} · {} {}",
+                                        e.name,
+                                        age_text(e.at),
+                                        e.pages,
+                                        lang::tr("стр.")
+                                    );
+                                    if ui
+                                        .selectable_label(self.journal_sel == Some(i), text)
+                                        .clicked()
+                                    {
+                                        self.journal_sel = Some(i);
+                                        self.preview_journal(ctx, e);
+                                    }
+                                }
+                            });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        if let Some(e) = self.journal_sel.and_then(|i| entries.get(i)) {
+                            ui.horizontal(|ui| {
+                                if ui.button(lang::tr("Повторить")).clicked() {
+                                    repeat = Some(e.clone());
+                                }
+                                if ui.button(lang::tr("Папка журнала")).clicked() {
+                                    crate::sys::open_folder(&journal::dir());
+                                }
+                            });
+                            ui.add_space(4.0);
+                            if let Some(tex) = &self.journal_image {
+                                let s = tex.size_vec2();
+                                let avail = ui.available_size();
+                                let k = (avail.x / s.x)
+                                    .min((avail.y - 40.0) / s.y)
+                                    .clamp(0.1, 1.0);
+                                ui.image((tex.id(), s * k));
+                            }
+                            if self.journal_pages > 1 {
+                                ui.horizontal(|ui| {
+                                    if ui.button(lang::tr("Назад")).clicked()
+                                        && self.journal_page > 0
+                                    {
+                                        goto = Some(self.journal_page - 1);
+                                    }
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} / {}",
+                                            self.journal_page + 1,
+                                            self.journal_pages
+                                        ))
+                                        .size(11.0)
+                                        .color(MUTED),
+                                    );
+                                    if ui.button(lang::tr("Вперёд")).clicked()
+                                        && self.journal_page + 1 < self.journal_pages
+                                    {
+                                        goto = Some(self.journal_page + 1);
+                                    }
+                                });
+                            }
+                        } else {
+                            ui.label(
+                                RichText::new(lang::tr("Выберите задание слева")).size(12.0).color(DIM),
+                            );
+                        }
+                        ui.add_space(6.0);
+                        if ui.button(lang::tr("Очистить журнал")).clicked() {
+                            clear = true;
+                        }
+                    });
+                });
+            });
+        if let Some(page) = goto {
+            self.journal_page = page;
+            if let Some(path) = self.journal_files.get(page) {
+                let path = path.clone();
+                self.journal_image = load_image_file(ctx, &path);
+            }
+        }
+        if clear {
+            journal::clear();
+            self.journal_sel = None;
+            self.journal_image = None;
+            self.journal_files.clear();
+        }
+        if let Some(e) = repeat {
+            self.repeat_journal(&e);
+        }
+        if !open {
+            self.journal_open = false;
+        }
+    }
+
+    fn preview_journal(&mut self, ctx: &egui::Context, entry: &journal::Entry) {
+        self.journal_image = None;
+        self.journal_pages = 0;
+        self.journal_page = 0;
+        self.journal_files.clear();
+        self.journal_for = entry.pdf.clone();
+        let src = journal::file_of(entry);
+        let dir = crate::capture::work_dir(&format!("journal-{}", entry.at));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(pages) = crate::pdf::render(&src, &dir, 110) {
+            self.journal_files = pages.iter().map(|p| p.path.clone()).collect();
+            self.journal_pages = self.journal_files.len();
+            if let Some(first) = self.journal_files.first() {
+                let first = first.clone();
+                self.journal_image = load_image_file(ctx, &first);
+            }
+        }
+    }
+
+    fn repeat_journal(&mut self, entry: &journal::Entry) {
+        let path = journal::file_of(entry);
+        self.start_print(task::Request {
+            what: entry.name.clone(),
+            queue: self.queue_pick.clone(),
+            paper: self.paper,
+            margin_mm: self.margin_mm,
+            font_pt: 10.5,
+            body: task::Body::Arrival {
+                path,
+                name: entry.name.clone(),
+            },
+            job: None,
+        });
     }
 
     fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -4153,6 +4360,7 @@ impl eframe::App for App {
         self.top_bar(ctx);
         self.footer(ctx);
         self.intro(ctx);
+        self.journal(ctx);
         egui::CentralPanel::default()
             .frame(Frame::none().fill(BG).inner_margin(Margin::symmetric(26.0, 10.0)))
             .show(ctx, |ui| match self.page {
@@ -4663,8 +4871,7 @@ fn load_gear(ctx: &egui::Context) -> Option<egui::TextureHandle> {
 
 /// A white-on-transparent PNG from the assets: tinted when painted, so one file
 /// serves the lit and the dimmed state.
-fn load_icon(ctx: &egui::Context, name: &str, png: &[u8]) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(png).ok()?.to_rgba8();
+fn load_icon(ctx: &egui::Context, name: &str, png: &[u8]) -> Option<egui::TextureHandle> {    let img = image::load_from_memory(png).ok()?.to_rgba8();
     let pixels: Vec<Color32> = img
         .pixels()
         .map(|p| {
@@ -4679,6 +4886,44 @@ fn load_icon(ctx: &egui::Context, name: &str, png: &[u8]) -> Option<egui::Textur
         egui::ColorImage { size, pixels },
         egui::TextureOptions::LINEAR,
     ))
+}
+
+/// A page of the journal: a PNG written by the PDF reader.
+fn load_image_file(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
+    let img = image::open(path).ok()?.to_rgba8();
+    let pixels: Vec<Color32> = img
+        .pixels()
+        .map(|p| {
+            let a = p[3] as u32;
+            let m = |v: u8| ((v as u32 * a) / 255) as u8;
+            Color32::from_rgba_premultiplied(m(p[0]), m(p[1]), m(p[2]), p[3])
+        })
+        .collect();
+    let size = [img.width() as usize, img.height() as usize];
+    Some(ctx.load_texture(
+        format!("page-{}", path.display()),
+        egui::ColorImage { size, pixels },
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+/// "5 мин назад" without pulling in a date library: the journal only needs the
+/// rough age of a job.
+fn age_text(at_ms: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let secs = now.saturating_sub(at_ms) / 1000;
+    if secs < 60 {
+        lang::tr("только что")
+    } else if secs < 3600 {
+        format!("{} {}", secs / 60, lang::tr("мин назад"))
+    } else if secs < 86_400 {
+        format!("{} {}", secs / 3600, lang::tr("ч назад"))
+    } else {
+        format!("{} {}", secs / 86_400, lang::tr("дн назад"))
+    }
 }
 
 fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -5642,6 +5887,12 @@ fn main() -> eframe::Result<()> {
             let mut app = App::new(cc, shot.clone(), page, demo, minimized);
             app.scroll = scroll;
             app.intro_at = intro_at;
+            if args.iter().any(|a| a == "--journal") {
+                app.journal_open = true;
+            }
+            if args.iter().any(|a| a == "--no-intro") {
+                app.intro_start = None;
+            }
             if expand {
                 app.show_checks = true;
                 app.show_log = true;
