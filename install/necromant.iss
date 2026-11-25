@@ -11,10 +11,13 @@ AppId={{7C1F4E6A-3B2D-4A85-9C11-5E0B7A9D2F31}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher=Necromant
-DefaultDirName={autopf}\Necromant
+DefaultDirName={localappdata}\Programs\Necromant
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
-PrivilegesRequired=admin
+; Installed for the person, not for the machine: no administrator prompt at all.
+; The printer itself still asks for rights once, when the person presses the
+; setup button inside the program.
+PrivilegesRequired=lowest
 OutputDir=Output
 OutputBaseFilename=Necromant-Setup-{#AppVersion}
 Compression=lzma2/max

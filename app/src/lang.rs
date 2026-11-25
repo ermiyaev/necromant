@@ -177,6 +177,7 @@ fn en(ru: &str) -> Option<&'static str> {
         }
         "Что такое «Некромант»" => "What “Necromant” is",
         "Печать по сети" => "Network printing",
+        "включена" => "on",
         "Разрешить печать с телефона и других компьютеров" => {
             "Allow printing from a phone and other computers"
         }

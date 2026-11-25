@@ -2467,6 +2467,27 @@ impl App {
                 ui.add_space(6.0);
                 if !self.printing() || !short {
                     self.chips(ui);
+                    ui.add_space(2.0);
+                    let net_on = self.net_on;
+                    let text = if net_on {
+                        format!("{} · {}", lang::tr("Печать по сети"), lang::tr("включена"))
+                    } else {
+                        lang::tr("Печать по сети")
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                RichText::new(text)
+                                    .size(11.0)
+                                    .color(if net_on { GREEN_SOFT } else { MUTED }),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        self.page = Page::Settings;
+                        self.scroll = Some(0.0);
+                    }
                     if self.inbox.is_empty() {
                         if let Some(line) = self.port_line() {
                             ui.add_space(4.0);
