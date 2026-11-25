@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.print.PrintManager
 import android.provider.Settings
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
@@ -30,6 +31,10 @@ class MainActivity : Activity() {
         applyTheme()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+
+        findViewById<ImageView>(R.id.wordmark).setImageResource(
+            if (darkTheme()) R.drawable.wordmark_dark else R.drawable.wordmark_light,
+        )
 
         val serviceBanner = findViewById<android.view.View>(R.id.serviceBanner)
         serviceBanner.visibility = if (printServiceEnabled()) android.view.View.GONE else android.view.View.VISIBLE
@@ -190,13 +195,14 @@ class MainActivity : Activity() {
     }
 
     private fun applyTheme() {
-        val dark = when (Prefs.theme(this)) {
-            1 -> true
-            2 -> false
-            else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-        }
-        setTheme(if (dark) R.style.AppTheme_Dark else R.style.AppTheme)
+        setTheme(if (darkTheme()) R.style.AppTheme_Dark else R.style.AppTheme)
+    }
+
+    private fun darkTheme(): Boolean = when (Prefs.theme(this)) {
+        1 -> true
+        2 -> false
+        else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
     }
 
     private fun toast(text: String) {
