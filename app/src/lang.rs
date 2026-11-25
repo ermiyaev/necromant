@@ -186,6 +186,11 @@ fn en(ru: &str) -> Option<&'static str> {
         "Печать по сети" => "Network printing",
         "включена" => "on",
         "Сеть" => "Network",
+        "Подключите принтер" => "Connect the printer",
+        "Автоматическая настройка" => "Automatic setup",
+        "Готово к печати" => "Ready to print",
+        "Пропустить" => "Skip",
+        "Показать вступление" => "Show the introduction",
         "Печать по сети: нажмите, чтобы включить или выключить" => {
             "Network printing: click to turn it on or off"
         }

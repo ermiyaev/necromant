@@ -166,6 +166,11 @@ struct App {
     net_manual: String,
     net_stop: Arc<std::sync::atomic::AtomicBool>,
 
+    /// When the first-run introduction started; `None` once it is over.
+    intro_start: Option<Instant>,
+    /// For a still: pretend the introduction is at this second.
+    intro_at: Option<f32>,
+
     queue_pick: String,
     job_text: String,
     /// True while the sheet is still the sample: switching the language then
@@ -372,6 +377,12 @@ impl App {
             net_port,
             net_manual: sys::read_setting("net_host").unwrap_or_default(),
             net_stop,
+            intro_start: if sys::read_setting("intro_seen").as_deref() == Some("1") {
+                None
+            } else {
+                Some(Instant::now())
+            },
+            intro_at: None,
             photo: load_photo(&cc.egui_ctx),
             gear: load_gear(&cc.egui_ctx),
             wifi: load_icon(&cc.egui_ctx, "wifi", crate::bundle::WIFI_PNG),
@@ -2379,6 +2390,122 @@ impl App {
         }
     }
 
+    /// The first-run introduction: three short scenes over a dim screen, with a
+    /// way out. Shown once, then kept off; the settings page can bring it back.
+    fn intro(&mut self, ctx: &egui::Context) {
+        let Some(start) = self.intro_start else { return };
+        let t = self
+            .intro_at
+            .unwrap_or_else(|| start.elapsed().as_secs_f32());
+        let mut close = t > 9.2;
+
+        let screen = ctx.screen_rect();
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::new("intro"));
+        let p = ctx.layer_painter(layer);
+        // Fully opaque: the window behind must not show through, or the first
+        // run looks like a broken overlay instead of a short film.
+        p.rect_filled(screen, Rounding::ZERO, BG);
+
+        let cx = screen.center().x;
+        let fade_in = |t: f32, a: f32| ((t - a) / 0.4).clamp(0.0, 1.0);
+        let fade_out = |t: f32, b: f32| 1.0 - ((t - (b - 0.35)) / 0.35).clamp(0.0, 1.0);
+        let stage = |t: f32, a: f32, b: f32| fade_in(t, a) * fade_out(t, b);
+
+        if let Some(tex) = &self.photo {
+            let h = 200.0_f32;
+            let s = tex.size_vec2();
+            let w = h * s.x / s.y.max(1.0);
+            let rect = egui::Rect::from_center_size(
+                egui::pos2(cx, screen.top() + 230.0),
+                Vec2::new(w, h),
+            );
+            let a = stage(t, 0.1, 9.2) * 0.95;
+            p.image(
+                tex.id(),
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                Color32::from_white_alpha((a * 255.0) as u8),
+            );
+        }
+
+        let caption = |text: &str, y: f32, size: f32, color: Color32, a: f32| {
+            if a <= 0.01 {
+                return;
+            }
+            let font = egui::FontId::proportional(size);
+            let g = ctx.fonts(|f| f.layout_no_wrap(text.to_string(), font, color));
+            let pos = egui::pos2(cx - g.size().x / 2.0, y);
+            p.galley(pos, g, color.gamma_multiply(a));
+        };
+
+        // 1. Connect the printer.
+        let a = stage(t, 0.5, 3.5);
+        caption(
+            &lang::tr("Подключите принтер"),
+            screen.top() + 430.0,
+            34.0,
+            Color32::from_rgb(0xe8, 0xf5, 0xee),
+            a,
+        );
+
+        // 2. One button does the setup.
+        let a = stage(t, 3.7, 6.7);
+        if a > 0.01 {
+            let btn = egui::Rect::from_center_size(
+                egui::pos2(cx, screen.top() + 500.0),
+                Vec2::new(380.0, 62.0),
+            );
+            p.rect_filled(btn, Rounding::same(14.0), GREEN.gamma_multiply(a));
+            let font = egui::FontId::proportional(20.0);
+            let g = ctx.fonts(|f| f.layout_no_wrap(lang::tr("Автоматическая настройка"), font, Color32::from_rgb(0x04, 0x14, 0x0b)));
+            p.galley(
+                egui::pos2(btn.center().x - g.size().x / 2.0, btn.center().y - g.size().y / 2.0 + 8.0),
+                g,
+                Color32::from_rgb(0x04, 0x14, 0x0b).gamma_multiply(a),
+            );
+        }
+
+        // 3. Ready to print.
+        let a = stage(t, 6.9, 9.2);
+        for (i, x) in [cx - 60.0, cx - 20.0, cx + 20.0, cx + 60.0].iter().enumerate() {
+            let on = fade_in(t, 6.9 + i as f32 * 0.18);
+            p.circle_filled(egui::pos2(*x, screen.top() + 452.0), 5.0, GREEN.gamma_multiply(on));
+        }
+        caption(
+            &lang::tr("Готово к печати"),
+            screen.top() + 480.0,
+            32.0,
+            Color32::from_rgb(0x7b, 0xe3, 0xa8),
+            a,
+        );
+
+        egui::Area::new(egui::Id::new("intro-skip"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(egui::pos2(screen.right() - 150.0, screen.bottom() - 64.0))
+            .show(ctx, |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new(lang::tr("Пропустить")).size(12.5).color(MUTED),
+                        )
+                        .fill(CARD2)
+                        .rounding(Rounding::same(9.0))
+                        .min_size(Vec2::new(110.0, 32.0)),
+                    )
+                    .clicked()
+                {
+                    close = true;
+                }
+            });
+        ctx.request_repaint_after(Duration::from_millis(16));
+
+        if close {
+            sys::write_setting("intro_seen", "1");
+            self.intro_start = None;
+            self.intro_at = None;
+        }
+    }
+
     fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let phase = self.phase();
         let t = if self.screenshot.is_some() { 0.6 } else { self.pulse };
@@ -2954,6 +3081,12 @@ impl App {
                     self.job_text = sample_sheet();
                     self.preview_dirty = true;
                 }
+            }
+            ui.add_space(6.0);
+            if ui.button(lang::tr("Показать вступление")).clicked() {
+                self.intro_start = Some(Instant::now());
+                self.intro_at = None;
+                sys::write_setting("intro_seen", "0");
             }
         });
 
@@ -4019,6 +4152,7 @@ impl eframe::App for App {
 
         self.top_bar(ctx);
         self.footer(ctx);
+        self.intro(ctx);
         egui::CentralPanel::default()
             .frame(Frame::none().fill(BG).inner_margin(Margin::symmetric(26.0, 10.0)))
             .show(ctx, |ui| match self.page {
@@ -5494,6 +5628,8 @@ fn main() -> eframe::Result<()> {
         }
     }
 
+    let intro_at: Option<f32> = arg("--intro-at").and_then(|v| v.parse().ok());
+
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -5505,6 +5641,7 @@ fn main() -> eframe::Result<()> {
         Box::new(move |cc| {
             let mut app = App::new(cc, shot.clone(), page, demo, minimized);
             app.scroll = scroll;
+            app.intro_at = intro_at;
             if expand {
                 app.show_checks = true;
                 app.show_log = true;
