@@ -54,6 +54,15 @@
                 android:layout_height="52dp"
                 android:layout_marginTop="12dp"
                 android:text="@string/open_print_settings" />
+
+            <Button
+                android:id="@+id/testPage"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="@color/accent"
+                android:textColor="@android:color/white"
+                android:text="@string/test_page" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"

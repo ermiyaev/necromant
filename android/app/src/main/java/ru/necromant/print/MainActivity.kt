@@ -42,6 +42,10 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_PRINT_SETTINGS))
         }
 
+        findViewById<Button>(R.id.testPage).setOnClickListener {
+            sendTestPage()
+        }
+
         when (Prefs.theme(this)) {
             1 -> themeGroup.check(R.id.themeDark)
             2 -> themeGroup.check(R.id.themeLight)
@@ -130,6 +134,42 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /**
+     * One page, sent straight to the computer: the shortest way to see that the
+     * whole chain — phone, network, capsule, printer — is alive.
+     */
+    private fun sendTestPage() {
+        val host = Prefs.host(this)
+        if (host.isBlank()) {
+            toast("Сначала укажите адрес компьютера")
+            return
+        }
+        val pdf = simplePdf()
+        toast("Отправляю пробную страницу…")
+        Thread {
+            val answer = Ipp.send(host, Prefs.port(this), pdf, "Пробная страница")
+            runOnUiThread { toast(answer ?: "Страница отправлена") }
+        }.start()
+    }
+
+    private fun simplePdf(): ByteArray {
+        val document = PdfDocument()
+        val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+        val paint = Paint().apply {
+            isAntiAlias = true
+            textSize = 26f
+        }
+        page.canvas.drawText("Necromant", 60f, 110f, paint)
+        paint.textSize = 15f
+        page.canvas.drawText("Печать с телефона работает.", 60f, 150f, paint)
+        page.canvas.drawText("Найдено и отправлено приложением Necromant.", 60f, 180f, paint)
+        document.finishPage(page)
+        val out = ByteArrayOutputStream()
+        document.writeTo(out)
+        document.close()
+        return out.toByteArray()
+    }
+
     private fun imageToPdf(raw: ByteArray): ByteArray {
         val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
             ?: throw IllegalStateException("картинка не читается")
@@ -166,8 +206,7 @@ class MainActivity : Activity() {
                 Configuration.UI_MODE_NIGHT_YES
         }
         setTheme(
-            if (dark) android.R.style.Theme_Material_NoActionBar
-            else android.R.style.Theme_Material_Light_NoActionBar
+            if (dark) R.style.AppTheme_Dark else R.style.AppTheme
         )
     }
 

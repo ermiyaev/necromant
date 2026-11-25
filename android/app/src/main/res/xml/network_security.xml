@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The capsule answers plain IPP over HTTP on the local network: no TLS, no
+  certificate. Android 9 and newer refuse cleartext by default, so it is allowed
+  here explicitly — without it not a single page would leave the phone.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

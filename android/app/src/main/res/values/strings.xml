@@ -6,8 +6,9 @@
     <string name="status">Служба печати</string>
     <string name="status_hint">Включите «Necromant» в настройках печати Android — после этого он появится в диалоге печати любого приложения.</string>
     <string name="open_print_settings">Открыть настройки печати</string>
+    <string name="test_page">Пробная страница</string>
     <string name="computer">Компьютер</string>
-    <string name="host_hint">Адрес, например 192.168.1.39</string>
+    <string name="host_hint">192.168.1.39</string>
     <string name="port_hint">Порт</string>
     <string name="save">Сохранить</string>
     <string name="scan">Найти в сети</string>
