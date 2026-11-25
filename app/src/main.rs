@@ -8,6 +8,7 @@
 mod bundle;
 mod capt;
 mod capture;
+mod counters;
 mod diag;
 mod doc;
 mod emf;
@@ -1635,6 +1636,7 @@ impl App {
             return;
         }
         self.pickup_fails += 1;
+        crate::counters::add_pickup_failure();
         if self.pickup_fails < 2 || self.paper_fault {
             return;
         }
@@ -3386,6 +3388,33 @@ impl App {
                 );
                 if edit.lost_focus() {
                     net::set_manual(&self.net_manual);
+                }
+            });
+        });
+
+        // Счётчики и обслуживание
+        section(ui, "counters", &lang::tr("Счётчики и обслуживание"), true, |ui| {
+            kv(ui, &lang::tr("Всего листов"), &counters::pages_total().to_string());
+            kv(ui, &lang::tr("После чистки"), &counters::pages_since_service().to_string());
+            kv(ui, &lang::tr("Заданий"), &counters::jobs_total().to_string());
+            kv(
+                ui,
+                &lang::tr("Случаев «лист остался»"),
+                &counters::pickup_fails().to_string(),
+            );
+            if let Some(hint) = counters::service_hint() {
+                ui.add_space(4.0);
+                notice(ui, Level::Warn, &hint);
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.button(lang::tr("Сбросить после чистки")).clicked() {
+                    counters::reset_service();
+                    self.note(Level::Info, lang::tr("Счётчик обслуживания сброшен"));
+                }
+                if ui.button(lang::tr("Сбросить всё")).clicked() {
+                    counters::reset_all();
+                    self.note(Level::Info, lang::tr("Все счётчики сброшены"));
                 }
             });
         });

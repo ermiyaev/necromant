@@ -168,6 +168,21 @@ fn en(ru: &str) -> Option<&'static str> {
         "Установка и драйверы" => "Installation and drivers",
         "Проверка системы" => "System check",
         "Журнал" => "Journal",
+        "Счётчики и обслуживание" => "Counters and upkeep",
+        "Всего листов" => "Sheets in total",
+        "После чистки" => "Since cleaning",
+        "Заданий" => "Jobs",
+        "Случаев «лист остался»" => "“Sheet stayed” cases",
+        "Сбросить после чистки" => "Reset after cleaning",
+        "Сбросить всё" => "Reset everything",
+        "Счётчик обслуживания сброшен" => "The upkeep counter is reset",
+        "Все счётчики сброшены" => "All counters are reset",
+        "Три раза подряд лист остался в лотке — протрите ролик захвата и сбросьте счётчик." => {
+            "The sheet stayed in the tray three times in a row — clean the pickup roller and reset the counter."
+        }
+        "С последней чистки прошло больше 1500 листов — стоит протереть ролик захвата." => {
+            "More than 1500 sheets since the last cleaning — the pickup roller deserves a wipe."
+        }
         "пока пусто" => "empty so far",
         "стр." => "pp.",
         "Повторить" => "Print again",
