@@ -37,6 +37,12 @@ object Prefs {
         p(c).edit().putString("quality", quality).apply()
     }
 
+    /** The router with the printer in its USB port, for direct printing. */
+    fun routerHost(c: Context): String = p(c).getString("router_host", "") ?: ""
+    fun setRouterHost(c: Context, host: String) {
+        p(c).edit().putString("router_host", host.trim()).apply()
+    }
+
     fun lastResult(c: Context): String = p(c).getString("last_result", "") ?: ""
     fun setLastResult(c: Context, text: String) {
         p(c).edit().putString("last_result", text).apply()

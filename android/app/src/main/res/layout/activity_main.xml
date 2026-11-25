@@ -227,6 +227,7 @@
         </LinearLayout>
 
         <LinearLayout style="@style/Card"
+            android:id="@+id/howCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
@@ -241,7 +242,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
-                android:text="@string/how_step_1"
+                android:text="@string/how_host_short"
                 android:textSize="12.5sp"
                 android:textColor="?attr/muted" />
 
@@ -249,17 +250,19 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="@string/how_step_2"
+                android:text="@string/how_direct_short"
                 android:textSize="12.5sp"
                 android:textColor="?attr/muted" />
 
             <TextView
-                android:layout_width="match_parent"
+                android:id="@+id/openHelp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/how_step_3"
-                android:textSize="12.5sp"
-                android:textColor="?attr/muted" />
+                android:layout_marginTop="10dp"
+                android:text="@string/help_open"
+                android:textColor="?attr/accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout

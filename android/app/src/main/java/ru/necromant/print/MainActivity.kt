@@ -42,6 +42,10 @@ class MainActivity : Activity() {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
+        findViewById<TextView>(R.id.openHelp).setOnClickListener {
+            startActivity(Intent(this, HelpActivity::class.java))
+        }
+
         val quality = findViewById<RadioGroup>(R.id.qualityGroup)
         when (Prefs.quality(this)) {
             "draft" -> quality.check(R.id.qualityDraft)
