@@ -7,4 +7,7 @@ object Core {
     }
 
     external fun nativeHello(): String
+
+    /** One line per model: `name|protocol|ready` or `name|protocol|planned`. */
+    external fun nativeModels(): String
 }

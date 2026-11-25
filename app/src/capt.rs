@@ -201,9 +201,30 @@ fn usb_print_paths() -> Vec<String> {
     out
 }
 
-fn is_lbp810(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.contains("vid_04a9&pid_260a") || lower.contains("canonlbp-810")
+/// Can this build actually print on the device behind `path`?
+fn is_supported(path: &str) -> bool {
+    capt_devices::from_instance_id(path).map_or(false, |device| device.ready())
+}
+
+/// A known CAPT printer that is plugged in but cannot be used yet. Saying which
+/// model it is beats "printer not found" about a printer the person can see.
+fn refusal(paths: &[String]) -> Option<String> {
+    let device = paths
+        .iter()
+        .filter_map(|path| capt_devices::from_instance_id(path))
+        .find(|device| !device.ready())?;
+    Some(match device.protocol {
+        capt_devices::Protocol::HiScoa => format!(
+            "Найден {}, но он сжимает страницы по Hi-SCoA — такой кодировщик ещё не \
+             написан, печатать на нём эта сборка не умеет.",
+            device.name
+        ),
+        capt_devices::Protocol::Scoa => format!(
+            "Найден {}, но эта модель ещё не проверена на бумаге: печать включена только \
+             для моделей, которые действительно печатали.",
+            device.name
+        ),
+    })
 }
 
 // ---------- Status ----------
@@ -552,11 +573,13 @@ impl Printer {
 
     fn open_usb() -> Result<Printer, String> {
         let paths = usb_print_paths();
-        let path = paths
-            .iter()
-            .find(|p| is_lbp810(p))
-            .cloned()
-            .ok_or_else(|| "LBP-810 не найден среди USB-устройств печати.".to_string())?;
+        let path = match paths.iter().find(|p| is_supported(p)).cloned() {
+            Some(path) => path,
+            None => {
+                return Err(refusal(&paths)
+                    .unwrap_or_else(|| "LBP-810 не найден среди USB-устройств печати.".to_string()))
+            }
+        };
         let name = wide(&path);
         let handle = unsafe {
             CreateFileW(
@@ -589,7 +612,7 @@ impl Printer {
                 };
                 TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(600)).is_ok()
             }
-            Transport::Usb => usb_print_paths().iter().any(|p| is_lbp810(p)),
+            Transport::Usb => usb_print_paths().iter().any(|p| is_supported(p)),
         }
     }
 

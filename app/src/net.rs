@@ -695,8 +695,14 @@ fn printer_attributes(port: u16, request_id: u32) -> Vec<u8> {
     string_attribute(&mut out, 0x44, "uri-security-supported", "none");
     string_attribute(&mut out, 0x44, "uri-authentication-supported", "none");
     string_attribute(&mut out, 0x42, "printer-name", "Necromant");
-    string_attribute(&mut out, 0x44, "printer-info", "Canon LBP-810 через Некромант");
-    string_attribute(&mut out, 0x44, "printer-make-and-model", "Canon LBP-810");
+    let model = capt_devices::ready_default().map_or("Canon LBP-810", |device| device.name);
+    string_attribute(
+        &mut out,
+        0x44,
+        "printer-info",
+        &format!("{model} через Некромант"),
+    );
+    string_attribute(&mut out, 0x44, "printer-make-and-model", model);
     enum_attribute(&mut out, "printer-state", 3);
     string_attribute(&mut out, 0x44, "printer-state-reasons", "none");
     bool_attribute(&mut out, "printer-is-accepting-jobs", true);

@@ -213,6 +213,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "capt-devices"
+version = "0.1.0"
+
+[[package]]
 name = "cc"
 version = "1.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1042,6 +1046,7 @@ name = "lbp810-capsule"
 version = "0.13.0"
 dependencies = [
  "ab_glyph",
+ "capt-devices",
  "eframe",
  "flate2",
  "if-addrs",

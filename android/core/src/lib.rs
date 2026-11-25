@@ -35,3 +35,29 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativeVersion<'local>(
         Err(_) => std::ptr::null_mut(),
     }
 }
+
+/// The models the shared table knows, one per line as `name|protocol|state`.
+/// The settings screen prints them, so it is obvious which printers count as
+/// supported and which are only detected.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativeModels<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    let text = capt_devices::DEVICES
+        .iter()
+        .map(|device| {
+            format!(
+                "{}|{}|{}",
+                device.name,
+                device.protocol.label(),
+                if device.ready() { "ready" } else { "planned" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    match env.new_string(text) {
+        Ok(value) => value.into_raw(),
+        Err(_) => std::ptr::null_mut(),
+    }
+}

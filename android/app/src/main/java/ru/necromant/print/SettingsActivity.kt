@@ -22,7 +22,25 @@ class SettingsActivity : Activity() {
 
         val coreInfo = findViewById<TextView>(R.id.coreInfo)
         coreInfo.text = try {
-            "Ядро печати: ${Core.nativeHello()}"
+            val rows = Core.nativeModels()
+                .lines()
+                .filter { it.isNotBlank() }
+                .map { it.split('|') }
+            val ready = rows.filter { it.getOrNull(2) == "ready" }.map { it[0] }
+            val untested = rows
+                .filter { it.getOrNull(1) == "SCoA" && it.getOrNull(2) != "ready" }
+                .map { it[0] }
+            val hiscoa = rows.filter { it.getOrNull(1) == "Hi-SCoA" }.map { it[0] }
+            buildString {
+                append("Ядро печати: ").append(Core.nativeHello())
+                if (ready.isNotEmpty()) append("\nГотово: ").append(ready.joinToString(", "))
+                if (untested.isNotEmpty()) {
+                    append("\nТот же протокол, не проверено: ").append(untested.joinToString(", "))
+                }
+                if (hiscoa.isNotEmpty()) {
+                    append("\nНужен Hi-SCoA: ").append(hiscoa.joinToString(", "))
+                }
+            }
         } catch (e: Throwable) {
             "Ядро печати не загрузилось: ${e.message}"
         }

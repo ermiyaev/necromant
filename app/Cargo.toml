@@ -4,6 +4,7 @@ version = "0.13.0"
 edition = "2021"
 
 [dependencies]
+capt-devices = { path = "../crates/capt-devices" }
 eframe = { version = "0.29.1", default-features = false, features = ["glow", "default_fonts"] }
 zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 flate2 = "1.1"

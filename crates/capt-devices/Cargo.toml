@@ -1,0 +1,5 @@
+[package]
+name = "capt-devices"
+version = "0.1.0"
+edition = "2021"
+description = "CAPT printer models shared by the Windows capsule and the Android core"
