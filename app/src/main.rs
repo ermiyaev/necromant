@@ -4031,20 +4031,24 @@ impl eframe::App for App {
 /// font has no bullet.
 fn bar_chip(ui: &mut egui::Ui, label: &str, dot: Option<Color32>, sense: Sense) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(118.0, 34.0), sense);
+    let font = egui::FontId::proportional(12.0);
+    let galley = ui.fonts(|f| f.layout_no_wrap(label.to_string(), font, TEXT));
     let p = ui.painter();
     let fill = if resp.hovered() { CARD } else { CARD2 };
     p.rect_filled(rect, Rounding::same(10.0), fill);
     p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, BORDER));
-    let mut left = rect.left() + 18.0;
+    // The lamp and the text are measured together and centred as one group, so
+    // every chip in the row has its wording on the same axis whatever its
+    // length and whether it carries a lamp.
+    let lamp = if dot.is_some() { 15.0 } else { 0.0 };
+    let total = lamp + galley.size().x;
+    let start = rect.center().x - total / 2.0;
     if let Some(color) = dot {
-        p.circle_filled(egui::pos2(rect.left() + 19.0, rect.center().y), 3.5, color);
-        left = rect.left() + 32.0;
+        p.circle_filled(egui::pos2(start + 3.5, rect.center().y), 3.5, color);
     }
-    p.text(
-        egui::pos2(left, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        egui::FontId::proportional(12.0),
+    p.galley(
+        egui::pos2(start + lamp, rect.center().y - galley.size().y / 2.0),
+        galley,
         TEXT,
     );
     resp
