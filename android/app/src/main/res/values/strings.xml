@@ -49,11 +49,23 @@
     <string name="help_router_3">• Умеет передавать данные в обе стороны: принтер отвечает по CAPT, без ответов он не печатает.</string>
     <string name="help_router_4">В OpenWrt это p910nd с ключом -b, в Keenetic — встроенный сервер печати.</string>
 
+    <string name="help_setup_title">Настройка роутера</string>
+    <string name="help_setup_keenetic">Keenetic</string>
+    <string name="help_setup_keenetic_steps">Управление → Приложения → Диски и принтеры. Включите сервер печати для принтера.</string>
+    <string name="help_setup_asus">ASUS, стоковая прошивка</string>
+    <string name="help_setup_asus_steps">USB-приложения → Сервер сетевого принтера → включить. Отдаёт LPR (порт 515, очередь LPRServer); RAW 9100 может быть закрыт.</string>
+    <string name="help_setup_padavan">Padavan (ASUS, Xiaomi)</string>
+    <string name="help_setup_padavan_steps">Дополнительно → USB-приложения → Принтер: включить, порт 9100.</string>
+    <string name="help_setup_openwrt">OpenWrt</string>
+    <string name="help_setup_openwrt_steps">Поставьте p910nd и kmod-usb-printer, включите сервер на порту 9100 и двусторонний режим (-b).</string>
+
     <string name="help_link_openwrt">OpenWrt: принт-сервер p910nd</string>
     <string name="help_link_keenetic">Keenetic: печать с телефона на USB-принтер</string>
+    <string name="help_link_asus">ASUS: сетевой принтер через LPR/LPD</string>
+    <string name="help_link_padavan">Padavan: проект и прошивки</string>
 
     <string name="help_check_title">Проверка роутера</string>
-    <string name="help_check_hint">Проверка отправит принтеру запрос состояния через порт 9100. Если он ответит — роутер пропускает данные в обе стороны.</string>
+    <string name="help_check_hint">Проверка смотрит порт 9100 (RAW) и отправляет принтеру запрос состояния. Если он ответит — роутер пропускает данные в обе стороны. Роутер только с LPR проверку не пройдёт.</string>
     <string name="router_ip_hint">Адрес роутера</string>
     <string name="check_button">Проверить</string>
     <string name="check_ok">Принтер ответил: роутер двусторонний, прямая печать возможна.</string>

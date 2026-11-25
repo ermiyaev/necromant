@@ -1,16 +1,16 @@
-// The person asked for the printer photograph to be the program's icon
-// everywhere: in Explorer, on the task bar, in the title bar and next to the
-// clock. Windows only knows how to show an icon that lives *inside* the
-// executable, so this script turns assets/printer.png into a multi-size .ico,
-// compiles a two-line resource script with the Windows SDK's rc.exe and links
-// the result into the program. The same .ico bytes are embedded with
-// include_bytes! so the tray can load them without any extra file.
+// The app's mark is the same artwork as the Android icon: concept 3, the
+// printer with a printed sheet. Windows only knows how to show an icon that
+// lives *inside* the executable, so this script turns assets/icon.png into a
+// multi-size .ico, compiles a two-line resource script with the Windows SDK's
+// rc.exe and links the result into the program. The same .ico bytes are
+// embedded with include_bytes! so the tray can load them without any extra
+// file. assets/printer.png stays as the hero picture on the main screen.
 
 use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    println!("cargo:rerun-if-changed=assets/printer.png");
+    println!("cargo:rerun-if-changed=assets/icon.png");
     let out = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let ico = match make_icon() {
         Some(bytes) => bytes,
@@ -48,9 +48,9 @@ fn main() {
     }
 }
 
-/// The photograph with its empty transparent margin cut off.
+/// The mark with its empty transparent margin cut off.
 fn cropped() -> Option<image::RgbaImage> {
-    let full = image::open("assets/printer.png").ok()?.to_rgba8();
+    let full = image::open("assets/icon.png").ok()?.to_rgba8();
     let (w, h) = full.dimensions();
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0u32, 0u32);
     for (x, y, px) in full.enumerate_pixels() {

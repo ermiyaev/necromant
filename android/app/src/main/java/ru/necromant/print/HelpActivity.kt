@@ -24,11 +24,19 @@ class HelpActivity : Activity() {
 
         link(
             R.id.linkOpenWrt,
-            "https://openwrt.org/docs/guide-user/services/print_server/p910ndprinterserver",
+            "https://openwrt.org/docs/guide-user/services/print_server/p910nd.server",
         )
         link(
             R.id.linkKeenetic,
             "https://support.keenetic.com/hero/kn-1011/en/45722-printing-from-mobile-devices-to-a-usb-printer-over-wi-fi.html",
+        )
+        link(
+            R.id.linkAsus,
+            "https://www.asus.com/ru/support/faq/114024",
+        )
+        link(
+            R.id.linkPadavan,
+            "https://github.com/andy-padavan/rt-n56u",
         )
 
         val router = findViewById<EditText>(R.id.routerHost)

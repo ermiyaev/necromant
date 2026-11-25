@@ -164,27 +164,127 @@
                 android:text="@string/help_router_4"
                 android:textSize="13sp"
                 android:textColor="?attr/muted" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/linkOpenWrt"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/help_setup_title"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/help_setup_keenetic"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+
+            <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:text="@string/help_link_openwrt"
-                android:textColor="?attr/accent"
-                android:textSize="13sp"
-                android:textStyle="bold" />
+                android:layout_marginTop="2dp"
+                android:text="@string/help_setup_keenetic_steps"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
 
             <TextView
                 android:id="@+id/linkKeenetic"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:text="@string/help_link_keenetic"
+                android:textColor="?attr/accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/help_setup_asus"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/help_setup_asus_steps"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
+
+            <TextView
+                android:id="@+id/linkAsus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="@string/help_link_asus"
+                android:textColor="?attr/accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/help_setup_padavan"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/help_setup_padavan_steps"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
+
+            <TextView
+                android:id="@+id/linkPadavan"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="@string/help_link_padavan"
+                android:textColor="?attr/accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/help_setup_openwrt"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="@string/help_setup_openwrt_steps"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
+
+            <TextView
+                android:id="@+id/linkOpenWrt"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="@string/help_link_openwrt"
                 android:textColor="?attr/accent"
                 android:textSize="13sp"
                 android:textStyle="bold" />
