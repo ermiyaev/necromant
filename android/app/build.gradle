@@ -11,13 +11,23 @@ android {
         applicationId "ru.necromant.print"
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName "0.1.0"
+        versionCode 2
+        versionName "0.2.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("../keystore/necromant.jks")
+            storePassword "necromant2026"
+            keyAlias "necromant"
+            keyPassword "necromant2026"
+        }
     }
 
     buildTypes {
         release {
             minifyEnabled false
+            signingConfig signingConfigs.release
         }
     }
 
