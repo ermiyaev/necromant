@@ -6,11 +6,16 @@
 //!
 //! CAPT printers come in two families and they are not interchangeable:
 //!
-//! * [`Protocol::Scoa`] — CAPT 1 with SCoA compression. LBP-800/810/1120/1210/
-//!   3200. This is what the capsule encodes today.
-//! * [`Protocol::HiScoa`] — later CAPT with Hi-SCoA compression. LBP-2900 and
-//!   almost everything after it: 3000, 3010, 3050, 3150, 6000, 6018. The
-//!   page stream is different, so SCoA code cannot print on these.
+//! * [`Protocol::Scoa`] — CAPT 1.0 with SCoA compression. LBP-800/810/1120/
+//!   1210/3200. This is what the capsule encodes today. Canon shipped 32-bit
+//!   drivers for these (LBP-810: CAPT R110; LBP-1120/1210: R1.10), and never
+//!   released 64-bit ones, so on modern 64-bit Windows they cannot print at
+//!   all — a compatibility mode only changes the installer, not the driver
+//!   architecture. These are the printers this project exists for.
+//! * [`Protocol::HiScoa`] — later CAPT with Hi-SCoA compression. LBP-2900,
+//!   3000 and almost everything after. Canon shipped 64-bit drivers for them
+//!   up to Windows 10, so they are not the revival target, and their page
+//!   stream is different: SCoA code cannot print on them.
 //!
 //! `tested` is deliberately separate from the protocol: a model can share the
 //! encoder and still have different margins, status bits or feeder behaviour.
@@ -66,6 +71,15 @@ impl Device {
 /// reports on real hardware; anything uncertain is marked in a comment.
 pub const DEVICES: &[Device] = &[
     Device {
+        // Not in the USB ID lists; recognised by the Windows instance name.
+        usb: None,
+        instance: "canonlbp-800",
+        name: "Canon LBP-800",
+        protocol: Protocol::Scoa,
+        dpi: 600,
+        tested: false,
+    },
+    Device {
         usb: Some((0x04a9, 0x260a)),
         instance: "canonlbp-810",
         name: "Canon LBP-810",
@@ -74,7 +88,6 @@ pub const DEVICES: &[Device] = &[
         tested: true,
     },
     Device {
-        // Same SCoA encoder as the 810, different geometry: not verified yet.
         usb: Some((0x04a9, 0x262b)),
         instance: "canonlbp-1120",
         name: "Canon LBP-1120",
@@ -83,8 +96,15 @@ pub const DEVICES: &[Device] = &[
         tested: false,
     },
     Device {
-        // Same SCoA encoder, page window differs from the 810.
-        usb: None,
+        usb: Some((0x04a9, 0x2617)),
+        instance: "canonlbp-1210",
+        name: "Canon LBP-1210",
+        protocol: Protocol::Scoa,
+        dpi: 600,
+        tested: false,
+    },
+    Device {
+        usb: Some((0x04a9, 0x2636)),
         instance: "canonlbp-3200",
         name: "Canon LBP-3200",
         protocol: Protocol::Scoa,
@@ -100,8 +120,7 @@ pub const DEVICES: &[Device] = &[
         tested: false,
     },
     Device {
-        // PID from an Astra install note, not seen on the cable yet.
-        usb: Some((0x04a9, 0x2771)),
+        usb: Some((0x04a9, 0x266a)),
         instance: "canonlbp-3000",
         name: "Canon LBP-3000",
         protocol: Protocol::HiScoa,
@@ -165,6 +184,30 @@ mod tests {
         assert_eq!(device.name, "Canon LBP-2900");
         assert_eq!(device.protocol, Protocol::HiScoa);
         assert!(!device.ready());
+    }
+
+    #[test]
+    fn the_whole_scoa_family_is_recognised_but_not_yet_trusted() {
+        // LBP-1120, LBP-1210, LBP-3200: same encoder as the 810, no sheet
+        // through any of them yet.
+        for (pid, name) in [
+            (0x262b, "Canon LBP-1120"),
+            (0x2617, "Canon LBP-1210"),
+            (0x2636, "Canon LBP-3200"),
+        ] {
+            let path = format!(r"\\?\usb#vid_04a9&pid_{pid:04x}#0#{{4d36e979}}");
+            let device = from_instance_id(&path).expect(name);
+            assert_eq!(device.name, name);
+            assert_eq!(device.protocol, Protocol::Scoa);
+            assert!(!device.ready(), "{name} must not be called ready");
+        }
+    }
+
+    #[test]
+    fn the_3000_is_266a_and_speaks_hi_scoa() {
+        let device = from_instance_id(r"\\?\usb#vid_04a9&pid_266a#0").expect("3000");
+        assert_eq!(device.name, "Canon LBP-3000");
+        assert_eq!(device.protocol, Protocol::HiScoa);
     }
 
     #[test]
