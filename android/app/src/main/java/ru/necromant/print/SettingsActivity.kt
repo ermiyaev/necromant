@@ -20,6 +20,13 @@ class SettingsActivity : Activity() {
 
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
 
+        val coreInfo = findViewById<TextView>(R.id.coreInfo)
+        coreInfo.text = try {
+            "Ядро печати: ${Core.nativeHello()}"
+        } catch (e: Throwable) {
+            "Ядро печати не загрузилось: ${e.message}"
+        }
+
         val host = findViewById<EditText>(R.id.host)
         val port = findViewById<EditText>(R.id.port)
         val foundList = findViewById<TextView>(R.id.foundList)

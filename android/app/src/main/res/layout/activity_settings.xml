@@ -213,5 +213,12 @@
                     android:text="@string/theme_light" />
             </RadioGroup>
         </LinearLayout>
+        <TextView
+            android:id="@+id/coreInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:textSize="11.5sp"
+            android:textColor="@color/muted" />
     </LinearLayout>
 </ScrollView>
