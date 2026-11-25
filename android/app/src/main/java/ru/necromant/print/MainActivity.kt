@@ -9,6 +9,7 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.widget.Button
 import android.widget.EditText
 import android.widget.RadioGroup
@@ -36,6 +37,10 @@ class MainActivity : Activity() {
 
         host.setText(Prefs.host(this))
         port.setText(Prefs.port(this).toString())
+
+        findViewById<Button>(R.id.openPrintSettings).setOnClickListener {
+            startActivity(Intent(Settings.ACTION_PRINT_SETTINGS))
+        }
 
         when (Prefs.theme(this)) {
             1 -> themeGroup.check(R.id.themeDark)
