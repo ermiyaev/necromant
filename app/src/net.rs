@@ -414,6 +414,7 @@ fn handle(mut stream: TcpStream, port: u16) -> Result<(), std::io::Error> {
             job_reply(request_id)
         }
         Some(0x0008) => status_reply(request_id, 0x0000),
+        Some(0x0009) | Some(0x000A) => status_reply(request_id, 0x0000),
         _ => status_reply(request_id, 0x0501),
     };
 
@@ -542,7 +543,21 @@ fn int_attribute(out: &mut Vec<u8>, name: &str, value: i32) {
 }
 
 fn bool_attribute(out: &mut Vec<u8>, name: &str, value: bool) {
-    attribute(out, 0x23, name, &[if value { 0x01 } else { 0x00 }]);
+    attribute(out, 0x22, name, &[if value { 0x01 } else { 0x00 }]);
+}
+
+fn enum_attribute(out: &mut Vec<u8>, name: &str, value: i32) {
+    attribute(out, 0x23, name, &value.to_be_bytes());
+}
+
+fn mime_attribute(out: &mut Vec<u8>, name: &str, value: &str) {
+    attribute(out, 0x49, name, value.as_bytes());
+}
+
+/// Seconds since the capsule started; a phone expects this to exist.
+fn up_time() -> i32 {
+    static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    STARTED.get_or_init(std::time::Instant::now).elapsed().as_secs() as i32
 }
 
 fn head(out: &mut Vec<u8>, request_id: u32) {
@@ -560,7 +575,7 @@ fn job_reply(request_id: u32) -> Vec<u8> {
     out.push(0x02);
     int_attribute(&mut out, "job-id", 1);
     string_attribute(&mut out, 0x45, "job-uri", "ipp://localhost/ipp/print/1");
-    int_attribute(&mut out, "job-state", 3);
+    enum_attribute(&mut out, "job-state", 3);
     out.push(0x03);
     out
 }
@@ -579,29 +594,45 @@ fn status_reply(request_id: u32, status: u16) -> Vec<u8> {
 
 /// Everything a phone asks before it shows the printer in its list.
 fn printer_attributes(port: u16, request_id: u32) -> Vec<u8> {
+    let host = local_ip().unwrap_or_else(|| "127.0.0.1".into());
     let mut out = Vec::new();
     head(&mut out, request_id);
     out.push(0x01);
     string_attribute(&mut out, 0x47, "attributes-charset", "utf-8");
     string_attribute(&mut out, 0x48, "attributes-natural-language", "en");
     out.push(0x04);
-    string_attribute(&mut out, 0x45, "printer-uri-supported", &format!("ipp://0.0.0.0:{port}/ipp/print"));
+    string_attribute(
+        &mut out,
+        0x45,
+        "printer-uri-supported",
+        &format!("ipp://{host}:{port}/ipp/print"),
+    );
     string_attribute(&mut out, 0x44, "uri-security-supported", "none");
     string_attribute(&mut out, 0x44, "uri-authentication-supported", "none");
     string_attribute(&mut out, 0x42, "printer-name", "Necromant");
     string_attribute(&mut out, 0x44, "printer-info", "Canon LBP-810 через Некромант");
     string_attribute(&mut out, 0x44, "printer-make-and-model", "Canon LBP-810");
-    int_attribute(&mut out, "printer-state", 3);
+    enum_attribute(&mut out, "printer-state", 3);
     string_attribute(&mut out, 0x44, "printer-state-reasons", "none");
     bool_attribute(&mut out, "printer-is-accepting-jobs", true);
     int_attribute(&mut out, "queued-job-count", 0);
-    string_attribute(&mut out, 0x44, "document-format-supported", "application/pdf");
-    string_attribute(&mut out, 0x44, "document-format-default", "application/pdf");
+    int_attribute(&mut out, "printer-up-time", up_time());
+    // Formats are MIME media types, not keywords: a phone refuses a printer
+    // whose supported format it cannot read.
+    mime_attribute(&mut out, "document-format-supported", "application/pdf");
+    mime_attribute(&mut out, "document-format-default", "application/pdf");
     bool_attribute(&mut out, "color-supported", false);
     string_attribute(&mut out, 0x44, "sides-supported", "one-sided");
     string_attribute(&mut out, 0x44, "sides-default", "one-sided");
     string_attribute(&mut out, 0x44, "media-supported", "iso_a4_210x297mm");
     string_attribute(&mut out, 0x44, "media-default", "iso_a4_210x297mm");
+    string_attribute(&mut out, 0x44, "media-ready", "iso_a4_210x297mm");
+    string_attribute(&mut out, 0x44, "ipp-versions-supported", "1.1");
+    for op in [0x0002, 0x0004, 0x0005, 0x0006, 0x0008, 0x0009, 0x000A, 0x000B] {
+        enum_attribute(&mut out, "operations-supported", op);
+    }
+    string_attribute(&mut out, 0x47, "charset-configured", "utf-8");
+    string_attribute(&mut out, 0x48, "natural-language-configured", "en");
     string_attribute(&mut out, 0x44, "pdl-override-supported", "attempted");
     out.push(0x03);
     out
