@@ -134,21 +134,29 @@
                 android:text="@string/quality_photo" />
         </RadioGroup>
 
-        <Button
-            android:id="@+id/pickFile"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:backgroundTint="@color/accent"
-            android:textColor="@android:color/white"
-            android:text="@string/pick_and_print" />
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/testPage"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginTop="8dp"
-            android:text="@string/test_page" />
+            <Button
+                android:id="@+id/pickFile"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/accent"
+                android:textColor="@android:color/white"
+                android:text="@string/pick_file" />
+
+            <Button
+                android:id="@+id/pickPhoto"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:text="@string/pick_photo" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/lastResult"

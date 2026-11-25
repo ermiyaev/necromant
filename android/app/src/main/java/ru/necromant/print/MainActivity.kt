@@ -24,6 +24,7 @@ import java.io.ByteArrayOutputStream
  */
 class MainActivity : Activity() {
     private val openFile = 42
+    private val openPhoto = 43
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -70,7 +71,15 @@ class MainActivity : Activity() {
             startActivityForResult(intent, openFile)
         }
 
-        findViewById<Button>(R.id.testPage).setOnClickListener { sendTestPage() }
+        // Two ways in, because people think "document" and "picture" separately:
+        // one opens the file manager, the other the gallery.
+        findViewById<Button>(R.id.pickPhoto).setOnClickListener {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            startActivityForResult(intent, openPhoto)
+        }
 
         findViewById<TextView>(R.id.lastResult).text = Prefs.lastResult(this)
         handleShared(intent)
@@ -92,7 +101,8 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != openFile || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
+        if (requestCode != openFile && requestCode != openPhoto) return
         val uri: Uri = data?.data ?: return
         val mime = contentResolver.getType(uri) ?: ""
         send("Выбранный файл", mime, uri)

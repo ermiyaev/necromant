@@ -58,6 +58,12 @@
                     android:minHeight="48dp"
                     android:text="@string/mode_host" />
 
+                <ru.necromant.print.ModeSchemeView
+                    android:id="@+id/schemeHost"
+                    android:layout_width="match_parent"
+                    android:layout_height="92dp"
+                    android:layout_marginBottom="10dp" />
+
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -74,6 +80,12 @@
                     android:minHeight="48dp"
                     android:text="@string/mode_direct" />
 
+                <ru.necromant.print.ModeSchemeView
+                    android:id="@+id/schemeDirect"
+                    android:layout_width="match_parent"
+                    android:layout_height="92dp"
+                    android:layout_marginBottom="10dp" />
+
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -82,12 +94,6 @@
                     android:textColor="@color/muted"
                     android:paddingStart="36dp" />
             </RadioGroup>
-
-            <ru.necromant.print.ModeSchemeView
-                android:id="@+id/scheme"
-                android:layout_width="match_parent"
-                android:layout_height="300dp"
-                android:layout_marginTop="8dp" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"
@@ -162,6 +168,13 @@
                 android:layout_marginTop="10dp"
                 android:textSize="13sp"
                 android:textColor="@color/muted" />
+
+            <Button
+                android:id="@+id/testPage"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:text="@string/test_page" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"

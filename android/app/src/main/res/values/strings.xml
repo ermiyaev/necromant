@@ -18,7 +18,8 @@
     <string name="quality_text">Текст</string>
     <string name="quality_photo">Фото</string>
 
-    <string name="pick_and_print">Выбрать файл и напечатать</string>
+    <string name="pick_file">Файл</string>
+    <string name="pick_photo">Фото</string>
     <string name="test_page">Пробная страница</string>
 
     <string name="mode">Режим</string>

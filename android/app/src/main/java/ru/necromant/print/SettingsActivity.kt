@@ -26,16 +26,24 @@ class SettingsActivity : Activity() {
         host.setText(Prefs.host(this))
         port.setText(Prefs.port(this).toString())
 
-        val scheme = findViewById<ModeSchemeView>(R.id.scheme)
+        val schemeHost = findViewById<ModeSchemeView>(R.id.schemeHost)
+        val schemeDirect = findViewById<ModeSchemeView>(R.id.schemeDirect)
+        schemeHost.direct = false
+        schemeDirect.direct = true
+
         val modeGroup = findViewById<RadioGroup>(R.id.modeGroup)
         val direct = Prefs.mode(this) == "direct"
         modeGroup.check(if (direct) R.id.modeDirect else R.id.modeHost)
-        scheme.direct = direct
+        schemeHost.active = !direct
+        schemeDirect.active = direct
         modeGroup.setOnCheckedChangeListener { _, id ->
             val isDirect = id == R.id.modeDirect
             Prefs.setMode(this, if (isDirect) "direct" else "host")
-            scheme.direct = isDirect
+            schemeHost.active = !isDirect
+            schemeDirect.active = isDirect
         }
+
+        findViewById<Button>(R.id.testPage).setOnClickListener { sendTestPage() }
 
         findViewById<Button>(R.id.save).setOnClickListener {
             Prefs.setHost(this, host.text.toString())
@@ -93,6 +101,35 @@ class SettingsActivity : Activity() {
         discovery?.stop()
         discovery = null
         super.onDestroy()
+    }
+
+    /** One page, sent straight to the computer: the shortest end-to-end check. */
+    private fun sendTestPage() {
+        val host = Prefs.host(this)
+        if (host.isBlank()) {
+            toast("Сначала укажите адрес компьютера")
+            return
+        }
+        val document = android.graphics.pdf.PdfDocument()
+        val page = document.startPage(
+            android.graphics.pdf.PdfDocument.PageInfo.Builder(595, 842, 1).create(),
+        )
+        val paint = android.graphics.Paint().apply { isAntiAlias = true; textSize = 26f }
+        page.canvas.drawText("Necromant", 60f, 110f, paint)
+        paint.textSize = 15f
+        page.canvas.drawText("Печать с телефона работает.", 60f, 150f, paint)
+        page.canvas.drawText("Найдено и отправлено приложением Necromant.", 60f, 180f, paint)
+        document.finishPage(page)
+        val out = java.io.ByteArrayOutputStream()
+        document.writeTo(out)
+        document.close()
+        val pdf = out.toByteArray()
+        toast("Отправляю пробную страницу…")
+        Thread {
+            val answer = Ipp.send(host, Prefs.port(this), pdf, "Пробная страница") ?: "Отправлено"
+            Prefs.setLastResult(this, answer)
+            runOnUiThread { toast(answer) }
+        }.start()
     }
 
     private fun applyTheme() {
