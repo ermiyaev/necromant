@@ -1,4 +1,4 @@
-# Build output
+﻿# Build output
 target/
 install/Output/
 # Craft Anything artifacts (regenerated, large)
@@ -9,3 +9,7 @@ investigation.cany/
 work/
 inbox/
 *.log
+# Skull easter egg: tooling and regenerable frames
+art/skull-egg/node_modules/
+art/skull-egg/frames/
+art/skull-egg/preview/

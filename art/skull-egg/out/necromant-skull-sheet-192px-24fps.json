@@ -1,0 +1,9 @@
+{
+  "cols": 12,
+  "rows": 10,
+  "frame_px": 192,
+  "fps": 24,
+  "frames": 120,
+  "seconds": 5.0,
+  "order": "row-major, left to right, top to bottom"
+}

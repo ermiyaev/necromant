@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OfficeProto</string>
+    <string name="btn_test_docx">Тест DOCX → PDF</string>
+    <string name="txt_status">Статус: готово</string>
+</resources>

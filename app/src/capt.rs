@@ -1397,11 +1397,33 @@ pub fn rasterise_sheet(path: &Path) -> Result<Vec<Vec<u8>>, String> {
 /// quarter clockwise and printed at full size instead — the sheet then has to be
 /// turned back to read, exactly as with any ordinary driver.
 pub fn rows_from_page(page: &crate::print::Page) -> Vec<Vec<u8>> {
-    if page.width > page.height {
+    rows_from_page_with(page, quality(), true)
+}
+
+/// The same for one job that chose its own quality, and with the choice to keep
+/// a landscape page sideways: the sheet is portrait, so a landscape raster is
+/// normally turned to fill it. When the caller already rotated the page for a
+/// landscape sheet, `auto_turn` is false.
+pub fn rows_from_page_with(
+    page: &crate::print::Page,
+    quality: Quality,
+    auto_turn: bool,
+) -> Vec<Vec<u8>> {
+    if auto_turn && page.width > page.height {
         let (w, h, turned) = turn_clockwise(page.width, page.height, &page.pixels);
-        return rows_from_gray(w, h, &turned);
+        return rows_from_gray_q(w, h, &turned, quality);
     }
-    rows_from_gray(page.width, page.height, &page.pixels)
+    rows_from_gray_q(page.width, page.height, &page.pixels, quality)
+}
+
+/// A page turned a quarter clockwise, for a landscape sheet.
+pub fn turned(page: &crate::print::Page) -> crate::print::Page {
+    let (width, height, pixels) = turn_clockwise(page.width, page.height, &page.pixels);
+    crate::print::Page {
+        width,
+        height,
+        pixels,
+    }
 }
 
 /// Turn a grey raster a quarter clockwise: the left edge of the source becomes
@@ -1454,6 +1476,10 @@ pub fn set_quality(q: Quality) {
 }
 
 fn rows_from_gray(w: u32, h: u32, src: &[u8]) -> Vec<Vec<u8>> {
+    rows_from_gray_q(w, h, src, quality())
+}
+
+fn rows_from_gray_q(w: u32, h: u32, src: &[u8], quality: Quality) -> Vec<Vec<u8>> {
     let window_w = A4_LINE_BYTES as u32 * 8;
     let window_h = A4_ROWS as u32;
     let full_sheet = (w as i64 - A4_PAGE_W_PX as i64).abs() <= 8
@@ -1465,7 +1491,6 @@ fn rows_from_gray(w: u32, h: u32, src: &[u8]) -> Vec<Vec<u8>> {
         (0.0, 0.0, if fit < 1.0 { fit } else { 1.0 })
     };
 
-    let quality = quality();
     let mut rows = Vec::with_capacity(window_h as usize);
 
     if quality == Quality::Photo {

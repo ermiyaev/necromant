@@ -43,6 +43,20 @@ pub fn send_pages(
     progress: &mut dyn FnMut(&str, f32),
     cancel: &AtomicBool,
 ) -> Result<usize, String> {
+    let turns = vec![true; pages.len()];
+    send_pages_with(pages, &turns, capt::quality(), 1, progress, cancel)
+}
+
+/// The same, with a per-job quality, a rotation choice per page and copies.
+/// `turns[i]` says whether page `i` may be turned to fill a portrait sheet.
+pub fn send_pages_with(
+    pages: &[print::Page],
+    turns: &[bool],
+    quality: capt::Quality,
+    copies: u32,
+    progress: &mut dyn FnMut(&str, f32),
+    cancel: &AtomicBool,
+) -> Result<usize, String> {
     if pages.is_empty() {
         return Err("В задании не оказалось ни одной страницы.".into());
     }
@@ -53,28 +67,40 @@ pub fn send_pages(
                 .into(),
         );
     }
+    let copies = copies.max(1);
     let mut printer = capt::Printer::open()?;
-    let total = pages.len();
-    for (index, page) in pages.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(capt::CANCELLED.into());
+    let total = pages.len() * copies as usize;
+    let mut done = 0usize;
+    for copy in 1..=copies {
+        for (index, page) in pages.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(capt::CANCELLED.into());
+            }
+            let share = done as f32 / total as f32;
+            let where_ = if copies > 1 {
+                format!(
+                    "Готовлю страницу {} из {} (копия {copy} из {copies})",
+                    index + 1,
+                    pages.len()
+                )
+            } else {
+                format!("Готовлю страницу {} из {}", index + 1, pages.len())
+            };
+            progress(&where_, 0.15 + share * 0.25);
+            let rows = capt::rows_from_page_with(page, quality, turns.get(index).copied().unwrap_or(true));
+            progress(
+                &format!(
+                    "Отправляю страницу {} из {} в принтер ({}×{} точек)",
+                    index + 1,
+                    pages.len(),
+                    page.width,
+                    page.height
+                ),
+                0.40 + share * 0.55,
+            );
+            printer.send_page(&rows, capt::A4_LINE_BYTES, capt::A4_ROWS, progress, cancel)?;
+            done += 1;
         }
-        let share = index as f32 / total as f32;
-        progress(
-            &format!("Готовлю страницу {} из {total}", index + 1),
-            0.15 + share * 0.25,
-        );
-        let rows = capt::rows_from_page(page);
-        progress(
-            &format!(
-                "Отправляю страницу {} из {total} в принтер ({}×{} точек)",
-                index + 1,
-                page.width,
-                page.height
-            ),
-            0.40 + share * 0.55,
-        );
-        printer.send_page(&rows, capt::A4_LINE_BYTES, capt::A4_ROWS, progress, cancel)?;
     }
     progress("Последняя страница ушла", 0.96);
     Ok(total)
@@ -123,10 +149,22 @@ fn pages_of(source: &Path, dir: &Path, progress: &mut dyn FnMut(&str, f32))
     ))
 }
 
-/// Print one finished page file (PDF, XPS or EMF) on the LBP-810.
+/// Print one finished page file with the program's own settings.
 pub fn print_file(
     source: &Path,
     name: &str,
+    progress: &mut dyn FnMut(&str, f32),
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    print_file_with(source, name, &crate::jobopts::Options::default(), progress, cancel)
+}
+
+/// Print one finished page file (PDF, XPS or EMF) with the options a phone
+/// chose: a page range, copies, a landscape sheet and a quality.
+pub fn print_file_with(
+    source: &Path,
+    name: &str,
+    options: &crate::jobopts::Options,
     progress: &mut dyn FnMut(&str, f32),
     cancel: &AtomicBool,
 ) -> Result<String, String> {
@@ -142,14 +180,49 @@ pub fn print_file(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Не удалось создать рабочую папку задания: {e}"))?;
-    let pages = match pages_of(source, &dir, progress) {
+    let mut pages = match pages_of(source, &dir, progress) {
         Ok(pages) => pages,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }
     };
-    let total = match send_pages(&pages, progress, cancel) {
+    if options.pages.is_some() {
+        let before = pages.len();
+        pages = pages
+            .into_iter()
+            .enumerate()
+            .filter(|(index, _)| options.allows(*index as u32 + 1))
+            .map(|(_, page)| page)
+            .collect();
+        if pages.is_empty() {
+            let _ = std::fs::remove_dir_all(&dir);
+            return Err(format!(
+                "В выбранном диапазоне нет страниц: в файле {before}."
+            ));
+        }
+    }
+    // A landscape sheet is simulated by turning a portrait page a quarter:
+    // the printer's window is portrait, so the turned page is laid on it
+    // sideways at its own scale.
+    let mut turns = vec![true; pages.len()];
+    if options.orientation == crate::jobopts::Orientation::Landscape {
+        for (index, page) in pages.iter_mut().enumerate() {
+            if page.width < page.height {
+                *page = capt::turned(page);
+                turns[index] = false;
+            }
+        }
+    }
+    let quality = options.quality.unwrap_or_else(capt::quality);
+    let total = match send_pages_with(
+        &pages,
+        &turns,
+        quality,
+        options.copies.max(1),
+        progress,
+        cancel,
+    ) {
         Ok(total) => total,
         Err(e) => {
             // The page did not reach the printer: keep it in the journal as a

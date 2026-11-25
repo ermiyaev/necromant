@@ -599,8 +599,57 @@ fn store_job(document: &[u8], attributes: &[(String, Vec<u8>)]) -> Result<PathBu
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let path = dir.join(format!("net-{stamp}-{}.pdf", safe.trim()));
+    // The options travel as a sidecar written *before* the page itself, so the
+    // watcher can never pick up the PDF and miss its settings.
+    let options = options_of(attributes);
+    if !options.is_default() {
+        options.write(&crate::jobopts::sidecar(&path))?;
+    }
     std::fs::write(&path, document).map_err(|e| format!("Не удалось сохранить страницу: {e}"))?;
     Ok(path)
+}
+
+/// The job options that came as IPP attributes, if the sender set any.
+fn options_of(attributes: &[(String, Vec<u8>)]) -> crate::jobopts::Options {
+    use crate::capt::Quality;
+    use crate::jobopts::Orientation;
+
+    fn number(attributes: &[(String, Vec<u8>)], name: &str) -> Option<i32> {
+        attributes
+            .iter()
+            .find(|(n, v)| n == name && v.len() >= 4)
+            .map(|(_, v)| i32::from_be_bytes([v[0], v[1], v[2], v[3]]))
+    }
+
+    let mut options = crate::jobopts::Options::default();
+    if let Some(copies) = number(attributes, "copies") {
+        options.copies = copies.clamp(1, 99) as u32;
+    }
+    let mut ranges = Vec::new();
+    for (name, value) in attributes {
+        if name == "page-ranges" && value.len() >= 8 {
+            let from = u32::from_be_bytes([value[0], value[1], value[2], value[3]]);
+            let to = u32::from_be_bytes([value[4], value[5], value[6], value[7]]);
+            if from > 0 && to >= from {
+                ranges.push((from, to));
+            }
+        }
+    }
+    if !ranges.is_empty() {
+        options.pages = Some(ranges);
+    }
+    options.orientation = match number(attributes, "orientation-requested") {
+        Some(4) => Orientation::Landscape,
+        Some(3) => Orientation::Portrait,
+        _ => Orientation::File,
+    };
+    options.quality = match number(attributes, "print-quality") {
+        Some(3) => Some(Quality::Draft),
+        Some(4) => Some(Quality::Text),
+        Some(5) => Some(Quality::Photo),
+        _ => None,
+    };
+    options
 }
 
 fn put_u16(out: &mut Vec<u8>, v: u16) {

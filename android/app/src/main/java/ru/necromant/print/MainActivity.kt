@@ -3,10 +3,6 @@ package ru.necromant.print
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.BitmapFactory
-import android.graphics.Paint
-import android.graphics.RectF
-import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Bundle
 import android.print.PrintManager
@@ -16,7 +12,6 @@ import android.widget.ImageView
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
-import java.io.ByteArrayOutputStream
 
 /**
  * The first screen: whether printing is ready, two ways to choose what to print
@@ -72,9 +67,16 @@ class MainActivity : Activity() {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 putExtra(
                     Intent.EXTRA_MIME_TYPES,
-                    arrayOf("application/pdf", "image/*"),
+                    arrayOf(
+                        "application/pdf",
+                        "image/*",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "application/msword",
+                        "application/rtf",
+                    ),
                 )
             }
             startActivityForResult(intent, openFile)
@@ -86,6 +88,7 @@ class MainActivity : Activity() {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "image/*"
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }
             startActivityForResult(intent, openPhoto)
         }
@@ -112,71 +115,42 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != RESULT_OK) return
         if (requestCode != openFile && requestCode != openPhoto) return
-        val uri: Uri = data?.data ?: return
-        val mime = contentResolver.getType(uri) ?: ""
-        send("Выбранный файл", mime, uri)
+        val picked = mutableListOf<Uri>()
+        val clip = data?.clipData
+        if (clip != null) {
+            for (index in 0 until clip.itemCount) {
+                picked.add(clip.getItemAt(index).uri)
+            }
+        }
+        data?.data?.let { if (picked.isEmpty()) picked.add(it) }
+        openPrint(picked)
     }
 
     /**
-     * «Поделиться → Necromant»: a picture or a PDF from any app. A picture is
-     * wrapped into a one-page A4 PDF, because the computer prints PDF.
+     * «Поделиться → Necromant»: one picture or a whole selection. The print
+     * screen opens first, so the pages can be set up before they are sent.
      */
     private fun handleShared(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
-        send("Изображение", intent.type ?: "", uri)
-    }
-
-    private fun send(name: String, mime: String, uri: Uri) {
-        val host = Prefs.host(this)
-        if (host.isBlank()) {
-            toast("Сначала укажите адрес компьютера в настройках")
-            return
+        when (intent?.action) {
+            Intent.ACTION_SEND -> {
+                val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+                openPrint(listOf(uri))
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+                openPrint(list)
+            }
         }
-        toast("Отправляю на печать…")
-        Thread {
-            val answer: String = try {
-                val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (raw == null) {
-                    "Файл не читается"
-                } else {
-                    val pdf = if (mime.startsWith("image/")) imageToPdf(raw) else raw
-                    Ipp.send(host, Prefs.port(this), pdf, name) ?: "Отправлено"
-                }
-            } catch (e: Exception) {
-                e.message ?: "Ошибка"
-            }
-            Prefs.setLastResult(this, answer)
-            runOnUiThread {
-                toast(answer)
-                showLast()
-            }
-        }.start()
     }
 
-    /** A picture becomes one A4 page, because the computer prints PDF. */
-    private fun imageToPdf(raw: ByteArray): ByteArray {
-        val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
-            ?: throw IllegalStateException("картинка не читается")
-        val width = 595
-        val height = 842
-        val document = PdfDocument()
-        val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
-        val scale = minOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
-        val drawnW = bitmap.width * scale
-        val drawnH = bitmap.height * scale
-        val left = (width - drawnW) / 2f
-        val top = (height - drawnH) / 2f
-        page.canvas.drawBitmap(
-            bitmap, null,
-            RectF(left, top, left + drawnW, top + drawnH),
-            Paint(Paint.FILTER_BITMAP_FLAG),
-        )
-        document.finishPage(page)
-        val out = ByteArrayOutputStream()
-        document.writeTo(out)
-        document.close()
-        return out.toByteArray()
+    private fun openPrint(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        val screen = Intent(this, PrintActivity::class.java).apply {
+            putParcelableArrayListExtra("uris", ArrayList(uris))
+            data = uris.first()
+            putExtra("mime", contentResolver.getType(uris.first()) ?: "")
+        }
+        startActivity(screen)
     }
 
     override fun onResume() {

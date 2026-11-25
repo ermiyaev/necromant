@@ -1,0 +1,371 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Некромант — огненный череп</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14161a; overflow: hidden; }
+  body { display: grid; place-items: center; }
+  #stage { position: relative; width: min(92vmin, 720px); aspect-ratio: 1; }
+  #c { width: 100%; height: 100%; display: block; }
+  #stage.checker { background:
+      conic-gradient(#2a2d33 25%, #1b1d22 0 50%, #2a2d33 0 75%, #1b1d22 0) 0 0/32px 32px; }
+  #hud { position: fixed; left: 12px; bottom: 12px; font: 12px/1.4 system-ui, sans-serif;
+         color: #8b919c; display: flex; gap: 8px; align-items: center; }
+  button { font: inherit; color: #cfd4dc; background: #23262c; border: 1px solid #33373f;
+           border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  #hud span { opacity: .7; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="hud">
+  <button id="bg">Фон: тёмный</button>
+  <button id="play">Пауза</button>
+  <span id="info"></span>
+</div>
+
+<script id="vs" type="x-shader/x-vertex">#version 300 es
+in vec2 aPos;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
+</script>
+
+<script id="fs" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+
+uniform vec2  uRes;
+uniform float uT;         // loop phase, 0..1
+uniform sampler2D uSkull;
+uniform vec4  uSkullRect; // x, y (bottom-left in uv), w, h
+
+out vec4 fragColor;
+
+const float TAU = 6.28318530718;
+
+float hash13(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+}
+
+float vnoise(vec3 x, float periodY) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    // y wraps at periodY cells, so scrolling the field by that many cells
+    // (or any multiple) returns the very same field
+    float y0 = i.y;
+    float y1 = i.y + 1.0;
+    if (periodY > 0.5) {
+        y0 = mod(y0, periodY);
+        y1 = mod(y1, periodY);
+    }
+    vec3 base = vec3(i.x, 0.0, i.z);
+    float n000 = hash13(base + vec3(0.0, y0, 0.0));
+    float n100 = hash13(base + vec3(1.0, y0, 0.0));
+    float n010 = hash13(base + vec3(0.0, y1, 0.0));
+    float n110 = hash13(base + vec3(1.0, y1, 0.0));
+    float n001 = hash13(base + vec3(0.0, y0, 1.0));
+    float n101 = hash13(base + vec3(1.0, y0, 1.0));
+    float n011 = hash13(base + vec3(0.0, y1, 1.0));
+    float n111 = hash13(base + vec3(1.0, y1, 1.0));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+}
+
+// fbm that scrolls exactly one tiling period down per loop: the field at
+// uT = 1 is bit-for-bit the field at uT = 0.
+float fbm(vec2 p, float t, float fx, float fy, float seed) {
+    float sum = 0.0, amp = 0.55, norm = 0.0;
+    for (int k = 0; k < 4; k++) {
+        float m = pow(2.0, float(k));
+        vec3 q = vec3(p.x * fx * m, p.y * fy * m - t * fy * m, seed + float(k) * 9.7);
+        sum += amp * vnoise(q, fy * m);
+        norm += amp;
+        amp *= 0.52;
+    }
+    return sum / norm;
+}
+
+// Height the fire reaches in this column (y up, 0..1).
+float tongue(float x, float t, float seed, float baseH, float topH) {
+    float h1 = fbm(vec2(x, 0.0), t * 2.0, 4.0, 4.0, seed);
+    float h2 = fbm(vec2(x, 0.0), t * 4.0, 11.0, 11.0, seed + 5.0);
+    float h = baseH + (topH - baseH) * smoothstep(0.10, 0.95, h1 * 0.62 + h2 * 0.38);
+    h += 0.30 * smoothstep(0.10, 0.42, abs(x - 0.5));   // fire climbs the sides
+    return h;
+}
+
+// The burning field: tall thin tongues, dense and white-hot at the base.
+float fire(vec2 p, float t, float seed, float baseH, float topH, float speed) {
+    float sway = 0.026 * sin(TAU * (t * 3.0 + p.y * 0.9 + seed))
+               + 0.012 * sin(TAU * (t * 5.0 - p.x * 1.4));
+    float x = p.x + sway;
+    float h = tongue(x, t, seed, baseH, topH);
+
+    // stretched noise: tall thin shapes, fading out with height
+    float n1 = fbm(vec2(x, p.y), t * speed, 7.0, 2.0, seed + 31.0);
+    float n2 = fbm(vec2(x, p.y) + vec2(0.13, 0.0), t * speed * 2.0, 15.0, 4.0, seed + 67.0);
+    // ridged filaments read as separate tongues instead of one glowing wall
+    float ridge = 1.0 - abs(2.0 * n1 - 1.0);
+    float streaks = 0.55 + 0.75 * fbm(vec2(x, p.y * 0.4), t * speed, 26.0, 1.0, seed + 89.0);
+    float d = (ridge * 0.72 + n2 * 0.28) * streaks;
+
+    float prof = smoothstep(h, h * 0.06, p.y);
+    float f = prof * (d * 2.6 - 0.95);
+    return clamp(f, 0.0, 1.0);
+}
+
+// Sparse, very tall tongues that reach up past the cheeks.
+float licks(vec2 p, float t) {
+    float x = p.x + 0.018 * sin(TAU * (t * 3.0 + p.y * 0.7));
+    float lobe = fbm(vec2(x, 0.0), t * 3.0, 9.0, 9.0, 101.0);
+    float h = 0.18 + 0.78 * smoothstep(0.42, 0.96, lobe);
+    float n = fbm(vec2(x, p.y), t * 2.0, 13.0, 3.0, 131.0);
+    float prof = smoothstep(h, h * 0.05, p.y);
+    return clamp(prof * (n * 2.9 - 1.05), 0.0, 1.0);
+}
+
+vec3 ramp(float f) {
+    vec3 c = vec3(0.04, 0.010, 0.004);
+    c = mix(c, vec3(0.55, 0.075, 0.012), smoothstep(0.00, 0.22, f));
+    c = mix(c, vec3(1.00, 0.30, 0.035), smoothstep(0.18, 0.48, f));
+    c = mix(c, vec3(1.00, 0.62, 0.12), smoothstep(0.44, 0.74, f));
+    c = mix(c, vec3(1.00, 0.86, 0.55), smoothstep(0.74, 0.94, f));
+    c = mix(c, vec3(1.00, 0.97, 0.86), smoothstep(0.93, 1.00, f));
+    return c;
+}
+
+// one loop per ember, so the field is periodic by construction
+vec3 embers(vec2 p, float t) {
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 2; i++) {
+        for (int j = 0; j < 9; j++) {
+            vec3 s = vec3(float(i), float(j), 5.0);
+            float r1 = hash13(s);
+            float r2 = hash13(s + 17.1);
+            float r3 = hash13(s + 41.7);
+            // whole number of rise-loops per cycle, otherwise the last frame
+            // jumps back to the first
+            float speed = 1.0 + step(0.45, r2);
+            float ph = fract(t * speed + r3);
+            float x = (float(j) + r1 + 0.25 * float(i)) / 9.0;
+            x += 0.05 * sin(TAU * (ph * 0.8 + r1));
+            float y = -0.06 + ph * (0.75 + 0.45 * r1);
+            vec2 d = (p - vec2(x, y)) * vec2(1.0, 0.42);
+            float wob = 0.0016 + 0.0018 * r2;
+            float a = smoothstep(wob * 2.4, 0.0, length(d));
+            a *= sin(3.14159 * ph);
+            acc += mix(vec3(1.0, 0.26, 0.04), vec3(1.0, 0.80, 0.42), r2) * a;
+        }
+    }
+    return acc * 0.85;
+}
+
+void main() {
+    vec2 uv = gl_FragCoord.xy / uRes;
+    float aspect = uRes.x / uRes.y;
+    vec2 p = uv;                                  // y up
+
+    // ---------- skull ----------
+    float bob = 0.007 * sin(TAU * (uT + 0.15));
+    vec2 suvDown = (p - uSkullRect.xy - vec2(0.0, bob)) / uSkullRect.zw;
+    vec2 suv = vec2(suvDown.x, 1.0 - suvDown.y);   // sprite space, y up
+    bool inside = all(greaterThanEqual(suvDown, vec2(0.0))) && all(lessThanEqual(suvDown, vec2(1.0)));
+    vec4 skull = inside ? texture(uSkull, vec2(suvDown.x, 1.0 - suvDown.y)) : vec4(0.0);
+
+    // ---------- fire ----------
+    float back  = fire(p, uT, 3.0, 0.10, 0.62, 1.0);
+    float front = fire(p + vec2(0.04, -0.02), uT + 0.5, 17.0, 0.00, 0.40, 1.0);
+    front *= smoothstep(0.55, 0.02, p.y);
+
+    // smoke: dark wisps drifting above the fire
+    float smoke = fbm(p, uT * 2.0, 2.0, 2.0, 61.0);
+    smoke = smoothstep(0.45, 0.95, smoke) * smoothstep(0.20, 0.70, p.y);
+
+    // ---------- light on the skull ----------
+    float lit = smoothstep(0.95, 0.00, p.y);
+    lit = clamp(0.15 + 0.85 * lit * (0.55 + 0.80 * back), 0.0, 1.0);
+    vec3 skullRGB = skull.rgb;
+    float lum = dot(skullRGB, vec3(0.2126, 0.7152, 0.0722));
+    // pull the teal out of the skin, then light it with the fire
+    vec3 base = mix(skullRGB, vec3(lum) * vec3(0.78, 0.84, 0.92), 0.66);
+    vec3 warm = mix(vec3(1.00, 0.16, 0.02), vec3(1.00, 0.55, 0.18), smoothstep(0.10, 0.95, lit));
+    vec3 litColor = vec3(lum) * warm * 1.35;
+    skullRGB = mix(base, litColor, smoothstep(0.12, 0.90, lit) * 0.85);
+
+    // ---------- heartbeats in the sockets ----------
+    float pulse = 0.55
+        + 0.24 * sin(TAU * uT * 2.0)
+        + 0.15 * sin(TAU * (uT * 3.0 + 0.3))
+        + 0.08 * sin(TAU * (uT * 5.0 + 0.7));
+    vec2 eye = mix(vec2(0.623, 0.513), vec2(0.383, 0.502), step(suv.x, 0.5));
+    float dEye = length((suv - eye) * vec2(1.0, 1.5));
+    float glow = smoothstep(0.055, 0.010, dEye) * pulse;
+    skullRGB += vec3(1.0, 0.36, 0.05) * glow * 2.4 * skull.a;
+
+    // ---------- warm rim where the fire touches the silhouette ----------
+    float e = 3.0 / 1024.0;
+    vec2 txs = vec2(e, e);
+    float aUp = texture(uSkull, suv + vec2(0.0, txs.y)).a;
+    float aDn = texture(uSkull, suv - vec2(0.0, txs.y)).a;
+    float aLf = texture(uSkull, suv - vec2(txs.x, 0.0)).a;
+    float aRt = texture(uSkull, suv + vec2(txs.x, 0.0)).a;
+    float rim = clamp(skull.a - 0.25 * (aUp + aDn + aLf + aRt), 0.0, 1.0);
+    rim *= inside ? 1.0 : 0.0;
+    skullRGB += vec3(1.0, 0.42, 0.10) * rim * (0.45 + 1.5 * lit) * 1.6;
+
+    // ---------- compose, premultiplied ----------
+    float lk = licks(p, uT);
+    float backCov = max(smoothstep(0.04, 0.55, back), smoothstep(0.06, 0.60, lk));
+    vec3  rgb = ramp(back) * back * 1.20 + ramp(lk) * lk * 1.45;
+    float a   = backCov;
+
+    // smoke sits between the fire and everything else
+    rgb = mix(rgb, vec3(0.030, 0.040, 0.050) * a, smoke * 0.8);
+    a = max(a, smoke * 0.16);
+
+    // skull
+    float sa = skull.a;
+    rgb = skullRGB * sa + rgb * (1.0 - sa);
+    a = sa + a * (1.0 - sa);
+
+    // tongues that lick in front of the jaw
+    float lkFront = licks(p + vec2(0.02, -0.01), uT + 0.5) * smoothstep(0.60, 0.02, p.y);
+    float frontCov = max(smoothstep(0.08, 0.6, front), smoothstep(0.10, 0.65, lkFront));
+    rgb += ramp(front) * front * 1.2 + ramp(lkFront) * lkFront * 1.3;
+    a = a + frontCov * 0.85 * (1.0 - a);
+
+    // sparks
+    vec3 em = embers(p, uT);
+    rgb += em;
+    a = clamp(a + dot(em, vec3(0.45)), 0.0, 1.0);
+
+    fragColor = vec4(rgb, clamp(a, 0.0, 1.0));
+}
+</script>
+
+<script>
+const canvas = document.getElementById('c');
+const SOURCE = new URLSearchParams(location.search);
+const SKULL_URL = window.__SKULL_DATA || SOURCE.get('skull') || 'skull.png';
+
+const gl = canvas.getContext('webgl2', {
+  alpha: true, premultipliedAlpha: true, preserveDrawingBuffer: true,
+  antialias: false, depth: false,
+});
+
+function shader(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src.trim());
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+
+const prog = gl.createProgram();
+gl.attachShader(prog, shader(gl.VERTEX_SHADER, document.getElementById('vs').textContent));
+gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, document.getElementById('fs').textContent));
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+const aPos = gl.getAttribLocation(prog, 'aPos');
+gl.enableVertexAttribArray(aPos);
+gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+const uRes = gl.getUniformLocation(prog, 'uRes');
+const uT = gl.getUniformLocation(prog, 'uT');
+const uSkull = gl.getUniformLocation(prog, 'uSkull');
+const uSkullRect = gl.getUniformLocation(prog, 'uSkullRect');
+
+// the sprite covers 86% of the height, sitting a little above the middle so
+// the fire has room at the bottom
+const RECT = (() => {
+  const raw = SOURCE.get('rect');
+  if (!raw) return { x: 0.025, y: -0.07, w: 0.95, h: 0.95 };
+  const [x, y, w, h] = raw.split(',').map(Number);
+  return { x, y, w, h };
+})();
+
+const tex = gl.createTexture();
+let ready = false;
+const img = new Image();
+img.onload = () => {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  ready = true;
+  if (window.__onReady) window.__onReady();
+};
+img.src = SKULL_URL;
+
+function draw(t) {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.uniform2f(uRes, canvas.width, canvas.height);
+  gl.uniform1f(uT, t);
+  gl.uniform4f(uSkullRect, RECT.x, RECT.y, RECT.w, RECT.h);
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.uniform1i(uSkull, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+window.setSize = (n) => { canvas.width = n; canvas.height = n; };
+window.renderFrame = (t) => { draw(t); return true; };
+window.isReady = () => ready;
+
+const STILL = SOURCE.get('still') !== null;
+if (STILL) {
+  document.getElementById('hud').remove();
+  const stage = document.getElementById('stage');
+  stage.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;aspect-ratio:auto';
+  document.documentElement.style.background = 'transparent';
+  document.body.style.background = 'transparent';
+  stage.style.background = 'transparent';
+  window.setSize(Number(SOURCE.get('size')) || 512);
+} else {
+  window.setSize(Number(SOURCE.get('size')) || 512);
+  let playing = true;
+  let started = performance.now();
+  let pausedAt = 0;
+  const btnPlay = document.getElementById('play');
+  const btnBg = document.getElementById('bg');
+  const info = document.getElementById('info');
+  btnPlay.onclick = () => {
+    playing = !playing;
+    btnPlay.textContent = playing ? 'Пауза' : 'Играть';
+    if (playing) started = performance.now() - pausedAt * 4000;
+    else pausedAt = ((performance.now() - started) / 4000) % 1;
+  };
+  btnBg.onclick = () => {
+    const stage = document.getElementById('stage');
+    stage.classList.toggle('checker');
+    btnBg.textContent = 'Фон: ' + (stage.classList.contains('checker') ? 'шахматка' : 'тёмный');
+  };
+  const loop = (now) => {
+    if (ready && playing) {
+      const t = ((now - started) / 4000) % 1;
+      draw(t);
+      info.textContent = t.toFixed(2) + ' · цикл 4 с · 512²';
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>

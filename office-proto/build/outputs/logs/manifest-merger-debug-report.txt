@@ -1,0 +1,76 @@
+-- Merging decision tree log ---
+manifest
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+MERGED from [com.android.databinding:viewbinding:7.4.2] C:\Users\user\.gradle\caches\transforms-4\a8db48910dc2b06837c9a72d65e39474\transformed\viewbinding-7.4.2\AndroidManifest.xml:2:1-7:12
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+	package
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:3:5-38
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+	android:versionName
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+	android:versionCode
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:1-25:12
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+	xmlns:android
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:2:11-69
+uses-permission#android.permission.INTERNET
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:5:5-67
+	android:name
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:5:22-64
+uses-permission#android.permission.WRITE_EXTERNAL_STORAGE
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:6:5-81
+	android:name
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:6:22-78
+uses-permission#android.permission.READ_EXTERNAL_STORAGE
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:7:5-80
+	android:name
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:7:22-77
+application
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:9:5-23:19
+	android:label
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:12:9-36
+	android:debuggable
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:11:9-34
+	android:allowBackup
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:10:9-35
+activity#com.example.officeproto.MainActivity
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:14:9-21:20
+	android:exported
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:16:13-36
+	android:name
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:15:13-41
+intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:17:13-20:29
+action#android.intent.action.MAIN
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:18:17-69
+	android:name
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:18:25-66
+category#android.intent.category.LAUNCHER
+ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:19:17-77
+	android:name
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml:19:27-74
+uses-sdk
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml reason: use-sdk injection requested
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+MERGED from [com.android.databinding:viewbinding:7.4.2] C:\Users\user\.gradle\caches\transforms-4\a8db48910dc2b06837c9a72d65e39474\transformed\viewbinding-7.4.2\AndroidManifest.xml:5:5-44
+MERGED from [com.android.databinding:viewbinding:7.4.2] C:\Users\user\.gradle\caches\transforms-4\a8db48910dc2b06837c9a72d65e39474\transformed\viewbinding-7.4.2\AndroidManifest.xml:5:5-44
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+	android:targetSdkVersion
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+	android:minSdkVersion
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+		ADDED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml
+		INJECTED from C:\Users\user\Documents\Craft Anything\lbp-810-r110-v110-win-x32-ru-7\office-proto\src\main\AndroidManifest.xml

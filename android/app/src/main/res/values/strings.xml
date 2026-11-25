@@ -9,6 +9,7 @@
 
     <string name="status_ready">Готов к печати</string>
     <string name="status_hint_ready">Служба включена — печатайте из любого приложения</string>
+    <string name="share_hint">Поделиться</string>
     <string name="service_not_enabled">Служба печати не включена</string>
     <string name="service_not_enabled_hint">Без неё «Некромант» не появится в диалоге печати. Включите один раз.</string>
     <string name="open_print_settings">Открыть настройки печати</string>
@@ -17,6 +18,27 @@
     <string name="quality_draft">Экономно</string>
     <string name="quality_text">Текст</string>
     <string name="quality_photo">Фото</string>
+
+    <string name="print_title">Печать</string>
+    <string name="print_pages">Страницы</string>
+    <string name="print_pages_hint">Все</string>
+    <string name="print_pages_example">Например: 1-3, 5</string>
+    <string name="print_copies">Копии</string>
+    <string name="print_orientation">Ориентация</string>
+    <string name="print_orientation_file">Как в файле</string>
+    <string name="print_orientation_portrait">Книжная</string>
+    <string name="print_orientation_landscape">Альбомная</string>
+    <string name="print_now">Напечатать</string>
+    <string name="print_scale">Масштаб</string>
+    <string name="print_reset">Сбросить масштаб и положение</string>
+    <string name="print_fullscreen_hint">Перетащите · щипок — масштаб</string>
+    <string name="print_fullscreen_done">Готово</string>
+    <string name="print_preparing">Готовлю предпросмотр…</string>
+    <string name="print_sending">Отправляю на печать…</string>
+    <string name="print_pages_count">Страниц: %1$d</string>
+    <string name="print_range_bad">Не понял диапазон страниц. Пишите так: 1-3, 5</string>
+    <string name="print_range_out">В файле только %1$d страниц(ы)</string>
+    <string name="print_no_size">Файл не открылся</string>
 
     <string name="pick_file">Файл</string>
     <string name="pick_photo">Фото</string>
@@ -50,14 +72,15 @@
     <string name="help_router_4">В OpenWrt это p910nd с ключом -b, в Keenetic — встроенный сервер печати.</string>
 
     <string name="help_setup_title">Настройка роутера</string>
-    <string name="help_setup_keenetic">Keenetic</string>
-    <string name="help_setup_keenetic_steps">Управление → Приложения → Диски и принтеры. Включите сервер печати для принтера.</string>
+    <string name="help_setup_note">Сначала подключите принтер кабелем в USB-порт роутера и включите его. Затем включите двунаправленный (двусторонний) режим — CAPT без обратного канала не печатает.</string>
+    <string name="help_setup_keenetic">Keenetic (Zyxel)</string>
+    <string name="help_setup_keenetic_steps">Принтер в USB роутера → Управление → Приложения → «Диски и принтеры» (в других версиях — «USB-диски и принтеры» или «Принтер»). Если раздела нет: проверьте, что принтер подключён к USB, и установите компонент «Сервер печати» в Управление → Общие настройки → Изменить набор компонентов. Внутри выберите принтер, включите сервер печати, порт обычно 9100.</string>
     <string name="help_setup_asus">ASUS, стоковая прошивка</string>
-    <string name="help_setup_asus_steps">USB-приложения → Сервер сетевого принтера → включить. Отдаёт LPR (порт 515, очередь LPRServer); RAW 9100 может быть закрыт.</string>
+    <string name="help_setup_asus_steps">Принтер в USB роутера → USB-приложения → Сервер сетевого принтера → включить. Сток отдаёт LPR (порт 515, очередь LPRServer); RAW 9100 может быть закрыт, тогда прямой режим не пойдёт.</string>
     <string name="help_setup_padavan">Padavan (ASUS, Xiaomi)</string>
-    <string name="help_setup_padavan_steps">Дополнительно → USB-приложения → Принтер: включить, порт 9100.</string>
+    <string name="help_setup_padavan_steps">Принтер в USB роутера → Дополнительно → Приложение USB → Принтер: включить, режим «Двунаправленный», порт 9100.</string>
     <string name="help_setup_openwrt">OpenWrt</string>
-    <string name="help_setup_openwrt_steps">Поставьте p910nd и kmod-usb-printer, включите сервер на порту 9100 и двусторонний режим (-b).</string>
+    <string name="help_setup_openwrt_steps">Принтер в USB роутера → LuCI: Система → Программы → обновить список → установить p910nd, kmod-usb-printer, luci-app-p910nd. Службы → p910nd: устройство /dev/usb/lp0, порт 9100, включить. Двусторонний режим: если галочки в LuCI нет, установите luci-app-ttyd, откройте Службы → Терминал и выполните по одной строке: uci set \'p910nd.@p910nd[0].bidirectional=1\'; uci commit p910nd; /etc/init.d/p910nd restart. Проверка: ls /dev/usb/lp0.</string>
 
     <string name="help_link_openwrt">OpenWrt: принт-сервер p910nd</string>
     <string name="help_link_keenetic">Keenetic: печать с телефона на USB-принтер</string>
@@ -65,12 +88,12 @@
     <string name="help_link_padavan">Padavan: проект и прошивки</string>
 
     <string name="help_check_title">Проверка роутера</string>
-    <string name="help_check_hint">Проверка смотрит порт 9100 (RAW) и отправляет принтеру запрос состояния. Если он ответит — роутер пропускает данные в обе стороны. Роутер только с LPR проверку не пройдёт.</string>
+    <string name="help_check_hint">Сначала подключите принтер к USB-порту роутера, включите его и принт-сервер. Проверка смотрит порт 9100 (RAW) и отправляет принтеру запрос состояния: без подключённого принтера она покажет «порт закрыт». Если принтер ответил — роутер пропускает данные в обе стороны. Роутер только с LPR проверку не пройдёт.</string>
     <string name="router_ip_hint">Адрес роутера</string>
     <string name="check_button">Проверить</string>
     <string name="check_ok">Принтер ответил: роутер двусторонний, прямая печать возможна.</string>
     <string name="check_one_way">Порт открыт, но принтер молчит: скорее всего, роутер передаёт данные только в одну сторону.</string>
-    <string name="check_closed">Порт 9100 закрыт: включите принт-сервер в настройках роутера.</string>
+    <string name="check_closed">Порт 9100 закрыт: принт-сервер выключен, или роутер не видит принтер в USB-порту.</string>
     <string name="check_no_link">Нет связи с роутером: проверьте адрес и Wi-Fi.</string>
     <string name="check_running">Проверяю…</string>
     <string name="test_page">Пробная страница</string>

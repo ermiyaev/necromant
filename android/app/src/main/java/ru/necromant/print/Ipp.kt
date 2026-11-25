@@ -9,6 +9,14 @@ import java.net.URL
  * No library is needed — the message is a few tagged attributes and the file.
  */
 object Ipp {
+    /** What the print screen chose for this one job. */
+    data class Options(
+        val copies: Int = 1,
+        val pages: List<IntRange> = emptyList(),
+        val landscape: Boolean = false,
+        val quality: String = "photo",
+    )
+
     private fun attr(tag: Int, name: String, value: ByteArray): ByteArray {
         val nameBytes = name.toByteArray(Charsets.UTF_8)
         val out = ByteArrayOutputStream()
@@ -25,7 +33,33 @@ object Ipp {
     private fun text(tag: Int, name: String, value: String): ByteArray =
         attr(tag, name, value.toByteArray(Charsets.UTF_8))
 
-    fun buildJob(host: String, port: Int, pdf: ByteArray, name: String): ByteArray {
+    private fun number(tag: Int, name: String, value: Int): ByteArray = attr(
+        tag,
+        name,
+        byteArrayOf(
+            (value ushr 24).toByte(),
+            (value ushr 16).toByte(),
+            (value ushr 8).toByte(),
+            value.toByte(),
+        ),
+    )
+
+    private fun range(name: String, from: Int, to: Int): ByteArray = attr(
+        0x33,
+        name,
+        byteArrayOf(
+            (from ushr 24).toByte(), (from ushr 16).toByte(), (from ushr 8).toByte(), from.toByte(),
+            (to ushr 24).toByte(), (to ushr 16).toByte(), (to ushr 8).toByte(), to.toByte(),
+        ),
+    )
+
+    fun buildJob(
+        host: String,
+        port: Int,
+        pdf: ByteArray,
+        name: String,
+        options: Options = Options(),
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(0x02); out.write(0x00)          // IPP 2.0
         out.write(0x00); out.write(0x02)          // Print-Job
@@ -36,13 +70,33 @@ object Ipp {
         out.write(text(0x45, "printer-uri", "ipp://$host:$port/ipp/print"))
         out.write(text(0x42, "job-name", name))
         out.write(text(0x49, "document-format", "application/pdf"))
+        if (options.copies > 1) out.write(number(0x21, "copies", options.copies))
+        options.pages.forEach { out.write(range("page-ranges", it.first, it.last)) }
+        out.write(number(0x23, "orientation-requested", if (options.landscape) 4 else 3))
+        out.write(
+            number(
+                0x23,
+                "print-quality",
+                when (options.quality) {
+                    "draft" -> 3
+                    "text" -> 4
+                    else -> 5
+                },
+            ),
+        )
         out.write(0x03)                           // end of attributes
         out.write(pdf)
         return out.toByteArray()
     }
 
     /** `null` when the page was accepted, otherwise a human-readable reason. */
-    fun send(host: String, port: Int, pdf: ByteArray, name: String): String? {
+    fun send(
+        host: String,
+        port: Int,
+        pdf: ByteArray,
+        name: String,
+        options: Options = Options(),
+    ): String? {
         if (host.isBlank()) return "Не указан адрес компьютера с «Некромантом»."
         return try {
             val url = URL("http://$host:$port/ipp/print")
@@ -52,7 +106,7 @@ object Ipp {
             conn.connectTimeout = 6000
             conn.readTimeout = 60000
             conn.setRequestProperty("Content-Type", "application/ipp")
-            val body = buildJob(host, port, pdf, name)
+            val body = buildJob(host, port, pdf, name, options)
             conn.setFixedLengthStreamingMode(body.size)
             conn.outputStream.use { it.write(body) }
             val code = conn.responseCode

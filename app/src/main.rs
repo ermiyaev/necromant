@@ -15,6 +15,7 @@ mod emf;
 mod inbox;
 mod install;
 mod jobs;
+mod jobopts;
 mod journal;
 mod lang;
 mod net;
@@ -292,7 +293,19 @@ impl App {
         page: Page,
         demo: Demo,
         minimized: bool,
-    ) -> App {        let mut style = (*cc.egui_ctx.style()).clone();
+    ) -> App {        // A bold face for preset names: egui's built-in fonts have no bold.
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert(
+            "bold".to_owned(),
+            egui::FontData::from_static(include_bytes!("../assets/NotoSans-Bold.ttf")),
+        );
+        fonts.families.insert(
+            egui::FontFamily::Name("bold".into()),
+            vec!["bold".to_owned()],
+        );
+        cc.egui_ctx.set_fonts(fonts);
+
+        let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = egui::Visuals::dark();
         style.visuals.panel_fill = BG;
         style.visuals.window_fill = CARD;
@@ -2864,31 +2877,50 @@ impl App {
                     ui.add_space(6.0);
                     // Quality belongs here: it is the one thing a person changes
                     // right before the next sheet, not a general setting.
+                    let spacing = ui.spacing().item_spacing.x;
+                    let row_width = 3.0 * 128.0 + 2.0 * spacing;
+                    let pad = ((ui.available_width() - row_width) / 2.0).max(0.0);
                     ui.horizontal(|ui| {
+                        ui.add_space(pad);
                         for (mode, title, gain) in [
                             (capt::Quality::Draft, "Экономно", "меньше тонера"),
                             (capt::Quality::Text, "Обычное", "резкий текст"),
                             (capt::Quality::Photo, "Высокое", "мягкие фото"),
                         ] {
                             let selected = capt::quality() == mode;
+                            let mut text = egui::text::LayoutJob::default();
+                            text.append(
+                                &lang::tr(title),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: egui::FontId::new(
+                                        11.5,
+                                        egui::FontFamily::Name("bold".into()),
+                                    ),
+                                    color: if selected { GREEN } else { TEXT },
+                                    ..Default::default()
+                                },
+                            );
+                            text.append("\n", 0.0, egui::TextFormat::default());
+                            text.append(
+                                &lang::tr(gain),
+                                0.0,
+                                egui::TextFormat {
+                                    font_id: egui::FontId::new(9.5, egui::FontFamily::Proportional),
+                                    color: MUTED,
+                                    ..Default::default()
+                                },
+                            );
                             let resp = ui.add(
-                                egui::Button::new(
-                                    RichText::new(format!(
-                                        "{}\n{}",
-                                        lang::tr(title),
-                                        lang::tr(gain)
-                                    ))
-                                    .size(10.5)
-                                    .color(if selected { GREEN } else { MUTED }),
-                                )
-                                .fill(CARD2)
-                                .rounding(Rounding::same(10.0))
-                                .stroke(if selected {
-                                    Stroke::new(1.5_f32, GREEN)
-                                } else {
-                                    Stroke::new(1.0_f32, BORDER)
-                                })
-                                .min_size(Vec2::new(128.0, 44.0)),
+                                egui::Button::new(text)
+                                    .fill(CARD2)
+                                    .rounding(Rounding::same(10.0))
+                                    .stroke(if selected {
+                                        Stroke::new(1.5_f32, GREEN)
+                                    } else {
+                                        Stroke::new(1.0_f32, BORDER)
+                                    })
+                                    .min_size(Vec2::new(128.0, 46.0)),
                             );
                             if resp.clicked() && !selected {
                                 capt::set_quality(mode);
@@ -4694,11 +4726,16 @@ fn start_inbox_worker() {
         }
         if let Some(arrival) = inbox::arrivals().into_iter().find(|a| a.finished()) {
             let name = arrival.name();
+            // Settings the phone sent with the page sit next to it, before the
+            // page is moved into the work folder.
+            let sidecar = jobopts::sidecar(&arrival.path);
+            let options = jobopts::Options::read(&sidecar);
             if let Ok(path) = inbox::claim(&arrival) {
                 let cancel = Arc::new(AtomicBool::new(false));
                 let mut quiet = |_: &str, _: f32| {};
-                let answer = capture::print_file(&path, &name, &mut quiet, &cancel)
+                let answer = capture::print_file_with(&path, &name, &options, &mut quiet, &cancel)
                     .unwrap_or_else(|e| e);
+                let _ = std::fs::remove_file(&sidecar);
                 if let Ok(mut slot) = INBOX_LAST.lock() {
                     *slot = answer;
                 }

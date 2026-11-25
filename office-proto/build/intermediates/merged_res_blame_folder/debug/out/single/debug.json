@@ -1,0 +1,10 @@
+[
+    {
+        "merged": "C:\\Users\\user\\.gradle\\daemon\\8.7\\com.example.officeproto-merged_res-5:\\layout_activity_main.xml.flat",
+        "source": "C:\\Users\\user\\.gradle\\daemon\\8.7\\com.example.officeproto-main-7:\\layout\\activity_main.xml"
+    },
+    {
+        "merged": "com.example.officeproto-merged_res-5:/layout_activity_main.xml.flat",
+        "source": "com.example.officeproto-main-7:/layout/activity_main.xml"
+    }
+]

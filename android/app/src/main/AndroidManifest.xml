@@ -33,6 +33,22 @@
             <category android:name="android.intent.category.DEFAULT" />
             <data android:mimeType="application/pdf" />
         </intent-filter>
+        <!-- Office documents: converted to PDF on the phone. -->
+        <intent-filter>
+            <action android:name="android.intent.action.SEND" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="application/msword" />
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+            <data android:mimeType="application/rtf" />
+        </intent-filter>
+        <!-- Several pictures at once: «Поделиться» with a selection. -->
+        <intent-filter>
+            <action android:name="android.intent.action.SEND_MULTIPLE" />
+            <category android:name="android.intent.category.DEFAULT" />
+            <data android:mimeType="image/*" />
+            <data android:mimeType="application/pdf" />
+            <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+        </intent-filter>
     </activity>
 
         <activity
@@ -42,6 +58,11 @@
 
         <activity
             android:name=".HelpActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+
+        <activity
+            android:name=".PrintActivity"
             android:exported="false"
             android:theme="@style/AppTheme" />
 
