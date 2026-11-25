@@ -74,9 +74,9 @@ try {
   $rule = Get-NetFirewallRule -DisplayName 'Necromant IPP' -ErrorAction SilentlyContinue
   if (-not $rule) {
     New-NetFirewallRule -DisplayName 'Necromant IPP' -Direction Inbound -Action Allow `
-      -Protocol TCP -LocalPort 6310 -Profile Private,Domain -ErrorAction Stop | Out-Null
+      -Protocol TCP -LocalPort 6310 -Profile Any -ErrorAction Stop | Out-Null
     New-NetFirewallRule -DisplayName 'Necromant mDNS' -Direction Inbound -Action Allow `
-      -Protocol UDP -LocalPort 5353 -Profile Private,Domain -ErrorAction Stop | Out-Null
+      -Protocol UDP -LocalPort 5353 -Profile Any -ErrorAction Stop | Out-Null
     Mark 'firewall' 'ok' 'Правила брандмауэра для печати по сети добавлены'
   } else {
     Mark 'firewall' 'skip' 'Правила брандмауэра уже есть'

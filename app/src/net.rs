@@ -162,6 +162,21 @@ pub fn start_discovery(port: u16, has_printer: bool, advertise: bool) {
     }
 }
 
+/// Drop everything that was found and ask the network again. A phone that has
+/// just joined Wi-Fi, or a host that was asleep, appears after this.
+pub fn rescan(port: u16, has_printer: bool, advertise: bool) {
+    if let Ok(mut slot) = ADVERT.lock() {
+        *slot = None;
+    }
+    if let Ok(mut list) = PEERS.lock() {
+        list.clear();
+    }
+    if let Ok(mut me) = SELF.lock() {
+        me.clear();
+    }
+    start_discovery(port, has_printer, advertise);
+}
+
 fn service_info(instance: &str, fullname: &str, port: u16, has_printer: bool) -> Result<ServiceInfo, String> {
     ServiceInfo::new(
         SERVICE,
@@ -176,6 +191,16 @@ fn service_info(instance: &str, fullname: &str, port: u16, has_printer: bool) ->
             ("printer", if has_printer { "1" } else { "0" }),
             ("note", "Canon LBP-810"),
             ("name", "Necromant"),
+            // What the phone's print service looks at before it shows a printer.
+            ("uuid", "6f1c2a10-4d3b-4c55-9f0a-6e7b1d2c3a4b"),
+            ("adminurl", "ipp://localhost/ipp/print"),
+            ("cs", "none"),
+            ("duplex", "F"),
+            ("qtotal", "0"),
+            ("priority", "50"),
+            ("usb_MFG", "Canon"),
+            ("usb_MDL", "LBP-810"),
+            ("air", "none"),
         ][..],
     )
     .map(|info| info.enable_addr_auto())

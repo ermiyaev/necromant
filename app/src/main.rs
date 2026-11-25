@@ -586,6 +586,21 @@ impl App {
         self.live_started = Instant::now();
     }
 
+    /// The one switch for the network printer: the title-bar button and the
+    /// settings page both call it.
+    fn toggle_net(&mut self, on: bool) {
+        self.net_on = on;
+        sys::write_setting("net", if on { "1" } else { "0" });
+        if on {
+            self.net_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            net::serve(self.net_port, self.net_stop.clone());
+            net::rescan(self.net_port, capt::Printer::present(), true);
+        } else {
+            self.net_stop
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     fn refresh(&mut self) {
         self.snap = diag::snapshot();
         self.port = install::lbp810_port_with(&self.live.device_ids, self.live.usb_printer);
@@ -2268,6 +2283,37 @@ impl App {
                             };
                         }
                         ui.add_space(10.0);
+                        let net_on = self.net_on;
+                        // Drawn by hand: the default font has no bullet glyph,
+                        // and the indicator has to be a real lamp, not a square.
+                        let (rect, resp) = ui.allocate_exact_size(
+                            Vec2::new(96.0, 34.0),
+                            egui::Sense::click(),
+                        );
+                        let p = ui.painter();
+                        p.rect_filled(rect, Rounding::same(9.0), CARD2);
+                        p.circle_filled(
+                            egui::pos2(rect.left() + 20.0, rect.center().y),
+                            4.0,
+                            if net_on { GREEN } else { DIM },
+                        );
+                        p.text(
+                            egui::pos2(rect.left() + 34.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            lang::tr("Сеть"),
+                            egui::FontId::proportional(11.5),
+                            if net_on { GREEN } else { TEXT },
+                        );
+                        if resp
+                            .on_hover_text(lang::tr(
+                                "Печать по сети: нажмите, чтобы включить или выключить",
+                            ))
+                            .clicked()
+                        {
+                            let want = !net_on;
+                            self.toggle_net(want);
+                        }
+                        ui.add_space(10.0);
                         let phase = self.phase();
                         let unseen = self.printer_seen() == Some(false);
                         let (label, color) = if self.port_moved().is_some() {
@@ -2467,27 +2513,6 @@ impl App {
                 ui.add_space(6.0);
                 if !self.printing() || !short {
                     self.chips(ui);
-                    ui.add_space(2.0);
-                    let net_on = self.net_on;
-                    let text = if net_on {
-                        format!("{} · {}", lang::tr("Печать по сети"), lang::tr("включена"))
-                    } else {
-                        lang::tr("Печать по сети")
-                    };
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new(text)
-                                    .size(11.0)
-                                    .color(if net_on { GREEN_SOFT } else { MUTED }),
-                            )
-                            .frame(false),
-                        )
-                        .clicked()
-                    {
-                        self.page = Page::Settings;
-                        self.scroll = Some(0.0);
-                    }
                     if self.inbox.is_empty() {
                         if let Some(line) = self.port_line() {
                             ui.add_space(4.0);
@@ -2942,15 +2967,22 @@ impl App {
                 )
                 .changed()
             {
-                self.net_on = on;
-                sys::write_setting("net", if on { "1" } else { "0" });
-                if on {
-                    self.net_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-                    net::serve(self.net_port, self.net_stop.clone());
-                } else {
-                    self.net_stop
-                        .store(true, std::sync::atomic::Ordering::Relaxed);
-                }
+                self.toggle_net(on);
+            }
+            ui.add_space(4.0);
+            let role = if capt::Printer::present() {
+                lang::tr("Этот компьютер: Хост — принтер здесь")
+            } else {
+                lang::tr("Этот компьютер: Клиент — печатает через хост")
+            };
+            ui.label(RichText::new(role).size(11.5).color(GREEN_SOFT));
+            if ui
+                .button(lang::tr("Сканировать сеть"))
+                .on_hover_text(lang::tr("Найти «Некромантов» в этой сети заново"))
+                .clicked()
+            {
+                net::rescan(self.net_port, capt::Printer::present(), self.net_on);
+                self.note(Level::Info, "Поиск «Некромантов» в сети");
             }
             if self.net_on {
                 let host = net::local_ip().unwrap_or_else(|| "…".into());

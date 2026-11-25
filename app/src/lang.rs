@@ -178,6 +178,16 @@ fn en(ru: &str) -> Option<&'static str> {
         "Что такое «Некромант»" => "What “Necromant” is",
         "Печать по сети" => "Network printing",
         "включена" => "on",
+        "Сеть" => "Network",
+        "Печать по сети: нажмите, чтобы включить или выключить" => {
+            "Network printing: click to turn it on or off"
+        }
+        "Этот компьютер: Хост — принтер здесь" => "This computer: host — the printer is here",
+        "Этот компьютер: Клиент — печатает через хост" => {
+            "This computer: client — prints through a host"
+        }
+        "Сканировать сеть" => "Scan the network",
+        "Найти «Некромантов» в этой сети заново" => "Look for other “Necromants” again",
         "Разрешить печать с телефона и других компьютеров" => {
             "Allow printing from a phone and other computers"
         }
