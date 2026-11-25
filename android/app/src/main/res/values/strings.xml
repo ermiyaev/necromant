@@ -20,7 +20,16 @@
 
     <string name="pick_file">Файл</string>
     <string name="pick_photo">Фото</string>
+    <string name="pick_file_hint">PDF и документы</string>
+    <string name="pick_photo_hint">Из галереи</string>
+    <string name="how_it_works">Как это работает</string>
+    <string name="how_step_1">1. Служба печати включается один раз в настройках Android.</string>
+    <string name="how_step_2">2. Дальше печать доступна из любого приложения: «Поделиться» или «Печать».</string>
+    <string name="how_step_3">3. Компьютер с «Некромантом» должен быть включён и в той же сети.</string>
     <string name="test_page">Пробная страница</string>
+    <string name="printer_model">Canon LBP-810 · 600 dpi</string>
+    <string name="last_print">Последняя печать</string>
+    <string name="pick_file_hint_long">PDF, документы, картинки</string>
 
     <string name="mode">Режим</string>
     <string name="mode_host">Через компьютер</string>

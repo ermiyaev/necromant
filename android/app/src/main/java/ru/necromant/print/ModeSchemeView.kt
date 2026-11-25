@@ -51,16 +51,24 @@ class ModeSchemeView @JvmOverloads constructor(
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
 
+    /** A colour from the current theme, so a forced dark theme works too. */
+    private fun themeColor(attr: Int, fallback: Int): Int {
+        val values = context.obtainStyledAttributes(intArrayOf(attr))
+        return try {
+            values.getColor(0, fallback)
+        } finally {
+            values.recycle()
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val accent = context.getColor(R.color.accent)
-        val muted = context.getColor(R.color.muted)
-        val night = (context.resources.configuration.uiMode and
-            android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val accent = themeColor(R.attr.accent, Color.GRAY)
+        val muted = themeColor(R.attr.muted, Color.GRAY)
+        val soft = themeColor(R.attr.accentSoft, Color.LTGRAY)
         val alpha = if (active) 255 else 80
         stroke.color = accent
         stroke.alpha = alpha
-        label.color = if (night) Color.WHITE else Color.BLACK
+        label.color = themeColor(android.R.attr.textColorPrimary, Color.BLACK)
         label.alpha = alpha
         link.color = muted
         link.alpha = alpha
@@ -84,7 +92,7 @@ class ModeSchemeView @JvmOverloads constructor(
         nodes.forEachIndexed { index, (kind, name) ->
             val left = margin + index * (size + gap)
             val box = RectF(left, cy - size / 2, left + size, cy + size / 2)
-            fill.color = context.getColor(R.color.accent_soft)
+            fill.color = soft
             fill.alpha = if (active) 255 else 90
             canvas.drawRoundRect(box, dp(9f), dp(9f), fill)
             stroke.alpha = alpha

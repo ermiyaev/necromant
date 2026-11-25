@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="accent" format="color" />
+    <attr name="accentSoft" format="color" />
+    <attr name="muted" format="color" />
+    <attr name="cardColor" format="color" />
+    <attr name="cardStroke" format="color" />
+    <attr name="onAccent" format="color" />
+</resources>

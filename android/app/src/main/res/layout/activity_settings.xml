@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -31,7 +31,13 @@
                 android:id="@+id/back"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:text="@string/back" />
+                android:background="@drawable/pill_outline"
+                android:elevation="0dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:stateListAnimator="@null"
+                android:text="@string/back"
+                android:textColor="?attr/accent" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"
@@ -69,7 +75,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/mode_host_hint"
                     android:textSize="12sp"
-                    android:textColor="@color/muted"
+                    android:textColor="?attr/muted"
                     android:paddingStart="36dp"
                     android:paddingBottom="6dp" />
 
@@ -91,7 +97,7 @@
                     android:layout_height="wrap_content"
                     android:text="@string/mode_direct_hint"
                     android:textSize="12sp"
-                    android:textColor="@color/muted"
+                    android:textColor="?attr/muted"
                     android:paddingStart="36dp" />
             </RadioGroup>
         </LinearLayout>
@@ -143,7 +149,11 @@
                     android:layout_width="0dp"
                     android:layout_height="52dp"
                     android:layout_weight="1"
-                    android:text="@string/save" />
+                    android:background="@drawable/pill_accent"
+                    android:elevation="0dp"
+                    android:stateListAnimator="@null"
+                    android:text="@string/save"
+                    android:textColor="?attr/onAccent" />
 
                 <Button
                     android:id="@+id/check"
@@ -151,7 +161,11 @@
                     android:layout_height="52dp"
                     android:layout_marginStart="8dp"
                     android:layout_weight="1"
-                    android:text="@string/check" />
+                    android:background="@drawable/pill_outline"
+                    android:elevation="0dp"
+                    android:stateListAnimator="@null"
+                    android:text="@string/check"
+                    android:textColor="?attr/accent" />
             </LinearLayout>
 
             <Button
@@ -159,7 +173,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
                 android:layout_marginTop="8dp"
-                android:text="@string/scan" />
+                android:background="@drawable/pill_outline"
+                android:elevation="0dp"
+                android:stateListAnimator="@null"
+                android:text="@string/scan"
+                android:textColor="?attr/accent" />
 
             <TextView
                 android:id="@+id/foundList"
@@ -167,14 +185,18 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:textSize="13sp"
-                android:textColor="@color/muted" />
+                android:textColor="?attr/muted" />
 
             <Button
                 android:id="@+id/testPage"
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
                 android:layout_marginTop="10dp"
-                android:text="@string/test_page" />
+                android:background="@drawable/pill_outline"
+                android:elevation="0dp"
+                android:stateListAnimator="@null"
+                android:text="@string/test_page"
+                android:textColor="?attr/accent" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"
@@ -219,6 +241,6 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
             android:textSize="11.5sp"
-            android:textColor="@color/muted" />
+            android:textColor="?attr/muted" />
     </LinearLayout>
 </ScrollView>

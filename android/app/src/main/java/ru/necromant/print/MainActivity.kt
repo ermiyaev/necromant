@@ -18,9 +18,9 @@ import android.widget.Toast
 import java.io.ByteArrayOutputStream
 
 /**
- * The first screen: whether printing is ready, the quality of the next sheet and
- * two actions — choose a file or print a test page. Everything that is set once
- * lives in the settings screen.
+ * The first screen: whether printing is ready, two ways to choose what to print
+ * and the quality of the next sheet. Everything that is set once lives in the
+ * settings screen.
  */
 class MainActivity : Activity() {
     private val openFile = 42
@@ -38,7 +38,7 @@ class MainActivity : Activity() {
             startActivity(Intent(Settings.ACTION_PRINT_SETTINGS))
         }
 
-        findViewById<Button>(R.id.openSettings).setOnClickListener {
+        findViewById<TextView>(R.id.openSettings).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
 
@@ -59,7 +59,7 @@ class MainActivity : Activity() {
             )
         }
 
-        findViewById<Button>(R.id.pickFile).setOnClickListener {
+        findViewById<android.view.View>(R.id.pickFile).setOnClickListener {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "*/*"
@@ -73,7 +73,7 @@ class MainActivity : Activity() {
 
         // Two ways in, because people think "document" and "picture" separately:
         // one opens the file manager, the other the gallery.
-        findViewById<Button>(R.id.pickPhoto).setOnClickListener {
+        findViewById<android.view.View>(R.id.pickPhoto).setOnClickListener {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
                 type = "image/*"
@@ -81,7 +81,7 @@ class MainActivity : Activity() {
             startActivityForResult(intent, openPhoto)
         }
 
-        findViewById<TextView>(R.id.lastResult).text = Prefs.lastResult(this)
+        showLast()
         handleShared(intent)
     }
 
@@ -140,45 +140,12 @@ class MainActivity : Activity() {
             Prefs.setLastResult(this, answer)
             runOnUiThread {
                 toast(answer)
-                findViewById<TextView>(R.id.lastResult).text = answer
+                showLast()
             }
         }.start()
     }
 
-    /** One page, sent straight to the computer: the shortest end-to-end check. */
-    private fun sendTestPage() {
-        val host = Prefs.host(this)
-        if (host.isBlank()) {
-            toast("Сначала укажите адрес компьютера в настройках")
-            return
-        }
-        val pdf = simplePdf()
-        toast("Отправляю пробную страницу…")
-        Thread {
-            val answer = Ipp.send(host, Prefs.port(this), pdf, "Пробная страница") ?: "Отправлено"
-            Prefs.setLastResult(this, answer)
-            runOnUiThread {
-                toast(answer)
-                findViewById<TextView>(R.id.lastResult).text = answer
-            }
-        }.start()
-    }
-
-    private fun simplePdf(): ByteArray {
-        val document = PdfDocument()
-        val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-        val paint = Paint().apply { isAntiAlias = true; textSize = 26f }
-        page.canvas.drawText("Necromant", 60f, 110f, paint)
-        paint.textSize = 15f
-        page.canvas.drawText("Печать с телефона работает.", 60f, 150f, paint)
-        page.canvas.drawText("Найдено и отправлено приложением Necromant.", 60f, 180f, paint)
-        document.finishPage(page)
-        val out = ByteArrayOutputStream()
-        document.writeTo(out)
-        document.close()
-        return out.toByteArray()
-    }
-
+    /** A picture becomes one A4 page, because the computer prints PDF. */
     private fun imageToPdf(raw: ByteArray): ByteArray {
         val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
             ?: throw IllegalStateException("картинка не читается")
@@ -207,7 +174,15 @@ class MainActivity : Activity() {
         super.onResume()
         val banner = findViewById<android.view.View>(R.id.serviceBanner)
         banner.visibility = if (printServiceEnabled()) android.view.View.GONE else android.view.View.VISIBLE
-        findViewById<TextView>(R.id.lastResult).text = Prefs.lastResult(this)
+        showLast()
+    }
+
+    /** The «last print» card stays out of the way until something was printed. */
+    private fun showLast() {
+        val text = Prefs.lastResult(this)
+        findViewById<TextView>(R.id.lastResult).text = text
+        findViewById<android.view.View>(R.id.lastCard).visibility =
+            if (text.isBlank()) android.view.View.GONE else android.view.View.VISIBLE
     }
 
     private fun applyTheme() {

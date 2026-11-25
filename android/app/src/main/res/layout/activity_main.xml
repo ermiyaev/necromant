@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -10,8 +10,8 @@
         android:orientation="vertical"
         android:paddingStart="20dp"
         android:paddingEnd="20dp"
-        android:paddingTop="16dp"
-        android:paddingBottom="28dp">
+        android:paddingTop="14dp"
+        android:paddingBottom="24dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -24,50 +24,90 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="@string/app_name"
-                android:textSize="26sp"
+                android:textSize="27sp"
                 android:textStyle="bold" />
 
-            <Button
+            <TextView
                 android:id="@+id/openSettings"
                 android:layout_width="wrap_content"
-                android:layout_height="44dp"
-                android:drawableStart="@drawable/gear_small"
+                android:layout_height="46dp"
+                android:background="@drawable/pill_accent"
+                android:clickable="true"
+                android:focusable="true"
+                android:drawableStart="@drawable/ic_settings"
+                android:drawableTint="?attr/onAccent"
                 android:drawablePadding="8dp"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
-                android:text="@string/settings" />
+                android:gravity="center"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="@string/settings"
+                android:textColor="?attr/onAccent"
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <ImageView
             android:id="@+id/hero"
             android:layout_width="match_parent"
-            android:layout_height="150dp"
-            android:layout_marginTop="10dp"
+            android:layout_height="186dp"
+            android:layout_marginTop="6dp"
             android:adjustViewBounds="true"
             android:scaleType="fitCenter"
             android:src="@drawable/printer"
             android:contentDescription="@string/app_name" />
 
         <TextView
-            android:id="@+id/statusText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="2dp"
             android:gravity="center"
-            android:text="@string/status_ready"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            android:textColor="@color/accent" />
+            android:text="@string/printer_model"
+            android:textColor="?attr/muted"
+            android:textSize="12.5sp" />
 
-        <TextView
-            android:id="@+id/statusHint"
+        <LinearLayout
+            style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:gravity="center"
-            android:text="@string/status_hint_ready"
-            android:textSize="12.5sp"
-            android:textColor="@color/muted" />
+            android:layout_marginTop="14dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <ImageView
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:background="@drawable/icon_badge"
+                android:padding="12dp"
+                android:src="@drawable/ic_check"
+                android:tint="?attr/accent"
+                android:contentDescription="@string/status_ready" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="14dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/statusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/status_ready"
+                    android:textSize="17sp"
+                    android:textStyle="bold"
+                    android:textColor="?attr/accent" />
+
+                <TextView
+                    android:id="@+id/statusHint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/status_hint_ready"
+                    android:textSize="12.5sp"
+                    android:textColor="?attr/muted" />
+            </LinearLayout>
+        </LinearLayout>
 
         <LinearLayout
             android:id="@+id/serviceBanner"
@@ -88,14 +128,162 @@
                 android:layout_marginTop="4dp"
                 android:text="@string/service_not_enabled_hint"
                 android:textSize="12.5sp"
-                android:textColor="@color/muted" />
+                android:textColor="?attr/muted" />
 
             <Button
                 android:id="@+id/enableService"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
                 android:layout_marginTop="8dp"
-                android:text="@string/open_print_settings" />
+                android:background="@drawable/pill_accent"
+                android:elevation="0dp"
+                android:stateListAnimator="@null"
+                android:text="@string/open_print_settings"
+                android:textColor="?attr/onAccent" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/pickFile"
+                android:layout_width="0dp"
+                android:layout_height="154dp"
+                android:layout_weight="1"
+                android:background="@drawable/card"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="68dp"
+                    android:layout_height="68dp"
+                    android:background="@drawable/icon_badge"
+                    android:padding="16dp"
+                    android:src="@drawable/ic_file"
+                    android:tint="?attr/accent"
+                    android:contentDescription="@string/pick_file" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/pick_file"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/pick_file_hint_long"
+                    android:textSize="11sp"
+                    android:textColor="?attr/muted" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/pickPhoto"
+                android:layout_width="0dp"
+                android:layout_height="154dp"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:background="@drawable/card"
+                android:clickable="true"
+                android:focusable="true"
+                android:foreground="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="68dp"
+                    android:layout_height="68dp"
+                    android:background="@drawable/icon_badge"
+                    android:padding="16dp"
+                    android:src="@drawable/ic_photo"
+                    android:tint="?attr/accent"
+                    android:contentDescription="@string/pick_photo" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/pick_photo"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="@string/pick_photo_hint"
+                    android:textSize="11sp"
+                    android:textColor="?attr/muted" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/how_it_works"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/how_step_1"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/how_step_2"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/how_step_3"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/lastCard"
+            style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/last_print"
+                android:textStyle="bold"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/lastResult"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textSize="12.5sp"
+                android:textColor="?attr/muted" />
         </LinearLayout>
 
         <TextView
@@ -109,7 +297,8 @@
             android:id="@+id/qualityGroup"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="4dp"
             android:orientation="horizontal">
 
             <RadioButton
@@ -133,37 +322,5 @@
                 android:layout_weight="1"
                 android:text="@string/quality_photo" />
         </RadioGroup>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/pickFile"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_weight="1"
-                android:backgroundTint="@color/accent"
-                android:textColor="@android:color/white"
-                android:text="@string/pick_file" />
-
-            <Button
-                android:id="@+id/pickPhoto"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="@string/pick_photo" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/lastResult"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textSize="12.5sp"
-            android:textColor="@color/muted" />
     </LinearLayout>
 </ScrollView>

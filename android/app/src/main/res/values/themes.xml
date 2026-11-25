@@ -1,13 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:colorControlActivated">@color/accent</item>
-        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:colorAccent">#1F7A4D</item>
+        <item name="android:colorControlActivated">#1F7A4D</item>
+        <item name="android:windowBackground">#F6FAF7</item>
+        <item name="android:statusBarColor">#F6FAF7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#F6FAF7</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="accent">#1F7A4D</item>
+        <item name="accentSoft">#E6F4EC</item>
+        <item name="muted">#5F6F66</item>
+        <item name="cardColor">#FFFFFF</item>
+        <item name="cardStroke">#DDE5E0</item>
+        <item name="onAccent">#FFFFFF</item>
     </style>
 
     <style name="AppTheme.Dark" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">@color/accent</item>
-        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:colorAccent">#57D08D</item>
+        <item name="android:colorControlActivated">#57D08D</item>
+        <item name="android:windowBackground">#0D1712</item>
+        <item name="android:statusBarColor">#0D1712</item>
+        <item name="android:navigationBarColor">#0D1712</item>
+        <item name="accent">#57D08D</item>
+        <item name="accentSoft">#163024</item>
+        <item name="muted">#8FA79B</item>
+        <item name="cardColor">#12201A</item>
+        <item name="cardStroke">#22352B</item>
+        <item name="onAccent">#08150E</item>
     </style>
 </resources>
