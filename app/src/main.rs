@@ -177,6 +177,7 @@ struct App {
     margin_mm: f32,
     renderer: Option<print::Renderer>,
     photo: Option<egui::TextureHandle>,
+    gear: Option<egui::TextureHandle>,
     glow: Option<egui::TextureHandle>,
     preview: Option<egui::TextureHandle>,
     preview_dirty: bool,
@@ -371,6 +372,7 @@ impl App {
             net_manual: sys::read_setting("net_host").unwrap_or_default(),
             net_stop,
             photo: load_photo(&cc.egui_ctx),
+            gear: load_gear(&cc.egui_ctx),
             glow: Some(load_glow(&cc.egui_ctx)),
             preview: None,
             preview_dirty: true,
@@ -2267,7 +2269,10 @@ impl App {
                     ui.label(RichText::new("LBP810").size(13.0).color(GREEN));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let settings = if self.page == Page::Settings { "На главную" } else { "Настройки" };
-                        if bar_chip(ui, &lang::tr(settings), None, Sense::click()).clicked() {
+                        if bar_chip(ui, &lang::tr(settings), None, Sense::click(), None)
+                            .main
+                            .clicked()
+                        {
                             self.page = if self.page == Page::Settings {
                                 Page::Home
                             } else {
@@ -2276,16 +2281,27 @@ impl App {
                         }
                         ui.add_space(10.0);
                         let net_on = self.net_on;
-                        if bar_chip(
+                        let chip = bar_chip(
                             ui,
                             &lang::tr("Сеть"),
                             Some(if net_on { GREEN } else { DIM }),
                             Sense::click(),
-                        )
-                        .on_hover_text(lang::tr(
-                            "Печать по сети: нажмите, чтобы включить или выключить",
-                        ))
-                        .clicked()
+                            self.gear.as_ref(),
+                        );
+                        if chip
+                            .gear
+                            .as_ref()
+                            .map(|g| g.clicked())
+                            .unwrap_or(false)
+                        {
+                            self.page = Page::Settings;
+                            self.scroll = Some(0.0);
+                        } else if chip
+                            .main
+                            .on_hover_text(lang::tr(
+                                "Печать по сети: нажмите, чтобы включить или выключить",
+                            ))
+                            .clicked()
                         {
                             let want = !net_on;
                             self.toggle_net(want);
@@ -2307,7 +2323,7 @@ impl App {
                                 Phase::Working => ("идёт настройка", GREEN),
                             }
                         };
-                        bar_chip(ui, &lang::tr(label), Some(color), Sense::hover());
+                        bar_chip(ui, &lang::tr(label), Some(color), Sense::hover(), None);
                     });
                 });
                 ui.painter().hline(
@@ -4026,23 +4042,48 @@ impl eframe::App for App {
 // ---------- small pieces ----------
 
 /// One control in the title bar. Every control is drawn here — same width, same
-/// fill, same rounding — so the row reads as one set instead of three widgets
-/// from three different toolkits. The dot is painted, not typed: the default
-/// font has no bullet.
-fn bar_chip(ui: &mut egui::Ui, label: &str, dot: Option<Color32>, sense: Sense) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(118.0, 34.0), sense);
+/// fill, same rounding — so the row reads as one set. The lamp and the wording
+/// are measured together and centred as one group; a chip may carry a cog on its
+/// right edge, which is a second, independent target.
+struct ChipHit {
+    main: egui::Response,
+    gear: Option<egui::Response>,
+}
+
+fn bar_chip(
+    ui: &mut egui::Ui,
+    label: &str,
+    dot: Option<Color32>,
+    sense: Sense,
+    gear: Option<&egui::TextureHandle>,
+) -> ChipHit {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(118.0, 34.0), Sense::hover());
     let font = egui::FontId::proportional(12.0);
     let galley = ui.fonts(|f| f.layout_no_wrap(label.to_string(), font, TEXT));
-    let p = ui.painter();
-    let fill = if resp.hovered() { CARD } else { CARD2 };
+
+    let slot = if gear.is_some() { 30.0 } else { 0.0 };
+    let right = rect.right() - slot;
+    let main_rect = egui::Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom()));
+    let main = ui.interact(main_rect, ui.id().with(("chip", label)), sense);
+
+    let mut gear_hit = None;
+    if gear.is_some() {
+        let g_rect = egui::Rect::from_min_max(egui::pos2(right, rect.top()), rect.max);
+        gear_hit = Some(ui.interact(g_rect, ui.id().with(("cog", label)), Sense::click()));
+    }
+
+    let p = ui.painter().clone();
+    let fill = if main.hovered() || gear_hit.as_ref().map(|g| g.hovered()).unwrap_or(false) {
+        CARD
+    } else {
+        CARD2
+    };
     p.rect_filled(rect, Rounding::same(10.0), fill);
     p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, BORDER));
-    // The lamp and the text are measured together and centred as one group, so
-    // every chip in the row has its wording on the same axis whatever its
-    // length and whether it carries a lamp.
+
     let lamp = if dot.is_some() { 15.0 } else { 0.0 };
     let total = lamp + galley.size().x;
-    let start = rect.center().x - total / 2.0;
+    let start = (rect.left() + right) / 2.0 - total / 2.0;
     if let Some(color) = dot {
         p.circle_filled(egui::pos2(start + 3.5, rect.center().y), 3.5, color);
     }
@@ -4051,7 +4092,32 @@ fn bar_chip(ui: &mut egui::Ui, label: &str, dot: Option<Color32>, sense: Sense) 
         galley,
         TEXT,
     );
-    resp
+
+    if let (Some(tex), Some(hit)) = (gear, gear_hit.as_ref()) {
+        p.line_segment(
+            [
+                egui::pos2(right, rect.top() + 9.0),
+                egui::pos2(right, rect.bottom() - 9.0),
+            ],
+            Stroke::new(1.0_f32, BORDER),
+        );
+        let box_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - 17.0, rect.center().y),
+            Vec2::splat(16.0),
+        );
+        let tint = if hit.hovered() { TEXT } else { MUTED };
+        p.image(
+            tex.id(),
+            box_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            tint,
+        );
+    }
+
+    ChipHit {
+        main,
+        gear: gear_hit,
+    }
 }
 
 /// The test page in the language the window speaks.
@@ -4423,6 +4489,24 @@ fn load_photo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     let size = [small.width() as usize, small.height() as usize];
     Some(ctx.load_texture(
         "printer",
+        egui::ColorImage { size, pixels },
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+fn load_gear(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(crate::bundle::GEAR_PNG).ok()?.to_rgba8();
+    let pixels: Vec<Color32> = img
+        .pixels()
+        .map(|p| {
+            let a = p[3] as u32;
+            let m = |v: u8| ((v as u32 * a) / 255) as u8;
+            Color32::from_rgba_premultiplied(m(p[0]), m(p[1]), m(p[2]), p[3])
+        })
+        .collect();
+    let size = [img.width() as usize, img.height() as usize];
+    Some(ctx.load_texture(
+        "gear",
         egui::ColorImage { size, pixels },
         egui::TextureOptions::LINEAR,
     ))

@@ -9,6 +9,10 @@ use std::path::PathBuf;
 /// the LBP-810 instead of a drawing of it.
 pub static PRINTER_PNG: &[u8] = include_bytes!("../assets/printer.png");
 
+/// A cog for the network chip, drawn once and shipped with the program so the
+/// interface does not depend on a font glyph that may be missing.
+pub static GEAR_PNG: &[u8] = include_bytes!("../assets/gear.png");
+
 /// The same photograph made into a Windows icon (16…256 px) by build.rs: it is
 /// linked into the executable as the program's icon and read back here so the
 /// tray can put the same picture next to the clock.
