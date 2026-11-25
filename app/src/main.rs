@@ -166,6 +166,8 @@ struct App {
     net_on: bool,
     net_port: u16,
     net_manual: String,
+    net_printer_host: String,
+    net_printer_port: String,
     net_stop: Arc<std::sync::atomic::AtomicBool>,
 
     /// When the first-run introduction started; `None` once it is over.
@@ -388,6 +390,10 @@ impl App {
             net_on,
             net_port,
             net_manual: sys::read_setting("net_host").unwrap_or_default(),
+            net_printer_host: sys::read_setting("net_printer_host")
+                .unwrap_or_else(|| "192.168.1.1".into()),
+            net_printer_port: sys::read_setting("net_printer_port")
+                .unwrap_or_else(|| "9100".into()),
             net_stop,
             intro_start: if sys::read_setting("intro_seen").as_deref() == Some("1") {
                 None
@@ -2850,6 +2856,41 @@ impl App {
                 ui.add_space(6.0);
                 if !self.printing() || !short {
                     self.chips(ui);
+                    ui.add_space(6.0);
+                    // Quality belongs here: it is the one thing a person changes
+                    // right before the next sheet, not a general setting.
+                    ui.horizontal(|ui| {
+                        for (mode, title, gain) in [
+                            (capt::Quality::Draft, "Экономно", "меньше тонера"),
+                            (capt::Quality::Text, "Обычное", "резкий текст"),
+                            (capt::Quality::Photo, "Высокое", "мягкие фото"),
+                        ] {
+                            let selected = capt::quality() == mode;
+                            let resp = ui.add(
+                                egui::Button::new(
+                                    RichText::new(format!(
+                                        "{}\n{}",
+                                        lang::tr(title),
+                                        lang::tr(gain)
+                                    ))
+                                    .size(10.5)
+                                    .color(if selected { GREEN } else { MUTED }),
+                                )
+                                .fill(CARD2)
+                                .rounding(Rounding::same(10.0))
+                                .stroke(if selected {
+                                    Stroke::new(1.5_f32, GREEN)
+                                } else {
+                                    Stroke::new(1.0_f32, BORDER)
+                                })
+                                .min_size(Vec2::new(128.0, 44.0)),
+                            );
+                            if resp.clicked() && !selected {
+                                capt::set_quality(mode);
+                                self.note(Level::Info, lang::tr("Режим качества изменён"));
+                            }
+                        }
+                    });
                     if self.inbox.is_empty() {
                         if let Some(line) = self.port_line() {
                             ui.add_space(4.0);
@@ -3506,6 +3547,94 @@ impl App {
                     self.note(Level::Info, lang::tr("Режим качества изменён"));
                 }
             });
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(lang::tr("Подключение")).size(12.0).color(MUTED));
+                let net = matches!(capt::transport(), capt::Transport::Net(..));
+                if ui.selectable_label(!net, "USB").clicked() && net {
+                    sys::write_setting("transport", "usb");
+                }
+                if ui.selectable_label(net, lang::tr("Сеть (роутер)")).clicked() && !net {
+                    sys::write_setting("transport", "net");
+                    if sys::read_setting("net_printer_host").unwrap_or_default().is_empty() {
+                        sys::write_setting("net_printer_host", "192.168.1.1");
+                    }
+                }
+            });
+            if matches!(capt::transport(), capt::Transport::Net(..)) {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(lang::tr("Роутер")).size(11.5).color(MUTED));
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.net_printer_host).desired_width(140.0),
+                    );
+                    if edit.lost_focus() {
+                        sys::write_setting("net_printer_host", &self.net_printer_host);
+                    }
+                    ui.label(RichText::new(lang::tr("порт")).size(11.0).color(DIM));
+                    let pe = ui.add(
+                        egui::TextEdit::singleline(&mut self.net_printer_port).desired_width(56.0),
+                    );
+                    if pe.lost_focus() {
+                        sys::write_setting("net_printer_port", &self.net_printer_port);
+                    }
+                    if ui.button(lang::tr("Проверить")).clicked() {
+                        let ok = capt::Printer::present();
+                        self.note(
+                            if ok { Level::Info } else { Level::Warn },
+                            lang::tr(if ok {
+                                "Принт-сервер отвечает"
+                            } else {
+                                "Принт-сервер не отвечает"
+                            }),
+                        );
+                    }
+                    if ui.button(lang::tr("Найти в сети")).clicked() {
+                        net::start_scan();
+                    }
+                });
+                if net::scan_running() {
+                    ui.label(RichText::new(lang::tr("Ищу принт-серверы…")).size(11.0).color(DIM));
+                } else if let Some(list) = net::scan_results() {
+                    if list.is_empty() {
+                        ui.label(
+                            RichText::new(lang::tr("ничего не нашлось")).size(11.0).color(AMBER),
+                        );
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for host in list {
+                            if ui.button(format!("{host}:9100")).clicked() {
+                                self.net_printer_host = host.clone();
+                                sys::write_setting("net_printer_host", &host);
+                                self.note(Level::Info, lang::tr("Адрес принт-сервера выбран"));
+                            }
+                        }
+                    });
+                }
+                ui.collapsing(lang::tr("Как включить принт-сервер на роутере"), |ui| {
+                    ui.label(
+                        RichText::new(lang::tr(
+                            "Keenetic: «USB-диски и принтеры» → принтер → «Прямое», порт 9100, включите двухсторонний обмен.",
+                        ))
+                        .size(10.5)
+                        .color(DIM),
+                    );
+                    ui.label(
+                        RichText::new(lang::tr(
+                            "Padavan / ASUS: «USB-приложения» → «Принтер» → включить, RAW 9100.",
+                        ))
+                        .size(10.5)
+                        .color(DIM),
+                    );
+                    ui.label(
+                        RichText::new(lang::tr(
+                            "OpenWrt: пакеты kmod-usb-printer и p9100 (или CUPS), порт 9100.",
+                        ))
+                        .size(10.5)
+                        .color(DIM),
+                    );
+                    ui.hyperlink_to(lang::tr("Справка Keenetic"), "https://support.keenetic.com/");
+                });
+            }
             ui.add_space(8.0);
             let printer_here = self.printer_seen() != Some(false);
             ui.horizontal(|ui| {

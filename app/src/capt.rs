@@ -480,13 +480,71 @@ pub fn encode_page(lines: &[Vec<u8>], line_size: usize) -> Vec<u8> {
 // ---------- Device ----------
 
 pub struct Printer {
-    handle: Handle,
+    link: Link,
     pending: Vec<u8>,
 }
 
+/// How the capsule talks to the printer: straight over its USB interface, or
+/// through a router's print server, which only forwards bytes to the same cable.
+enum Link {
+    Usb(Handle),
+    Net(std::net::TcpStream),
+}
+
+/// Where the printer is connected, as the settings say.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Transport {
+    Usb,
+    Net(String, u16),
+}
+
+pub fn transport() -> Transport {
+    if crate::sys::read_setting("transport").as_deref() == Some("net") {
+        let host = crate::sys::read_setting("net_printer_host").unwrap_or_default();
+        let port = crate::sys::read_setting("net_printer_port")
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(9100);
+        Transport::Net(host, port)
+    } else {
+        Transport::Usb
+    }
+}
+
 impl Printer {
-    /// Open the first LBP-810 USB print interface.
+    /// Open the printer: the USB interface, or the router's print server.
     pub fn open() -> Result<Printer, String> {
+        match transport() {
+            Transport::Net(host, port) => Printer::open_net(&host, port),
+            Transport::Usb => Printer::open_usb(),
+        }
+    }
+
+    fn open_net(host: &str, port: u16) -> Result<Printer, String> {
+        use std::net::{SocketAddr, TcpStream};
+        if host.trim().is_empty() {
+            return Err("Не указан адрес роутера с принтером.".into());
+        }
+        let addr: SocketAddr = format!("{}:{}", host.trim(), port)
+            .parse()
+            .map_err(|e| format!("Адрес принтера не читается: {e}"))?;
+        let stream = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(4))
+            .map_err(|e| format!("Нет связи с принт-сервером {}: {e}", addr))?;
+        stream.set_nodelay(true).ok();
+        stream
+            .set_write_timeout(Some(std::time::Duration::from_secs(20)))
+            .ok();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_millis(250)))
+            .ok();
+        let mut printer = Printer {
+            link: Link::Net(stream),
+            pending: Vec::new(),
+        };
+        printer.drain(250);
+        Ok(printer)
+    }
+
+    fn open_usb() -> Result<Printer, String> {
         let paths = usb_print_paths();
         let path = paths
             .iter()
@@ -509,7 +567,7 @@ impl Printer {
             return Err("Принтер найден, но Windows не отдала его программе (занят очередью?).".into());
         }
         let mut printer = Printer {
-            handle,
+            link: Link::Usb(handle),
             pending: Vec::new(),
         };
         printer.drain(250);
@@ -517,10 +575,28 @@ impl Printer {
     }
 
     pub fn present() -> bool {
-        usb_print_paths().iter().any(|p| is_lbp810(p))
+        match transport() {
+            Transport::Net(host, port) => {
+                use std::net::{SocketAddr, TcpStream};
+                let Ok(addr) = format!("{}:{}", host.trim(), port).parse::<SocketAddr>() else {
+                    return false;
+                };
+                TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(600)).is_ok()
+            }
+            Transport::Usb => usb_print_paths().iter().any(|p| is_lbp810(p)),
+        }
     }
 
     fn write(&mut self, data: &[u8]) -> Result<(), String> {
+        let handle = match &mut self.link {
+            Link::Net(stream) => {
+                use std::io::Write;
+                return stream
+                    .write_all(data)
+                    .map_err(|e| format!("Принт-сервер не принял данные: {e}"));
+            }
+            Link::Usb(handle) => *handle,
+        };
         let mut written = 0u32;
         unsafe {
             let event = CreateEventW(std::ptr::null(), 1, 0, std::ptr::null());
@@ -532,7 +608,7 @@ impl Printer {
                 event,
             };
             let ok = WriteFile(
-                self.handle,
+                handle,
                 data.as_ptr(),
                 data.len() as u32,
                 &mut written,
@@ -547,9 +623,9 @@ impl Printer {
             }
             let wait = WaitForSingleObject(event, USB_WRITE_TIMEOUT_MS);
             let mut got = 0u32;
-            GetOverlappedResult(self.handle, &ov, &mut got, 0);
+            GetOverlappedResult(handle, &ov, &mut got, 0);
             if wait != WAIT_OBJECT_0 {
-                CancelIoEx(self.handle, &ov);
+                CancelIoEx(handle, &ov);
                 WaitForSingleObject(event, 2000);
                 CloseHandle(event);
                 return Err("Принтер перестал принимать данные (таймаут USB).".into());
@@ -560,6 +636,31 @@ impl Printer {
     }
 
     fn read_some(&mut self, ms: u32) -> Option<Vec<u8>> {
+        if let Link::Net(stream) = &mut self.link {
+            use std::io::Read;
+            stream
+                .set_read_timeout(Some(std::time::Duration::from_millis(ms as u64)))
+                .ok();
+            let mut buf = vec![0u8; 1024];
+            return match stream.read(&mut buf) {
+                Ok(0) => Some(Vec::new()),
+                Ok(n) => {
+                    buf.truncate(n);
+                    Some(buf)
+                }
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    Some(Vec::new())
+                }
+                Err(_) => None,
+            };
+        }
+        let handle = match self.link {
+            Link::Usb(handle) => handle,
+            Link::Net(_) => return None,
+        };
         let mut buf = vec![0u8; 1024];
         let mut got = 0u32;
         unsafe {
@@ -572,7 +673,7 @@ impl Printer {
                 event,
             };
             let ok = ReadFile(
-                self.handle,
+                handle,
                 buf.as_mut_ptr(),
                 buf.len() as u32,
                 &mut got,
@@ -583,9 +684,9 @@ impl Printer {
                 return None;
             }
             let wait = WaitForSingleObject(event, ms);
-            GetOverlappedResult(self.handle, &ov, &mut got, 0);
+            GetOverlappedResult(handle, &ov, &mut got, 0);
             if wait != WAIT_OBJECT_0 {
-                CancelIoEx(self.handle, &ov);
+                CancelIoEx(handle, &ov);
                 WaitForSingleObject(event, 1000);
                 CloseHandle(event);
                 return Some(Vec::new());
@@ -1034,17 +1135,21 @@ impl Printer {
     }
 
     pub fn close(&mut self) {
-        unsafe {
-            CloseHandle(self.handle);
+        if let Link::Usb(handle) = self.link {
+            unsafe {
+                CloseHandle(handle);
+            }
+            self.link = Link::Usb(INVALID_HANDLE_VALUE);
         }
-        self.handle = INVALID_HANDLE_VALUE;
     }
 }
 
 impl Drop for Printer {
     fn drop(&mut self) {
-        if self.handle != INVALID_HANDLE_VALUE {
-            self.close();
+        if let Link::Usb(handle) = self.link {
+            if handle != INVALID_HANDLE_VALUE {
+                self.close();
+            }
         }
     }
 }
@@ -1300,9 +1405,11 @@ pub enum Quality {
 
 pub fn quality() -> Quality {
     match crate::sys::read_setting("quality").as_deref() {
-        Some("photo") => Quality::Photo,
+        Some("text") => Quality::Text,
         Some("draft") => Quality::Draft,
-        _ => Quality::Text,
+        // A fresh install prints at the high setting: photographs stay smooth
+        // and text is still sharp at 600 dpi.
+        _ => Quality::Photo,
     }
 }
 

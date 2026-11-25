@@ -362,6 +362,91 @@ pub fn relay_for(source: &std::path::Path) -> Option<Peer> {
     target()
 }
 
+/// Ports a router's print server listens on. 9100 is the RAW one used almost
+/// everywhere; 515 is LPD, offered by older firmware.
+const RAW_PORTS: [u16; 2] = [9100, 515];
+
+static SCAN: Mutex<Option<Vec<String>>> = Mutex::new(None);
+static SCAN_RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// Look for print servers on the local network: every address of this /24 is
+/// asked whether the RAW port is open. The router that shares the printer is
+/// usually the first answer.
+pub fn start_scan() {
+    if SCAN_RUNNING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    if let Ok(mut slot) = SCAN.lock() {
+        *slot = None;
+    }
+    std::thread::spawn(|| {
+        let found = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let prefix = local_ip()
+            .and_then(|ip| {
+                let parts: Vec<&str> = ip.split('.').collect();
+                if parts.len() == 4 {
+                    Some(format!("{}.{}.{}.", parts[0], parts[1], parts[2]))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
+        if !prefix.is_empty() {
+            let mut workers = Vec::new();
+            for start in (1..255u16).step_by(32) {
+                let prefix = prefix.clone();
+                let found = found.clone();
+                workers.push(std::thread::spawn(move || {
+                    for last in start..(start + 32).min(255) {
+                        let host = format!("{prefix}{last}");
+                        for port in RAW_PORTS {
+                            let Ok(addr) = format!("{host}:{port}").parse() else {
+                                continue;
+                            };
+                            if std::net::TcpStream::connect_timeout(
+                                &addr,
+                                Duration::from_millis(160),
+                            )
+                            .is_ok()
+                            {
+                                if let Ok(mut list) = found.lock() {
+                                    if !list.contains(&host) {
+                                        list.push(host.clone());
+                                    }
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }));
+            }
+            for worker in workers {
+                let _ = worker.join();
+            }
+        }
+        let mut list = found.lock().map(|g| g.clone()).unwrap_or_default();
+        list.sort_by_key(|h| {
+            h.split('.')
+                .last()
+                .and_then(|n| n.parse::<u16>().ok())
+                .unwrap_or(999)
+        });
+        if let Ok(mut slot) = SCAN.lock() {
+            *slot = Some(list);
+        }
+        SCAN_RUNNING.store(false, Ordering::Relaxed);
+    });
+}
+
+/// `None` while the scan runs, then the list of hosts that answered.
+pub fn scan_results() -> Option<Vec<String>> {
+    SCAN.lock().ok().and_then(|g| g.clone())
+}
+
+pub fn scan_running() -> bool {
+    SCAN_RUNNING.load(Ordering::Relaxed)
+}
+
 /// One request: headers, then an IPP body.
 fn handle(mut stream: TcpStream, port: u16) -> Result<(), std::io::Error> {
     stream.set_read_timeout(Some(Duration::from_secs(20))).ok();

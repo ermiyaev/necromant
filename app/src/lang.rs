@@ -170,6 +170,34 @@ fn en(ru: &str) -> Option<&'static str> {
         "Журнал" => "Journal",
         "Счётчики и обслуживание" => "Counters and upkeep",
         "Качество печати" => "Print quality",
+        "Экономно" => "Economy",
+        "меньше тонера" => "less toner",
+        "Обычное" => "Normal",
+        "резкий текст" => "sharp text",
+        "Высокое" => "High",
+        "мягкие фото" => "smooth photos",
+        "Подключение" => "Connection",
+        "Сеть (роутер)" => "Network (router)",
+        "Роутер" => "Router",
+        "порт" => "port",
+        "Проверить" => "Check",
+        "Найти в сети" => "Find on the network",
+        "Принт-сервер отвечает" => "The print server answers",
+        "Принт-сервер не отвечает" => "The print server does not answer",
+        "Ищу принт-серверы…" => "Looking for print servers…",
+        "ничего не нашлось" => "nothing found",
+        "Адрес принт-сервера выбран" => "The print server address is chosen",
+        "Как включить принт-сервер на роутере" => "How to enable a print server on the router",
+        "Keenetic: «USB-диски и принтеры» → принтер → «Прямое», порт 9100, включите двухсторонний обмен." => {
+            "Keenetic: “USB drives and printers” → the printer → “Direct”, port 9100, allow two-way exchange."
+        }
+        "Padavan / ASUS: «USB-приложения» → «Принтер» → включить, RAW 9100." => {
+            "Padavan / ASUS: “USB applications” → “Printer” → enable, RAW 9100."
+        }
+        "OpenWrt: пакеты kmod-usb-printer и p9100 (или CUPS), порт 9100." => {
+            "OpenWrt: packages kmod-usb-printer and p9100 (or CUPS), port 9100."
+        }
+        "Справка Keenetic" => "Keenetic support",
         "Текст" => "Text",
         "Фото" => "Photo",
         "Черновик" => "Draft",
