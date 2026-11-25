@@ -1286,6 +1286,37 @@ fn turn_clockwise(w: u32, h: u32, src: &[u8]) -> (u32, u32, Vec<u8>) {
     (new_w, new_h, out)
 }
 
+/// How a grey page is turned into dots.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Quality {
+    /// Crisp threshold: text stays sharp, lines stay one dot wide.
+    Text,
+    /// Error diffusion: photographs keep their half-tones instead of turning
+    /// into black blots.
+    Photo,
+    /// Fewer dots for the same page: a lighter, toner-saving draft.
+    Draft,
+}
+
+pub fn quality() -> Quality {
+    match crate::sys::read_setting("quality").as_deref() {
+        Some("photo") => Quality::Photo,
+        Some("draft") => Quality::Draft,
+        _ => Quality::Text,
+    }
+}
+
+pub fn set_quality(q: Quality) {
+    crate::sys::write_setting(
+        "quality",
+        match q {
+            Quality::Text => "text",
+            Quality::Photo => "photo",
+            Quality::Draft => "draft",
+        },
+    );
+}
+
 fn rows_from_gray(w: u32, h: u32, src: &[u8]) -> Vec<Vec<u8>> {
     let window_w = A4_LINE_BYTES as u32 * 8;
     let window_h = A4_ROWS as u32;
@@ -1297,11 +1328,51 @@ fn rows_from_gray(w: u32, h: u32, src: &[u8]) -> Vec<Vec<u8>> {
         let fit = (window_w as f32 / w as f32).min(window_h as f32 / h as f32);
         (0.0, 0.0, if fit < 1.0 { fit } else { 1.0 })
     };
+
+    let quality = quality();
     let mut rows = Vec::with_capacity(window_h as usize);
+
+    if quality == Quality::Photo {
+        // Floyd–Steinberg: the error of one dot is carried to its neighbours, so
+        // a grey area becomes a pattern whose average is that grey.
+        let mut err_cur = vec![0i32; window_w as usize + 2];
+        let mut err_next = vec![0i32; window_w as usize + 2];
+        for y in 0..window_h {
+            let mut row = vec![0u8; A4_LINE_BYTES];
+            let sy = ((y as f32 + oy) / scale).floor();
+            let sy = if sy >= 0.0 && sy < h as f32 { Some(sy as u32) } else { None };
+            for x in 0..window_w {
+                let sx = ((x as f32 + ox) / scale).floor();
+                let value = match (sy, sx >= 0.0 && sx < w as f32) {
+                    (Some(sy), true) => src[(sy * w) as usize + sx as u32 as usize] as i32,
+                    _ => 255,
+                };
+                let pixel = (value + err_cur[x as usize]).clamp(0, 255);
+                let black = pixel < 128;
+                if black {
+                    row[(x / 8) as usize] |= 0x80 >> (x % 8);
+                }
+                let spread = pixel - if black { 0 } else { 255 };
+                let xi = x as usize + 1;
+                err_cur[xi + 1] += spread * 7 / 16;
+                err_next[xi - 1] += spread * 3 / 16;
+                err_next[xi] += spread * 5 / 16;
+                err_next[xi + 1] += spread / 16;
+            }
+            rows.push(row);
+            std::mem::swap(&mut err_cur, &mut err_next);
+            for v in err_next.iter_mut() {
+                *v = 0;
+            }
+        }
+        return rows;
+    }
+
+    // Text keeps the hard threshold; the draft pushes it down, so only really
+    // dark places get a dot and the page costs less toner.
+    let threshold: u8 = if quality == Quality::Draft { 110 } else { 160 };
     for y in 0..window_h {
         let mut row = vec![0u8; A4_LINE_BYTES];
-        // The window starts (ox, oy) dots inside the sheet, so the source dot
-        // for a window dot is the window dot plus that offset.
         let sy = ((y as f32 + oy) / scale).floor();
         if sy >= 0.0 {
             let sy = sy as u32;
@@ -1316,7 +1387,7 @@ fn rows_from_gray(w: u32, h: u32, src: &[u8]) -> Vec<Vec<u8>> {
                     if sx >= w {
                         continue;
                     }
-                    if src[base + sx as usize] < 160 {
+                    if src[base + sx as usize] < threshold {
                         row[(x / 8) as usize] |= 0x80 >> (x % 8);
                     }
                 }

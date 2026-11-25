@@ -3486,6 +3486,27 @@ impl App {
                 );
             }
             ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(lang::tr("Качество печати")).size(12.0).color(MUTED));
+                let mut q = capt::quality();
+                egui::ComboBox::from_id_source("quality")
+                    .selected_text(match q {
+                        capt::Quality::Text => lang::tr("Текст"),
+                        capt::Quality::Photo => lang::tr("Фото"),
+                        capt::Quality::Draft => lang::tr("Черновик"),
+                    })
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut q, capt::Quality::Text, lang::tr("Текст"));
+                        ui.selectable_value(&mut q, capt::Quality::Photo, lang::tr("Фото"));
+                        ui.selectable_value(&mut q, capt::Quality::Draft, lang::tr("Черновик"));
+                    });
+                if q != capt::quality() {
+                    capt::set_quality(q);
+                    self.note(Level::Info, lang::tr("Режим качества изменён"));
+                }
+            });
+            ui.add_space(8.0);
             let printer_here = self.printer_seen() != Some(false);
             ui.horizontal(|ui| {
                 if ui
