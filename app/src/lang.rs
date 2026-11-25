@@ -96,6 +96,13 @@ fn en(ru: &str) -> Option<&'static str> {
         "порт сменился" => "port changed",
         "без бумаги" => "no paper",
         "принтер не виден" => "printer offline",
+        "Всё готово" => "All set",
+        "Не настроено" => "Not set up",
+        "Нужен принтер" => "Printer needed",
+        "Идёт настройка" => "Setting up",
+        "Порт сменился" => "Port changed",
+        "Без бумаги" => "No paper",
+        "Принтер не виден" => "Printer offline",
         "Драйверы уже внутри программы · Canon LBP-810" => {
             "Drivers are bundled with the program · Canon LBP-810"
         }

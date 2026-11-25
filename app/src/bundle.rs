@@ -13,6 +13,9 @@ pub static PRINTER_PNG: &[u8] = include_bytes!("../assets/printer.png");
 /// interface does not depend on a font glyph that may be missing.
 pub static GEAR_PNG: &[u8] = include_bytes!("../assets/gear.png");
 
+/// A wifi antenna for the network chip, drawn in the same weight as the cog.
+pub static WIFI_PNG: &[u8] = include_bytes!("../assets/wifi.png");
+
 /// The same photograph made into a Windows icon (16…256 px) by build.rs: it is
 /// linked into the executable as the program's icon and read back here so the
 /// tray can put the same picture next to the clock.

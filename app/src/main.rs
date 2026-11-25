@@ -178,6 +178,7 @@ struct App {
     renderer: Option<print::Renderer>,
     photo: Option<egui::TextureHandle>,
     gear: Option<egui::TextureHandle>,
+    wifi: Option<egui::TextureHandle>,
     glow: Option<egui::TextureHandle>,
     preview: Option<egui::TextureHandle>,
     preview_dirty: bool,
@@ -373,6 +374,7 @@ impl App {
             net_stop,
             photo: load_photo(&cc.egui_ctx),
             gear: load_gear(&cc.egui_ctx),
+            wifi: load_icon(&cc.egui_ctx, "wifi", crate::bundle::WIFI_PNG),
             glow: Some(load_glow(&cc.egui_ctx)),
             preview: None,
             preview_dirty: true,
@@ -2268,10 +2270,21 @@ impl App {
                     ui.add_space(2.0);
                     ui.label(RichText::new("LBP810").size(13.0).color(GREEN));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // A real button: dark green, so it cannot be mistaken for
+                        // the status lamp next to it.
+                        let button_fill = Color32::from_rgb(0x11, 0x2B, 0x1D);
                         let settings = if self.page == Page::Settings { "На главную" } else { "Настройки" };
-                        if bar_chip(ui, &lang::tr(settings), None, Sense::click(), None)
-                            .main
-                            .clicked()
+                        if bar_chip(
+                            ui,
+                            &lang::tr(settings),
+                            None,
+                            None,
+                            self.gear.as_ref(),
+                            button_fill,
+                            Sense::click(),
+                        )
+                        .main
+                        .clicked()
                         {
                             self.page = if self.page == Page::Settings {
                                 Page::Home
@@ -2281,27 +2294,22 @@ impl App {
                         }
                         ui.add_space(10.0);
                         let net_on = self.net_on;
-                        let chip = bar_chip(
+                        if bar_chip(
                             ui,
                             &lang::tr("Сеть"),
-                            Some(if net_on { GREEN } else { DIM }),
+                            None,
+                            self.wifi
+                                .as_ref()
+                                .map(|t| (t, if net_on { GREEN } else { DIM })),
+                            None,
+                            button_fill,
                             Sense::click(),
-                            self.gear.as_ref(),
-                        );
-                        if chip
-                            .gear
-                            .as_ref()
-                            .map(|g| g.clicked())
-                            .unwrap_or(false)
-                        {
-                            self.page = Page::Settings;
-                            self.scroll = Some(0.0);
-                        } else if chip
-                            .main
-                            .on_hover_text(lang::tr(
-                                "Печать по сети: нажмите, чтобы включить или выключить",
-                            ))
-                            .clicked()
+                        )
+                        .main
+                        .on_hover_text(lang::tr(
+                            "Печать по сети: нажмите, чтобы включить или выключить",
+                        ))
+                        .clicked()
                         {
                             let want = !net_on;
                             self.toggle_net(want);
@@ -2310,20 +2318,20 @@ impl App {
                         let phase = self.phase();
                         let unseen = self.printer_seen() == Some(false);
                         let (label, color) = if self.port_moved().is_some() {
-                            ("порт сменился", AMBER)
+                            ("Порт сменился", AMBER)
                         } else if self.paper_fault && phase == Phase::Ready {
-                            ("без бумаги", AMBER)
+                            ("Без бумаги", AMBER)
                         } else if phase == Phase::Ready && unseen {
-                            ("принтер не виден", AMBER)
+                            ("Принтер не виден", AMBER)
                         } else {
                             match phase {
-                                Phase::Ready => ("всё готово", GREEN),
-                                Phase::NeedsSetup => ("не настроено", AMBER),
-                                Phase::Attention => ("нужен принтер", AMBER),
-                                Phase::Working => ("идёт настройка", GREEN),
+                                Phase::Ready => ("Всё готово", GREEN),
+                                Phase::NeedsSetup => ("Не настроено", AMBER),
+                                Phase::Attention => ("Нужен принтер", AMBER),
+                                Phase::Working => ("Идёт настройка", GREEN),
                             }
                         };
-                        bar_chip(ui, &lang::tr(label), Some(color), Sense::hover(), None);
+                        bar_chip(ui, &lang::tr(label), Some(color), None, None, CARD2, Sense::hover());
                     });
                 });
                 ui.painter().hline(
@@ -4054,46 +4062,67 @@ fn bar_chip(
     ui: &mut egui::Ui,
     label: &str,
     dot: Option<Color32>,
+    left_icon: Option<(&egui::TextureHandle, Color32)>,
+    right_icon: Option<&egui::TextureHandle>,
+    fill: Color32,
     sense: Sense,
-    gear: Option<&egui::TextureHandle>,
 ) -> ChipHit {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(118.0, 34.0), Sense::hover());
     let font = egui::FontId::proportional(12.0);
     let galley = ui.fonts(|f| f.layout_no_wrap(label.to_string(), font, TEXT));
 
-    let slot = if gear.is_some() { 30.0 } else { 0.0 };
+    let slot = if right_icon.is_some() { 28.0 } else { 0.0 };
     let right = rect.right() - slot;
     let main_rect = egui::Rect::from_min_max(rect.min, egui::pos2(right, rect.bottom()));
     let main = ui.interact(main_rect, ui.id().with(("chip", label)), sense);
 
     let mut gear_hit = None;
-    if gear.is_some() {
+    if right_icon.is_some() {
         let g_rect = egui::Rect::from_min_max(egui::pos2(right, rect.top()), rect.max);
         gear_hit = Some(ui.interact(g_rect, ui.id().with(("cog", label)), Sense::click()));
     }
 
     let p = ui.painter().clone();
-    let fill = if main.hovered() || gear_hit.as_ref().map(|g| g.hovered()).unwrap_or(false) {
-        CARD
+    let hovered = main.hovered() || gear_hit.as_ref().map(|g| g.hovered()).unwrap_or(false);
+    let fill = if hovered {
+        lerp_color(fill, Color32::WHITE, 0.05)
     } else {
-        CARD2
+        fill
     };
     p.rect_filled(rect, Rounding::same(10.0), fill);
     p.rect_stroke(rect, Rounding::same(10.0), Stroke::new(1.0_f32, BORDER));
 
-    let lamp = if dot.is_some() { 15.0 } else { 0.0 };
-    let total = lamp + galley.size().x;
+    let left_slot = if left_icon.is_some() {
+        20.0
+    } else if dot.is_some() {
+        15.0
+    } else {
+        0.0
+    };
+    let total = left_slot + galley.size().x;
     let start = (rect.left() + right) / 2.0 - total / 2.0;
-    if let Some(color) = dot {
+
+    if let Some((tex, tint)) = left_icon {
+        let box_rect = egui::Rect::from_center_size(
+            egui::pos2(start + 7.5, rect.center().y),
+            Vec2::splat(15.0),
+        );
+        p.image(
+            tex.id(),
+            box_rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            tint,
+        );
+    } else if let Some(color) = dot {
         p.circle_filled(egui::pos2(start + 3.5, rect.center().y), 3.5, color);
     }
     p.galley(
-        egui::pos2(start + lamp, rect.center().y - galley.size().y / 2.0),
+        egui::pos2(start + left_slot, rect.center().y - galley.size().y / 2.0),
         galley,
         TEXT,
     );
 
-    if let (Some(tex), Some(hit)) = (gear, gear_hit.as_ref()) {
+    if let (Some(tex), Some(hit)) = (right_icon, gear_hit.as_ref()) {
         p.line_segment(
             [
                 egui::pos2(right, rect.top() + 9.0),
@@ -4102,8 +4131,8 @@ fn bar_chip(
             Stroke::new(1.0_f32, BORDER),
         );
         let box_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.right() - 17.0, rect.center().y),
-            Vec2::splat(16.0),
+            egui::pos2(rect.right() - 16.0, rect.center().y),
+            Vec2::splat(15.0),
         );
         let tint = if hit.hovered() { TEXT } else { MUTED };
         p.image(
@@ -4495,7 +4524,13 @@ fn load_photo(ctx: &egui::Context) -> Option<egui::TextureHandle> {
 }
 
 fn load_gear(ctx: &egui::Context) -> Option<egui::TextureHandle> {
-    let img = image::load_from_memory(crate::bundle::GEAR_PNG).ok()?.to_rgba8();
+    load_icon(ctx, "gear", crate::bundle::GEAR_PNG)
+}
+
+/// A white-on-transparent PNG from the assets: tinted when painted, so one file
+/// serves the lit and the dimmed state.
+fn load_icon(ctx: &egui::Context, name: &str, png: &[u8]) -> Option<egui::TextureHandle> {
+    let img = image::load_from_memory(png).ok()?.to_rgba8();
     let pixels: Vec<Color32> = img
         .pixels()
         .map(|p| {
@@ -4506,7 +4541,7 @@ fn load_gear(ctx: &egui::Context) -> Option<egui::TextureHandle> {
         .collect();
     let size = [img.width() as usize, img.height() as usize];
     Some(ctx.load_texture(
-        "gear",
+        name,
         egui::ColorImage { size, pixels },
         egui::TextureOptions::LINEAR,
     ))
