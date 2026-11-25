@@ -3,7 +3,7 @@ package ru.necromant.print
 import android.content.Context
 import android.content.SharedPreferences
 
-/** Where the host computer is and how the window looks. */
+/** Everything the app remembers between runs. */
 object Prefs {
     private const val FILE = "necromant"
     private fun p(c: Context): SharedPreferences = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -21,8 +21,24 @@ object Prefs {
 
     /** 0 — как в системе, 1 — тёмная, 2 — светлая. */
     fun theme(c: Context): Int = p(c).getInt("theme", 0)
-
     fun setTheme(c: Context, mode: Int) {
         p(c).edit().putInt("theme", mode).apply()
+    }
+
+    /** «host» — через компьютер, «direct» — телефон сразу в принтер на роутере. */
+    fun mode(c: Context): String = p(c).getString("mode", "host") ?: "host"
+    fun setMode(c: Context, mode: String) {
+        p(c).edit().putString("mode", mode).apply()
+    }
+
+    /** draft | text | photo */
+    fun quality(c: Context): String = p(c).getString("quality", "photo") ?: "photo"
+    fun setQuality(c: Context, quality: String) {
+        p(c).edit().putString("quality", quality).apply()
+    }
+
+    fun lastResult(c: Context): String = p(c).getString("last_result", "") ?: ""
+    fun setLastResult(c: Context, text: String) {
+        p(c).edit().putString("last_result", text).apply()
     }
 }

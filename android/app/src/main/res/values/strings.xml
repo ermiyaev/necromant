@@ -3,22 +3,40 @@
     <string name="app_name">Necromant</string>
     <string name="vendor">Necromant</string>
     <string name="service_description">Печать на Canon LBP-810 через компьютер с «Некромантом»</string>
-    <string name="status">Служба печати</string>
-    <string name="status_hint">Включите «Necromant» в настройках печати Android — после этого он появится в диалоге печати любого приложения.</string>
+
+    <string name="settings">Настройки</string>
+    <string name="back">Назад</string>
+
+    <string name="status_ready">Готов к печати</string>
+    <string name="status_hint_ready">Служба включена — печатайте из любого приложения</string>
+    <string name="service_not_enabled">Служба печати не включена</string>
+    <string name="service_not_enabled_hint">Без неё «Некромант» не появится в диалоге печати. Включите один раз.</string>
     <string name="open_print_settings">Открыть настройки печати</string>
+
+    <string name="quality">Качество печати</string>
+    <string name="quality_draft">Экономно</string>
+    <string name="quality_text">Текст</string>
+    <string name="quality_photo">Фото</string>
+
+    <string name="pick_and_print">Выбрать файл и напечатать</string>
     <string name="test_page">Пробная страница</string>
+
+    <string name="mode">Режим</string>
+    <string name="mode_host">Через компьютер</string>
+    <string name="mode_host_hint">Телефон → роутер → компьютер с «Некромантом» → принтер</string>
+    <string name="mode_direct">Прямая печать</string>
+    <string name="mode_direct_hint">Телефон → роутер → принтер, компьютер не нужен</string>
+
     <string name="computer">Компьютер</string>
     <string name="host_hint">192.168.1.39</string>
     <string name="port_hint">Порт</string>
     <string name="save">Сохранить</string>
+    <string name="check">Проверить связь</string>
     <string name="scan">Найти в сети</string>
     <string name="theme">Тема</string>
     <string name="theme_system">Как в системе</string>
     <string name="theme_dark">Тёмная</string>
     <string name="theme_light">Светлая</string>
-    <string name="found">Найдено в сети</string>
-    <string name="check">Проверить связь</string>
     <string name="ok">Связь есть</string>
     <string name="fail">Нет связи</string>
-    <string name="hint">Печать: в приложении «Фото» — «Печать», либо «Поделиться» → Necromant. Компьютер с «Некромантом» должен быть включён.</string>
 </resources>

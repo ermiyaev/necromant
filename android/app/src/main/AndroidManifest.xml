@@ -33,6 +33,11 @@
         </intent-filter>
     </activity>
 
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+
         <!-- The system finds this service and puts «Necromant» into every print
              dialog, the same way Samsung and Canon services appear. -->
         <service

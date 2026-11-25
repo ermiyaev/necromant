@@ -332,7 +332,13 @@ impl Status {
         if self.error() {
             parts.push("ошибка контроллера".into());
         }
-        parts.push(if self.online() { "онлайн".into() } else { "офлайн".into() });
+        parts.push(if self.online() {
+            "онлайн".into()
+        } else {
+            // The LBP-810 reports `0x78` in standby and wakes on the first bytes
+            // of a job; calling that "offline" scared people for no reason.
+            "ждёт задания".into()
+        });
         if self.unit_reserved() {
             parts.push("задание занято".into());
         }
