@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Necromant</string>
+    <string name="vendor">Necromant</string>
+    <string name="service_description">Печать на Canon LBP-810 через компьютер с «Некромантом»</string>
+    <string name="host_hint">Адрес компьютера, например 192.168.1.39</string>
+    <string name="port_hint">Порт</string>
+    <string name="save">Сохранить</string>
+    <string name="scan">Найти в сети</string>
+    <string name="theme">Тема</string>
+    <string name="theme_system">Как в системе</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="theme_light">Светлая</string>
+    <string name="status">Служба печати Necromant</string>
+    <string name="hint">Включите службу в настройках печати Android и печатайте из любого приложения. Компьютер с «Некромантом» должен быть включён.</string>
+    <string name="found">Найдено в сети</string>
+    <string name="check">Проверить связь</string>
+    <string name="ok">Связь есть</string>
+    <string name="fail">Нет связи</string>
+</resources>
