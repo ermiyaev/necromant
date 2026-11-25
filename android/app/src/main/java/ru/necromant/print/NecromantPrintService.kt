@@ -50,6 +50,22 @@ class NecromantPrintService : PrintService() {
     /** Printers shown in the dialog: whichever copies of the capsule answer. */
     inner class Session : PrinterDiscoverySession() {
         override fun onStartPrinterDiscovery(priorityList: MutableList<PrinterId>) {
+            // Always show at least one entry, even before anything is found: a
+            // service with no printers is hidden from the dialog, and then the
+            // person cannot even choose it to see why.
+            val saved = Prefs.host(this@NecromantPrintService)
+            val name = if (saved.isBlank()) {
+                "Necromant · укажите адрес в приложении"
+            } else {
+                "Necromant · $saved"
+            }
+            val own = generatePrinterId("ipp://${saved.ifBlank { "указать" }}/ipp/print")
+            addPrinters(
+                listOf(
+                    PrinterInfo.Builder(own, name, PrinterInfo.STATUS_IDLE).build()
+                )
+            )
+
             val found = discovery ?: Discovery(this@NecromantPrintService).also { discovery = it }
             found.start { peer ->
                 val id = generatePrinterId("ipp://${peer.host}:${peer.port}/ipp/print")

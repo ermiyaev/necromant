@@ -1,13 +1,20 @@
 package ru.necromant.print
 
 import android.app.Activity
+import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayOutputStream
 
 /**
  * A small settings window: the theme, the address of the computer, and a scan of
@@ -20,6 +27,7 @@ class MainActivity : Activity() {
         applyTheme()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        handleShared(intent)
 
         val host = findViewById<EditText>(R.id.host)
         val port = findViewById<EditText>(R.id.port)
@@ -85,6 +93,64 @@ class MainActivity : Activity() {
         discovery?.stop()
         discovery = null
         super.onDestroy()
+    }
+
+    /**
+     * «Поделиться → Necromant»: a picture or a PDF from any app. A picture is
+     * wrapped into a one-page A4 PDF here, because the receiver prints PDF.
+     */
+    private fun handleShared(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        val mime = intent.type ?: ""
+        val host = Prefs.host(this)
+        if (host.isBlank()) {
+            toast("Сначала укажите адрес компьютера")
+            return
+        }
+        toast("Отправляю на печать…")
+        Thread {
+            val answer: String = try {
+                val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (raw == null) {
+                    "Файл не читается"
+                } else {
+                    val pdf = if (mime.startsWith("image/")) imageToPdf(raw) else raw
+                    Ipp.send(host, Prefs.port(this), pdf, "Изображение") ?: "Отправлено"
+                }
+            } catch (e: Exception) {
+                e.message ?: "Ошибка"
+            }
+            runOnUiThread { toast(answer) }
+        }.start()
+    }
+
+    private fun imageToPdf(raw: ByteArray): ByteArray {
+        val bitmap = BitmapFactory.decodeByteArray(raw, 0, raw.size)
+            ?: throw IllegalStateException("картинка не читается")
+        val width = 595
+        val height = 842
+        val document = PdfDocument()
+        val page = document.startPage(PdfDocument.PageInfo.Builder(width, height, 1).create())
+        val scale = minOf(
+            width.toFloat() / bitmap.width,
+            height.toFloat() / bitmap.height,
+        )
+        val drawnW = bitmap.width * scale
+        val drawnH = bitmap.height * scale
+        val left = (width - drawnW) / 2f
+        val top = (height - drawnH) / 2f
+        page.canvas.drawBitmap(
+            bitmap,
+            null,
+            RectF(left, top, left + drawnW, top + drawnH),
+            Paint(Paint.FILTER_BITMAP_FLAG),
+        )
+        document.finishPage(page)
+        val out = ByteArrayOutputStream()
+        document.writeTo(out)
+        document.close()
+        return out.toByteArray()
     }
 
     private fun applyTheme() {
