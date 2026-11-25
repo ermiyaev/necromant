@@ -2592,8 +2592,10 @@ impl App {
                                     );
                                 }
                                 for (i, e) in entries.iter().enumerate() {
+                                    let mark = if e.ok { "" } else { "✕ " };
                                     let text = format!(
-                                        "{}\n{} · {} {}",
+                                        "{}{}\n{} · {} {}",
+                                        mark,
                                         e.name,
                                         age_text(e.at),
                                         e.pages,

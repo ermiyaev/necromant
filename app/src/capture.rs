@@ -152,7 +152,10 @@ pub fn print_file(
     let total = match send_pages(&pages, progress, cancel) {
         Ok(total) => total,
         Err(e) => {
-            // The page file itself stays where it was, so nothing is lost.
+            // The page did not reach the printer: keep it in the journal as a
+            // failed job, so the same document can be tried again with one
+            // button instead of being sent from the phone a second time.
+            crate::journal::add(name, source, 0, false, &e);
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }
