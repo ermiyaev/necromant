@@ -172,6 +172,9 @@ struct App {
     net_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Whether the configured network printer answered the last CAPT probe.
     net_seen: Arc<AtomicBool>,
+    /// A finished LAN scan has already been acted on (its single printer taken
+    /// and the network mode switched on); cleared by every new scan.
+    scan_applied: bool,
 
     /// When the first-run introduction started; `None` once it is over.
     intro_start: Option<Instant>,
@@ -413,11 +416,11 @@ impl App {
             net_on,
             net_port,
             net_manual: sys::read_setting("net_host").unwrap_or_default(),
-            net_printer_host: sys::read_setting("net_printer_host")
-                .unwrap_or_else(|| "192.168.1.1".into()),
+            net_printer_host: sys::read_setting("net_printer_host").unwrap_or_default(),
             net_printer_port: sys::read_setting("net_printer_port")
                 .unwrap_or_else(|| "9100".into()),
             net_stop,
+            scan_applied: false,
             net_seen: {
                 let flag = Arc::new(AtomicBool::new(true));
                 let probe = flag.clone();
@@ -771,6 +774,9 @@ impl App {
     /// is not a choice.
     fn port_line(&self) -> Option<String> {
         if let crate::capt::Transport::Net(host, port) = crate::capt::transport() {
+            if host.is_empty() {
+                return Some("Печать по сети: адрес принтера не выбран".into());
+            }
             return Some(match self.printer_seen() {
                 Some(true) => format!("Печать по сети: {host}:{port} — принтер отвечает."),
                 Some(false) => format!("Печать по сети: {host}:{port} — принтер не отвечает."),
@@ -901,6 +907,12 @@ impl App {
         }
         if self.phase() == Phase::Ready && unseen && !self.paper_fault {
             let (title, sub) = match crate::capt::transport() {
+                crate::capt::Transport::Net(host, _) if host.is_empty() => (
+                    "Принтер не выбран".to_string(),
+                    "Печать по сети включена, но адрес принт-сервера пуст. Нажмите «Найти в сети» \
+                     в разделе «Принтер и печать»."
+                        .to_string(),
+                ),
                 crate::capt::Transport::Net(host, port) => (
                     "Принтер не отвечает".to_string(),
                     format!(
@@ -1141,6 +1153,9 @@ impl App {
             }
             if !capt::Printer::present() {
                 let text = match capt::transport() {
+                    capt::Transport::Net(host, _) if host.is_empty() => {
+                        "Адрес принтера не выбран. Нажмите «Найти в сети» в разделе «Принтер и печать».".to_string()
+                    }
                     capt::Transport::Net(host, port) => format!(
                         "Принтер не отвечает по сети {host}:{port}. Проверьте, что он включён, \
                          и что принт-сервер на роутере включён и двусторонний."
@@ -3674,8 +3689,11 @@ impl App {
                 }
                 if ui.selectable_label(net, lang::tr("Сеть (роутер)")).clicked() && !net {
                     sys::write_setting("transport", "net");
+                    // No address of somebody else's network is written here:
+                    // the scan finds the print server and takes its real one.
                     if sys::read_setting("net_printer_host").unwrap_or_default().is_empty() {
-                        sys::write_setting("net_printer_host", "192.168.1.1");
+                        self.scan_applied = false;
+                        net::start_scan();
                     }
                 }
             });
@@ -3708,20 +3726,31 @@ impl App {
                         );
                     }
                     if ui.button(lang::tr("Найти в сети")).clicked() {
+                        self.scan_applied = false;
                         net::start_scan();
                     }
                 });
                 if let crate::capt::Transport::Net(host, port) = crate::capt::transport() {
-                    let (text, good) = match self.printer_seen() {
-                        Some(true) => (format!("Принтер {host}:{port} отвечает"), true),
-                        Some(false) => (format!("Принтер {host}:{port} не отвечает"), false),
-                        None => (format!("Проверяю принтер {host}:{port}…"), false),
-                    };
-                    ui.label(
-                        RichText::new(text)
+                    if host.is_empty() {
+                        ui.label(
+                            RichText::new(lang::tr(
+                                "Адрес принтера не выбран — нажмите «Найти в сети»",
+                            ))
                             .size(11.5)
-                            .color(if good { GREEN } else { AMBER }),
-                    );
+                            .color(AMBER),
+                        );
+                    } else {
+                        let (text, good) = match self.printer_seen() {
+                            Some(true) => (format!("Принтер {host}:{port} отвечает"), true),
+                            Some(false) => (format!("Принтер {host}:{port} не отвечает"), false),
+                            None => (format!("Проверяю принтер {host}:{port}…"), false),
+                        };
+                        ui.label(
+                            RichText::new(text)
+                                .size(11.5)
+                                .color(if good { GREEN } else { AMBER }),
+                        );
+                    }
                 }
                 if net::scan_running() {
                     ui.label(RichText::new(lang::tr("Ищу принт-серверы…")).size(11.0).color(DIM));
@@ -3731,11 +3760,31 @@ impl App {
                             RichText::new(lang::tr("ничего не нашлось")).size(11.0).color(AMBER),
                         );
                     }
+                    // One printer on the LAN is the whole answer: take it and
+                    // turn network mode on, no addresses to type and no way to
+                    // leave USB mode silently in place.
+                    if !self.scan_applied && list.len() == 1 {
+                        self.scan_applied = true;
+                        let host = list[0].clone();
+                        self.net_printer_host = host.clone();
+                        self.net_printer_port = "9100".into();
+                        sys::write_setting("net_printer_host", &host);
+                        sys::write_setting("net_printer_port", "9100");
+                        sys::write_setting("transport", "net");
+                        self.note(
+                            Level::Info,
+                            format!("Найден принтер на {host}:9100 — включена печать по сети"),
+                        );
+                    }
+                    self.scan_applied = true;
                     ui.horizontal_wrapped(|ui| {
                         for host in list {
                             if ui.button(format!("{host}:9100")).clicked() {
                                 self.net_printer_host = host.clone();
+                                self.net_printer_port = "9100".into();
                                 sys::write_setting("net_printer_host", &host);
+                                sys::write_setting("net_printer_port", "9100");
+                                sys::write_setting("transport", "net");
                                 self.note(Level::Info, lang::tr("Адрес принт-сервера выбран"));
                             }
                         }
@@ -3766,6 +3815,11 @@ impl App {
                     ui.hyperlink_to(lang::tr("Справка Keenetic"), "https://support.keenetic.com/");
                 });
             }
+        });
+
+        // Печать и проверка: sheets and test pages live apart from the
+        // connection settings, so one screen is not both at once.
+        section(ui, "sheets", &lang::tr("Печать и проверка"), true, |ui| {
             ui.add_space(8.0);
             let printer_here = self.printer_seen() != Some(false);
             ui.horizontal(|ui| {
@@ -5242,16 +5296,13 @@ fn cropped_photo() -> Option<image::RgbaImage> {
     Some(image::imageops::crop_imm(&full, x0, y0, x1 - x0, y1 - y0).to_image())
 }
 
-/// The same photograph for the title bar, the task bar and Alt+Tab: centred on
-/// a transparent square, at a size Windows asks for (it scales the rest).
+/// The app's mark for the title bar, the task bar and Alt+Tab: the same
+/// artwork as the phone icon, at a size Windows asks for.
 fn window_icon() -> Option<egui::IconData> {
-    let photo = cropped_photo()?;
-    let side = ((photo.width().max(photo.height()) as f32) * 1.04).ceil() as u32;
-    let mut square = image::RgbaImage::from_pixel(side, side, image::Rgba([0, 0, 0, 0]));
-    let ox = ((side - photo.width()) / 2) as i64;
-    let oy = ((side - photo.height()) / 2) as i64;
-    image::imageops::overlay(&mut square, &photo, ox, oy);
-    let small = image::imageops::resize(&square, 64, 64, image::imageops::FilterType::Lanczos3);
+    let full = image::load_from_memory_with_format(bundle::ICON_PNG, image::ImageFormat::Png)
+        .ok()?
+        .to_rgba8();
+    let small = image::imageops::resize(&full, 64, 64, image::imageops::FilterType::Lanczos3);
     Some(egui::IconData {
         rgba: small.into_raw(),
         width: 64,

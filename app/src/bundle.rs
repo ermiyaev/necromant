@@ -5,6 +5,10 @@
 
 use std::path::PathBuf;
 
+/// The app's own mark (the printer with the N), used for the title bar and
+/// task switcher; the same artwork becomes the .exe icon in build.rs.
+pub static ICON_PNG: &[u8] = include_bytes!("../assets/icon.png");
+
 /// A photograph of the machine itself (transparent PNG), so the window shows
 /// the LBP-810 instead of a drawing of it.
 pub static PRINTER_PNG: &[u8] = include_bytes!("../assets/printer.png");

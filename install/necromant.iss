@@ -3,7 +3,7 @@
 ; registers the autostart entry on the installed copy and offers to run it.
 
 #define AppName "Necromant"
-#define AppVersion "0.13.3"
+#define AppVersion "0.13.4"
 #define AppExe "lbp810-capsule.exe"
 
 [Setup]
