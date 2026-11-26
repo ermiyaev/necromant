@@ -64,8 +64,28 @@ object Office {
     /** What the sheet's page setup asks for; the print dialog must follow it. */
     private data class SheetMeta(val landscape: Boolean, val gridLines: Boolean)
 
-    /** Wide sheets used to print sideways, but Excel keeps the file's own page setup. */
-    private fun sheetMeta(activity: Activity, uri: Uri): SheetMeta = SheetMeta(false, false)
+    /** The sheet's own page orientation; the print must not invent one. */
+    private fun sheetMeta(activity: Activity, uri: Uri): SheetMeta {
+        var landscape = false
+        try {
+            activity.contentResolver.openInputStream(uri)?.use { input ->
+                java.util.zip.ZipInputStream(input).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (name.startsWith("xl/worksheets/") && name.endsWith(".xml")) {
+                            val text = zip.readBytes().toString(Charsets.UTF_8)
+                            if (text.contains("orientation=\"landscape\"")) landscape = true
+                        }
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "sheetMeta: ${e.message}")
+        }
+        return SheetMeta(landscape, false)
+    }
 
     /** Convert `uri` into an A4 PDF in the cache folder. Callback comes on the UI thread. */
     fun convert(activity: Activity, uri: Uri, name: String, done: (File?, String?) -> Unit) {

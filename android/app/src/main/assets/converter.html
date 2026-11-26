@@ -373,7 +373,7 @@ function renderSizedSheet(sheet, info) {
   }
 
   var parts = ['<div class="xls" style="position:relative;width:' + total +
-    'px;height:' + totalH + 'px;margin:0 auto">'];
+    'px;height:' + totalH + 'px">'];
   Object.keys(lines).forEach(function (lineKey) {
     var line = lines[lineKey];
     if (line.kind === 'h') {
@@ -448,7 +448,7 @@ function fitToPage() {
     xls.style.zoom = '';
     var height = xls.offsetHeight;
     var fit = height > 0 ? pageHeight / height : 1;
-    xls.style.zoom = Math.min(0.78, fit).toFixed(3);
+    xls.style.zoom = Math.min(0.88, fit).toFixed(3);
   }
   var pages = host.querySelectorAll('.sheet');
   for (var j = 0; j < pages.length; j++) {
