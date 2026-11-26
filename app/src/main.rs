@@ -170,6 +170,8 @@ struct App {
     net_printer_host: String,
     net_printer_port: String,
     net_stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether the configured network printer answered the last CAPT probe.
+    net_seen: Arc<AtomicBool>,
 
     /// When the first-run introduction started; `None` once it is over.
     intro_start: Option<Instant>,
@@ -416,6 +418,16 @@ impl App {
             net_printer_port: sys::read_setting("net_printer_port")
                 .unwrap_or_else(|| "9100".into()),
             net_stop,
+            net_seen: {
+                let flag = Arc::new(AtomicBool::new(true));
+                let probe = flag.clone();
+                std::thread::spawn(move || loop {
+                    let ok = crate::capt::Printer::present();
+                    probe.store(ok, Ordering::Relaxed);
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                });
+                flag
+            },
             intro_start: if sys::read_setting("intro_seen").as_deref() == Some("1") {
                 None
             } else {
@@ -739,6 +751,9 @@ impl App {
     /// True when Windows sees the printer attached right now. None until the
     /// background check has answered, so the window never flashes a warning.
     fn printer_seen(&self) -> Option<bool> {
+        if let crate::capt::Transport::Net(_, _) = crate::capt::transport() {
+            return Some(self.net_seen.load(Ordering::Relaxed));
+        }
         if self.live_rx.is_some() || self.live.error.is_some() {
             return None;
         }
@@ -755,6 +770,13 @@ impl App {
     /// One plain line under the chips: which port the printer is on and that it
     /// is not a choice.
     fn port_line(&self) -> Option<String> {
+        if let crate::capt::Transport::Net(host, port) = crate::capt::transport() {
+            return Some(match self.printer_seen() {
+                Some(true) => format!("Печать по сети: {host}:{port} — принтер отвечает."),
+                Some(false) => format!("Печать по сети: {host}:{port} — принтер не отвечает."),
+                None => format!("Печать по сети: {host}:{port} — проверяю."),
+            });
+        }
         if let Some((old, new)) = self.port_moved() {
             return Some(format!(
                 "Принтер подключён к {new}, а очередь смотрит на {old} — перевяжем одной кнопкой."
@@ -878,10 +900,20 @@ impl App {
             };
         }
         if self.phase() == Phase::Ready && unseen && !self.paper_fault {
-            return (
-                "Всё готово, принтер не виден".into(),
-                "Драйвер и очередь на месте. Вставьте кабель в любой свободный USB-порт — номер порта не важен, он определится сам.".into(),
-            );
+            let (title, sub) = match crate::capt::transport() {
+                crate::capt::Transport::Net(host, port) => (
+                    "Принтер не отвечает".to_string(),
+                    format!(
+                        "Драйвер и очередь на месте, но принтер {host}:{port} не отвечает. \
+                         Проверьте, что он включён и принт-сервер на роутере работает."
+                    ),
+                ),
+                _ => (
+                    "Принтер не виден".to_string(),
+                    "Драйвер и очередь на месте. Вставьте кабель в любой свободный USB-порт — номер порта не важен, он определится сам.".to_string(),
+                ),
+            };
+            return (title, sub);
         }
         if self.paper_fault && self.phase() == Phase::Ready {
             let sub = if unseen {
@@ -1108,8 +1140,14 @@ impl App {
                 return;
             }
             if !capt::Printer::present() {
-                let text = "Принтер сейчас не виден на USB. Вставьте кабель в любой свободный порт и повторите: очередь тут не поможет, капсула печатает мимо неё.";
-                self.print_msg = Some((Level::Bad, text.into()));
+                let text = match capt::transport() {
+                    capt::Transport::Net(host, port) => format!(
+                        "Принтер не отвечает по сети {host}:{port}. Проверьте, что он включён, \
+                         и что принт-сервер на роутере включён и двусторонний."
+                    ),
+                    _ => "Принтер сейчас не виден на USB. Вставьте кабель в любой свободный порт и повторите: очередь тут не поможет, капсула печатает мимо неё.".into(),
+                };
+                self.print_msg = Some((Level::Bad, text.clone()));
                 self.note(Level::Bad, text);
                 return;
             }
@@ -3659,6 +3697,7 @@ impl App {
                     }
                     if ui.button(lang::tr("Проверить")).clicked() {
                         let ok = capt::Printer::present();
+                        self.net_seen.store(ok, Ordering::Relaxed);
                         self.note(
                             if ok { Level::Info } else { Level::Warn },
                             lang::tr(if ok {
@@ -3672,6 +3711,18 @@ impl App {
                         net::start_scan();
                     }
                 });
+                if let crate::capt::Transport::Net(host, port) = crate::capt::transport() {
+                    let (text, good) = match self.printer_seen() {
+                        Some(true) => (format!("Принтер {host}:{port} отвечает"), true),
+                        Some(false) => (format!("Принтер {host}:{port} не отвечает"), false),
+                        None => (format!("Проверяю принтер {host}:{port}…"), false),
+                    };
+                    ui.label(
+                        RichText::new(text)
+                            .size(11.5)
+                            .color(if good { GREEN } else { AMBER }),
+                    );
+                }
                 if net::scan_running() {
                     ui.label(RichText::new(lang::tr("Ищу принт-серверы…")).size(11.0).color(DIM));
                 } else if let Some(list) = net::scan_results() {
