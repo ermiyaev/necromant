@@ -31,6 +31,23 @@
   .sheet table { border-collapse: collapse; width: 100%; table-layout: auto; }
   .sheet td, .sheet th { border: 1px solid #888; padding: 2px 4px; font: 10pt sans-serif; }
 
+  /* The document model reader: structure from the file, layout from CSS. */
+  .doc { font-size: 11pt; }
+  .doc h1 { font-size: 17pt; }
+  .doc h2 { font-size: 15pt; }
+  .doc h3 { font-size: 13pt; }
+  .doc h4, .doc h5, .doc h6 { font-size: 11.5pt; }
+  .doc p { margin: 0 0 0.45em; }
+  .doc table { width: 100%; }
+  .doc td, .doc th { border: 1px solid #777; padding: 2px 4px; vertical-align: top; }
+  .doc th { font-weight: 600; }
+  .doc table.layout td, .doc table.layout th { border: none; padding: 0; }
+  .doc .notes { margin-top: 8mm; border-top: 1px solid #999; padding-top: 2mm; font-size: 9pt; }
+  .doc .note { margin-bottom: 1mm; }
+  .doc ul, .doc ol { margin: 0 0 0.45em 1.1em; padding: 0; }
+  .doc li.manual { list-style: none; }
+  .doc blockquote { margin: 0 0 0.45em 0; padding-left: 3mm; border-left: 2px solid #bbb; }
+
   @media print {
     html, body, .docx-wrapper, .docx-wrapper > section.docx, section.docx, .docx {
       background: #fff !important;
@@ -47,10 +64,20 @@
 <script src="EMFJS.bundle.js"></script>
 <script src="RTFJS.bundle.js"></script>
 <script type="module">
-  // Old binary Word files: a small WASM reader turns them into HTML.
-  import init, { WasmDocument } from './office_oxide.js';
-  const ready = init().then(function () { return WasmDocument; });
-  window.officeOxide = { ready: ready, Document: WasmDocument };
+  // Old binary Word files: two readers, both fully on the phone. AnyDoc keeps
+  // tables, lists and footnotes; the second one keeps font sizes.
+  import { default as anydocInit, toDocument } from './anydoc_wasm.js';
+  let anydocReady = null;
+  window.anydoc = {
+    open: function () {
+      if (!anydocReady) anydocReady = anydocInit();
+      return anydocReady.then(function () { return { toDocument: toDocument }; });
+    }
+  };
+
+  import oxideInit, { WasmDocument } from './office_oxide.js';
+  const oxideReady = oxideInit().then(function () { return WasmDocument; });
+  window.officeOxide = { ready: oxideReady, Document: WasmDocument };
 </script>
 </head>
 <body>
@@ -245,8 +272,223 @@ function convertRtf(b64) {
   }
 }
 
-/* Word 97-2003: the WASM reader gives an HTML fragment of the document. */
+/* Word 97-2003 through AnyDoc: a real table grid, lists and footnotes. */
 function convertDoc(b64) {
+  reset();
+  var bytes = new Uint8Array(b64bytes(b64));
+  var module = window.anydoc;
+  if (!module) {
+    window.__done = 'err:Модуль для .doc не загрузился';
+    return 'started';
+  }
+  module.open().then(function (anydoc) {
+    var model = anydoc.toDocument(bytes, 'doc');
+    renderModel(model);
+    window.__done = 'ok:0';
+  }).catch(function () {
+    // The other reader keeps font sizes, so it is the fallback.
+    convertDocLegacy(b64);
+  });
+  return 'started';
+}
+
+function renderModel(model) {
+  var box = paper('doc');
+  var assets = {};
+  (model.assets || []).forEach(function (asset) { assets[asset.id] = asset; });
+  var numbers = {};
+  (model.notes || []).forEach(function (note, index) { numbers[note.id] = index + 1; });
+
+  function inlines(list) {
+    var frag = document.createDocumentFragment();
+    (list || []).forEach(function (item) { frag.appendChild(inlineEl(item)); });
+    return frag;
+  }
+
+  function styled(text, style) {
+    var node = document.createTextNode(text);
+    if (!style) return node;
+    if (style.code) node = wrap('code', node);
+    if (style.strike) node = wrap('s', node);
+    if (style.italic) node = wrap('i', node);
+    if (style.bold) node = wrap('strong', node);
+    return node;
+  }
+
+  function wrap(tag, child) {
+    var el = document.createElement(tag);
+    el.appendChild(child);
+    return el;
+  }
+
+  function inlineEl(item) {
+    if (!item) return document.createTextNode('');
+    switch (item.kind) {
+      case 'text':
+        return styled(item.text || '', item.style);
+      case 'link':
+        return wrap('span', inlines(item.content));
+      case 'image':
+        return imageEl(item);
+      case 'lineBreak':
+        return document.createElement('br');
+      case 'noteRef': {
+        var sup = document.createElement('sup');
+        sup.textContent = numbers[item.noteId] || '?';
+        return sup;
+      }
+      case 'checkbox': {
+        var box = document.createElement('span');
+        box.textContent = item.checked ? '☑ ' : '☐ ';
+        return box;
+      }
+      case 'math': {
+        var math = document.createElement('code');
+        math.textContent = item.text || '';
+        return math;
+      }
+      default:
+        return document.createTextNode('');
+    }
+  }
+
+  function imageEl(item) {
+    var source = item.source || {};
+    if (source.kind === 'asset' && assets[source.assetId]) {
+      var asset = assets[source.assetId];
+      var img = document.createElement('img');
+      img.src = 'data:' + asset.mediaType + ';base64,' + bytesToBase64(asset.data);
+      img.alt = item.alt || '';
+      return img;
+    }
+    if (source.kind === 'external' && source.url) {
+      var ext = document.createElement('img');
+      ext.src = source.url;
+      ext.alt = item.alt || '';
+      return ext;
+    }
+    var text = document.createElement('span');
+    text.textContent = '[' + (item.alt || 'картинка') + ']';
+    return text;
+  }
+
+  function blockEl(block) {
+    switch (block.kind) {
+      case 'heading': {
+        var level = Math.min(Math.max(block.level || 1, 1), 6);
+        var heading = document.createElement('h' + level);
+        heading.appendChild(inlines(block.content));
+        return heading;
+      }
+      case 'paragraph': {
+        var p = document.createElement('p');
+        p.appendChild(inlines(block.content));
+        return p;
+      }
+      case 'blockQuote': {
+        var quote = document.createElement('blockquote');
+        (block.blocks || []).forEach(function (b) { quote.appendChild(blockEl(b)); });
+        return quote;
+      }
+      case 'codeBlock': {
+        var pre = document.createElement('pre');
+        pre.textContent = block.text || '';
+        return pre;
+      }
+      case 'rule':
+        return document.createElement('hr');
+      case 'math': {
+        var math = document.createElement('div');
+        math.textContent = block.text || '';
+        return math;
+      }
+      case 'list':
+        return listEl(block.list);
+      case 'table':
+        return tableEl(block.table);
+      default:
+        return document.createElement('p');
+    }
+  }
+
+  function listEl(list) {
+    if (!list) return document.createElement('div');
+    var bullet = list.marker === 'bullet';
+    var el = document.createElement(bullet ? 'ul' : 'ol');
+    if (!bullet) {
+      var type = { lowerAlpha: 'a', upperAlpha: 'A', lowerRoman: 'i', upperRoman: 'I' }[list.marker];
+      if (type) el.setAttribute('type', type);
+      if (list.start && list.start > 1) el.setAttribute('start', String(list.start));
+    }
+    (list.items || []).forEach(function (item) {
+      var li = document.createElement('li');
+      var blocks = item.blocks || [];
+      if (item.markerLabel) {
+        // Composite number text ("2.1.") replaces the list marker; keep it on
+        // the same line as the item's first paragraph.
+        li.className = 'manual';
+        var label = document.createElement('span');
+        label.textContent = item.markerLabel + ' ';
+        li.appendChild(label);
+        if (blocks.length && blocks[0].kind === 'paragraph') {
+          li.appendChild(inlines(blocks[0].content));
+          blocks = blocks.slice(1);
+        }
+      }
+      blocks.forEach(function (b) { li.appendChild(blockEl(b)); });
+      el.appendChild(li);
+    });
+    return el;
+  }
+
+  function tableEl(table) {
+    var el = document.createElement('table');
+    if (table.kind === 'layout') el.className = 'layout';
+    var header = table.headerRows || 0;
+    (table.grid || []).forEach(function (row, rowIndex) {
+      var tr = document.createElement('tr');
+      (row || []).forEach(function (slot) {
+        if (!slot || slot.kind !== 'origin' || !slot.cell) return;
+        var cell = document.createElement(rowIndex < header ? 'th' : 'td');
+        if (slot.cell.colSpan > 1) cell.colSpan = slot.cell.colSpan;
+        if (slot.cell.rowSpan > 1) cell.rowSpan = slot.cell.rowSpan;
+        (slot.cell.blocks || []).forEach(function (b) { cell.appendChild(blockEl(b)); });
+        tr.appendChild(cell);
+      });
+      el.appendChild(tr);
+    });
+    return el;
+  }
+
+  (model.blocks || []).forEach(function (block) { box.appendChild(blockEl(block)); });
+
+  if ((model.notes || []).length) {
+    var notes = document.createElement('div');
+    notes.className = 'notes';
+    model.notes.forEach(function (note, index) {
+      var line = document.createElement('div');
+      line.className = 'note';
+      var number = document.createElement('sup');
+      number.textContent = (index + 1) + ' ';
+      line.appendChild(number);
+      (note.blocks || []).forEach(function (b) { line.appendChild(blockEl(b)); });
+      notes.appendChild(line);
+    });
+    box.appendChild(notes);
+  }
+}
+
+function bytesToBase64(bytes) {
+  var text = '';
+  var chunk = 0x8000;
+  for (var i = 0; i < bytes.length; i += chunk) {
+    text += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(text);
+}
+
+/* The same file read by office-oxide: fewer tables, but it keeps sizes. */
+function convertDocLegacy(b64) {
   reset();
   var oxide = window.officeOxide;
   if (!oxide) {
