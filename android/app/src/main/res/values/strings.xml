@@ -52,6 +52,21 @@
     <string name="pick_photo">Фото</string>
     <string name="pick_file_hint">PDF и документы</string>
     <string name="pick_photo_hint">Из галереи</string>
+
+    <string name="collage_title">Коллаж</string>
+    <string name="collage_hint">Сетка или свободно · галерея или PDF</string>
+    <string name="collage_grid">Сетка</string>
+    <string name="collage_free">Свободно</string>
+    <string name="collage_add">Добавить фото</string>
+    <string name="collage_gallery">В галерею</string>
+    <string name="collage_pdf">PDF</string>
+    <string name="collage_empty">Добавьте фотографии</string>
+    <string name="collage_gesture">Тяните фото · щипок — размер и поворот · долгое нажатие — убрать</string>
+    <string name="collage_saved">Сохранено в галерею</string>
+    <string name="collage_saved_pdf">PDF сохранён</string>
+    <string name="collage_save_failed">Не удалось сохранить</string>
+    <string name="collage_loading">Загружаю фотографии…</string>
+    <string name="collage_saving">Сохраняю…</string>
     <string name="how_it_works">Как это работает</string>
     <string name="how_step_1">1. Служба печати включается один раз в настройках Android.</string>
     <string name="how_step_2">2. Дальше печать доступна из любого приложения: «Поделиться» или «Печать».</string>

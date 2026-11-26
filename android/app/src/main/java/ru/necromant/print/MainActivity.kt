@@ -53,6 +53,10 @@ class MainActivity : Activity() {
             startActivity(Intent(this, HelpActivity::class.java))
         }
 
+        findViewById<android.view.View>(R.id.pickCollage).setOnClickListener {
+            startActivity(Intent(this, CollageActivity::class.java))
+        }
+
         tapPrinterForSkull()
 
         val quality = findViewById<RadioGroup>(R.id.qualityGroup)
