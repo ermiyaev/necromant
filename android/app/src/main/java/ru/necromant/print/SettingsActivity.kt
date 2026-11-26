@@ -179,9 +179,10 @@ class SettingsActivity : Activity() {
             d.start { peer ->
                 runOnUiThread {
                     val row = TextView(this).apply {
-                        text = "${peer.name} · ${peer.host}:${peer.port}\nНажмите, чтобы выбрать"
+                        val state = if (peer.printer) "с принтером" else "без принтера"
+                        text = "${peer.name} · ${peer.host}:${peer.port} · $state\nНажмите, чтобы выбрать"
                         textSize = 13f
-                        setTextColor(0xFF57D08D.toInt())
+                        setTextColor(if (peer.printer) 0xFF57D08D.toInt() else 0xFFC8B26A.toInt())
                         setPadding(0, dp(8), 0, dp(8))
                         isClickable = true
                         setOnClickListener {

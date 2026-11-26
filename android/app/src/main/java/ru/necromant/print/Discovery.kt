@@ -11,7 +11,13 @@ import java.util.concurrent.CopyOnWriteArrayList
  * need to know any address in advance.
  */
 class Discovery(context: Context) {
-    data class Found(val host: String, val port: Int, val name: String)
+    data class Found(
+        val host: String,
+        val port: Int,
+        val name: String,
+        /** The capsule has the printer on its cable and can print for the phone. */
+        val printer: Boolean = false,
+    )
 
     private val nsd = context.applicationContext
         .getSystemService(Context.NSD_SERVICE) as NsdManager
@@ -45,7 +51,8 @@ class Discovery(context: Context) {
                             if (type != "Necromant") return
                             val host = si.host?.hostAddress ?: return
                             val name = attrs["name"]?.toString(Charsets.UTF_8) ?: "Necromant"
-                            val found = Found(host, si.port, name)
+                            val printer = attrs["printer"]?.toString(Charsets.UTF_8) == "1"
+                            val found = Found(host, si.port, name, printer)
                             if (seen.none { it.host == found.host && it.port == found.port }) {
                                 seen.add(found)
                                 onFound(found)
