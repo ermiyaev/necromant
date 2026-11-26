@@ -68,6 +68,7 @@
 
     <string name="scan_title">Сканер</string>
     <string name="scan_hint">Камера · пакет страниц · галерея</string>
+    <string name="scan_camera">Камера</string>
     <string name="scan_flash_off">Без вспышки</string>
     <string name="scan_flash">Вспышка</string>
     <string name="scan_torch">Подсветка</string>

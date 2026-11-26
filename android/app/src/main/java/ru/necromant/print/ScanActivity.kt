@@ -23,9 +23,11 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
+import android.view.Gravity
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -69,6 +71,8 @@ class ScanActivity : Activity() {
     private var flashMode = 0
     private var flashAvailable = false
     private var focusMode: Int? = null
+    private var backIds: List<String> = emptyList()
+    private var requestedId: String? = null
     private var taking = false
     private var background: HandlerThread? = null
     private var handler: Handler? = null
@@ -98,7 +102,8 @@ class ScanActivity : Activity() {
         finishButton.setOnClickListener {
             if (pages.isNotEmpty()) showCrop(0)
         }
-        flashButton.setOnClickListener { cycleFlash() }
+        findViewById<TextView>(R.id.flashMode).setOnClickListener { cycleFlash() }
+        findViewById<TextView>(R.id.cameraSwitch).setOnClickListener { cycleCamera() }
         findViewById<TextView>(R.id.cropBack).setOnClickListener { showCamera() }
         findViewById<TextView>(R.id.deletePage).setOnClickListener { deletePage() }
         findViewById<TextView>(R.id.prevPage).setOnClickListener {
@@ -183,10 +188,12 @@ class ScanActivity : Activity() {
             } catch (e: Exception) {
                 false
             }
+            backIds = ids.filter { isBack(it) }
             // Camera "0" is the primary back camera by Android convention. Picking
             // the first back-facing id can land on an ultra-wide or a depth
             // camera on phones with several rear lenses.
-            val id = ids.firstOrNull { it == "0" && isBack(it) }
+            val id = requestedId?.takeIf { backIds.contains(it) }
+                ?: ids.firstOrNull { it == "0" && isBack(it) }
                 ?: ids.firstOrNull { candidate ->
                     isBack(candidate) && try {
                         val caps = cameraManager.getCameraCharacteristics(candidate)
@@ -208,6 +215,13 @@ class ScanActivity : Activity() {
             val traits = cameraManager.getCameraCharacteristics(id)
             sensorOrientation = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             flashAvailable = traits.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            val focal = traits.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.firstOrNull()
+            findViewById<TextView>(R.id.cameraSwitch).text = if (focal != null) {
+                "Камера $id · " + String.format(java.util.Locale.US, "%.1f", focal) + " мм"
+            } else {
+                "Камера $id"
+            }
             val map = traits.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 ?: return
             val preview = choosePreview(
@@ -384,6 +398,41 @@ class ScanActivity : Activity() {
         val quarter = relative == 90 || relative == 270
         val shownW = if (quarter) size.height else size.width
         val shownH = if (quarter) size.width else size.height
+
+        // The TextureView must have the shape of the picture it shows; a
+        // full-screen view would squeeze a 4:3 preview into a 20:9 screen.
+        val parent = preview.parent as? View
+        if (parent != null && parent.width > 0 && parent.height > 0) {
+            val aspect = shownW.toFloat() / shownH
+            var w = parent.width
+            var h = (w / aspect).toInt()
+            if (h > parent.height) {
+                h = parent.height
+                w = (h * aspect).toInt()
+            }
+            val lp = preview.layoutParams as? FrameLayout.LayoutParams
+            if (lp != null && (lp.width != w || lp.height != h)) {
+                lp.width = w
+                lp.height = h
+                lp.gravity = Gravity.CENTER
+                preview.layoutParams = lp
+                preview.post { configureTransform(w, h) }
+                return
+            }
+            transform(w, h, size, relative, shownW, shownH)
+            return
+        }
+        transform(viewWidth, viewHeight, size, relative, shownW, shownH)
+    }
+
+    private fun transform(
+        viewWidth: Int,
+        viewHeight: Int,
+        size: Size,
+        relative: Int,
+        shownW: Int,
+        shownH: Int,
+    ) {
         val scale = max(
             viewWidth.toFloat() / shownW,
             viewHeight.toFloat() / shownH,
@@ -394,8 +443,6 @@ class ScanActivity : Activity() {
         val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
         val bufferRect = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
         bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
-        // Undo the TextureView's stretch, then turn the frame upright and scale
-        // it uniformly: a 4:3 stream is cropped, never squeezed into the screen.
         matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
         matrix.postRotate(relative.toFloat(), cx, cy)
         matrix.postScale(scale, scale, cx, cy)
@@ -418,6 +465,22 @@ class ScanActivity : Activity() {
         reader?.close()
         reader = null
         taking = false
+    }
+
+    /** Switch between the rear lenses and show which one is open. */
+    private fun cycleCamera() {
+        if (backIds.size <= 1) {
+            toast("Другая камера не найдена")
+            return
+        }
+        val current = backIds.indexOf(cameraId)
+        requestedId = backIds[(current + 1) % backIds.size]
+        closeCamera()
+        preview.post {
+            if (preview.isAvailable && cameraPane.visibility == View.VISIBLE) {
+                openCamera(preview.width, preview.height)
+            }
+        }
     }
 
     private fun cycleFlash() {
