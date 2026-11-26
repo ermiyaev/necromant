@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Toast
@@ -48,7 +49,7 @@ class SettingsActivity : Activity() {
 
         val host = findViewById<EditText>(R.id.host)
         val port = findViewById<EditText>(R.id.port)
-        val foundList = findViewById<TextView>(R.id.foundList)
+        val foundList = findViewById<LinearLayout>(R.id.foundList)
         host.setText(Prefs.host(this))
         port.setText(Prefs.port(this).toString())
 
@@ -133,19 +134,27 @@ class SettingsActivity : Activity() {
         }
 
         findViewById<Button>(R.id.scan).setOnClickListener {
-            foundList.text = "…"
+            foundList.removeAllViews()
             val d = Discovery(this)
             discovery?.stop()
             discovery = d
-            val lines = mutableListOf<String>()
             d.start { peer ->
                 runOnUiThread {
-                    lines.add("${peer.name} · ${peer.host}:${peer.port}")
-                    foundList.text = lines.joinToString("\n")
-                    host.setText(peer.host)
-                    port.setText(peer.port.toString())
-                    Prefs.setHost(this, peer.host)
-                    Prefs.setPort(this, peer.port)
+                    val row = TextView(this).apply {
+                        text = "${peer.name} · ${peer.host}:${peer.port}\nНажмите, чтобы выбрать"
+                        textSize = 13f
+                        setTextColor(0xFF57D08D.toInt())
+                        setPadding(0, dp(8), 0, dp(8))
+                        isClickable = true
+                        setOnClickListener {
+                            host.setText(peer.host)
+                            port.setText(peer.port.toString())
+                            Prefs.setHost(this@SettingsActivity, peer.host)
+                            Prefs.setPort(this@SettingsActivity, peer.port)
+                            toast(getString(R.string.ok))
+                        }
+                    }
+                    foundList.addView(row)
                 }
             }
         }
@@ -217,4 +226,6 @@ class SettingsActivity : Activity() {
     private fun toast(text: String) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

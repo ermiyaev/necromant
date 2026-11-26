@@ -90,8 +90,8 @@ class PrintActivity : Activity() {
     private val documentMode: Boolean
         get() = items.isNotEmpty() && (items[current].isPdf || items[current].isOffice)
 
-    /** Photos only: those can become one page. */
-    private fun canCollage(): Boolean = items.isNotEmpty() && items.all { it.isImage }
+    /** Two or more photos can become one page. */
+    private fun canCollage(): Boolean = items.size > 1 && items.all { it.isImage }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
