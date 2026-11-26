@@ -96,7 +96,16 @@ class ScanCropView @JvmOverloads constructor(
     }
 
     private fun filterOf(mode: Int): ColorMatrixColorFilter? = when (mode) {
-        1 -> ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+        1 -> ColorMatrixColorFilter(
+            ColorMatrix(
+                floatArrayOf(
+                    0.404f, 0.792f, 0.154f, 0f, -30f,
+                    0.404f, 0.792f, 0.154f, 0f, -30f,
+                    0.404f, 0.792f, 0.154f, 0f, -30f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
         2 -> ColorMatrixColorFilter(
             ColorMatrix(
                 floatArrayOf(
@@ -368,36 +377,59 @@ class ScanCropView @JvmOverloads constructor(
         val canvas = Canvas(out)
         canvas.drawColor(Color.WHITE)
         canvas.drawBitmap(b, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-        if (filter == 1) desaturate(out)
-        if (filter == 2) threshold(out)
+        if (filter != 0) clean(out, filter == 2)
         return out
     }
 
-    private fun desaturate(bitmap: Bitmap) {
-        val canvas = Canvas(bitmap)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
-        canvas.drawBitmap(bitmap, 0f, 0f, p)
-    }
-
-    /** A scan is mostly paper and ink: push the middle away, keep the edges. */
-    private fun threshold(bitmap: Bitmap) {
+    /**
+     * The paper is made white and the ink dark, whatever the lighting was:
+     * the local background is estimated and divided out, then the levels are
+     * stretched. «Текст» also cuts the result into pure black and white.
+     */
+    private fun clean(bitmap: Bitmap, hard: Boolean) {
         val w = bitmap.width
         val h = bitmap.height
+        if (w < 2 || h < 2) return
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        for (i in pixels.indices) {
+        val gray = IntArray(w * h)
+        for (i in gray.indices) {
             val c = pixels[i]
-            val v = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c))
-            val out = when {
-                v > 190f -> 255
-                v < 105f -> 0
-                else -> {
-                    val t = (v - 105f) / 85f
-                    (255f * t * t * (3f - 2f * t)).roundToInt().coerceIn(0, 255)
-                }
+            gray[i] = (299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000
+        }
+        // Integral image: one subtraction gives the mean of any local window,
+        // which is the paper brightness under that part of the page.
+        val stride = w + 1
+        val integral = IntArray(stride * (h + 1))
+        for (y in 0 until h) {
+            var row = 0
+            for (x in 0 until w) {
+                row += gray[y * w + x]
+                integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + row
             }
-            pixels[i] = Color.rgb(out, out, out)
+        }
+        val radius = (min(w, h) / 32).coerceAtLeast(8)
+        for (y in 0 until h) {
+            val y0 = (y - radius).coerceAtLeast(0)
+            val y1 = (y + radius).coerceAtMost(h - 1)
+            for (x in 0 until w) {
+                val x0 = (x - radius).coerceAtLeast(0)
+                val x1 = (x + radius).coerceAtMost(w - 1)
+                val sum = integral[(y1 + 1) * stride + x1 + 1] -
+                    integral[y0 * stride + x1 + 1] -
+                    integral[(y1 + 1) * stride + x0] +
+                    integral[y0 * stride + x0]
+                val area = (x1 - x0 + 1) * (y1 - y0 + 1)
+                val background = (sum / area).coerceAtLeast(1)
+                val lifted = (gray[y * w + x] * 220 / background).coerceIn(0, 255)
+                var v = when {
+                    lifted >= 215 -> 255
+                    lifted <= 60 -> 0
+                    else -> (lifted - 60) * 255 / (215 - 60)
+                }
+                if (hard) v = if (v > 150) 255 else 0
+                pixels[y * w + x] = Color.rgb(v, v, v)
+            }
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
     }

@@ -77,8 +77,8 @@
     <string name="scan_page">Стр. %1$d / %2$d</string>
     <string name="scan_delete">Удалить</string>
     <string name="scan_color">Цвет</string>
-    <string name="scan_gray">Серый</string>
-    <string name="scan_bw">Ч/Б</string>
+    <string name="scan_gray">Документ</string>
+    <string name="scan_bw">Текст</string>
     <string name="scan_next">Далее</string>
     <string name="scan_camera_denied">Нужен доступ к камере</string>
     <string name="scan_camera_failed">Камера не открылась</string>

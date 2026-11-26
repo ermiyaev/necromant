@@ -607,7 +607,8 @@ class ScanActivity : Activity() {
             putExtra("mime", "image/jpeg")
         }
         startActivity(intent)
-        finish()
+        // Stay in the scanner: «Назад» on the print screen returns here, so the
+        // frame and the filter can still be changed.
     }
 
     private fun setFilter(mode: Int) {
