@@ -99,7 +99,7 @@
     <string name="test_page">Пробная страница</string>
     <string name="printer_model">Canon LBP-810 · 600 dpi</string>
     <string name="last_print">Последняя печать</string>
-    <string name="pick_file_hint_long">PDF, документы, картинки</string>
+    <string name="pick_file_hint_long">PDF · DOCX · XLSX · фото</string>
 
     <string name="mode">Режим</string>
     <string name="mode_host">Через компьютер</string>

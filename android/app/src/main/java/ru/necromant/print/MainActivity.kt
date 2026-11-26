@@ -77,7 +77,14 @@ class MainActivity : Activity() {
                         "application/msword",
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         "application/vnd.ms-excel",
+                        "application/vnd.oasis.opendocument.spreadsheet",
                         "application/rtf",
+                        "text/rtf",
+                        "text/csv",
+                        "text/tab-separated-values",
+                        "text/plain",
+                        "text/markdown",
+                        "text/html",
                     ),
                 )
             }

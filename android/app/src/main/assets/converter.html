@@ -8,11 +8,29 @@
   .docx-wrapper { padding: 0 !important; background: #fff !important; }
   .docx-wrapper > section.docx { box-shadow: none !important; margin: 0 !important; background: #fff !important; }
   section.docx, .docx { background: #fff !important; }
-  .sheet { page-break-after: always; break-after: page; }
+
+  /* Everything that is built here rather than by the document itself. */
+  .paper { padding: 12mm 10mm; box-sizing: border-box; }
+  .paper img { max-width: 100%; height: auto; }
+  .paper table { max-width: 100%; }
+  .paper:not(.raw) table { border-collapse: collapse; }
+  .paper:not(.raw) td, .paper:not(.raw) th {
+    border: 1px solid #888; padding: 2px 4px; vertical-align: top;
+  }
+  .paper h1, .paper h2, .paper h3, .paper h4 { margin: 0.6em 0 0.3em; line-height: 1.2; }
+  .paper p { margin: 0 0 0.6em; }
+  .paper .plain { white-space: pre-wrap; word-wrap: break-word; font: 11pt/1.45 sans-serif; }
+  .paper pre { white-space: pre-wrap; word-wrap: break-word; font: 9.5pt/1.35 monospace; }
+  .paper code { font-family: monospace; }
+  .paper blockquote { margin: 0 0 0.6em 0; padding-left: 3mm; border-left: 2px solid #bbb; }
+  .paper ul, .paper ol { margin: 0 0 0.6em 1.2em; padding: 0; }
+
+  .sheet { padding: 12mm 10mm; box-sizing: border-box; page-break-after: always; break-after: page; }
   .sheet:last-child { page-break-after: auto; break-after: auto; }
   .sheet h3 { font: 600 12pt sans-serif; margin: 0 0 4mm 0; }
   .sheet table { border-collapse: collapse; width: 100%; table-layout: auto; }
   .sheet td, .sheet th { border: 1px solid #888; padding: 2px 4px; font: 10pt sans-serif; }
+
   @media print {
     html, body, .docx-wrapper, .docx-wrapper > section.docx, section.docx, .docx {
       background: #fff !important;
@@ -24,24 +42,83 @@
 <script src="jszip.min.js"></script>
 <script src="docx-preview.min.js"></script>
 <script src="xlsx.full.min.js"></script>
+<script src="marked.min.js"></script>
+<script src="WMFJS.bundle.js"></script>
+<script src="EMFJS.bundle.js"></script>
+<script src="RTFJS.bundle.js"></script>
+<script type="module">
+  // Old binary Word files: a small WASM reader turns them into HTML.
+  import init, { WasmDocument } from './office_oxide.js';
+  const ready = init().then(function () { return WasmDocument; });
+  window.officeOxide = { ready: ready, Document: WasmDocument };
+</script>
 </head>
 <body>
 <div id="doc"></div>
 <script>
 window.__done = null;
 
+var host = document.getElementById('doc');
+
 function b64bytes(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes.buffer;
+  var bin = atob(b64);
+  var bytes = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function reset() {
+  window.__done = null;
+  host.innerHTML = '';
+  host.className = '';
+}
+
+function paper(extra) {
+  var box = document.createElement('div');
+  box.className = 'paper' + (extra ? ' ' + extra : '');
+  host.appendChild(box);
+  return box;
+}
+
+/* UTF-8 first; Windows-1251 is what old Russian files use. */
+function decodeText(bytes) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch (e) {
+    try {
+      return new TextDecoder('windows-1251').decode(bytes);
+    } catch (e2) {
+      return new TextDecoder('iso-8859-1').decode(bytes);
+    }
+  }
+}
+
+/* Keep the page, drop anything active. */
+function sanitize(html) {
+  var parsed = new DOMParser().parseFromString(html, 'text/html');
+  parsed.querySelectorAll('script,iframe,object,embed,link,meta,base,form').forEach(function (n) {
+    n.remove();
+  });
+  parsed.querySelectorAll('*').forEach(function (n) {
+    for (var i = n.attributes.length - 1; i >= 0; i--) {
+      var a = n.attributes[i];
+      var name = a.name.toLowerCase();
+      if (name.indexOf('on') === 0) n.removeAttribute(a.name);
+      else if ((name === 'href' || name === 'src' || name === 'xlink:href') &&
+               /^\s*(javascript|vbscript):/i.test(a.value)) n.removeAttribute(a.name);
+    }
+  });
+  var frag = document.createDocumentFragment();
+  for (var i = 0; i < parsed.body.childNodes.length; i++) {
+    frag.appendChild(document.importNode(parsed.body.childNodes[i], true));
+  }
+  return frag;
 }
 
 function convertBase64(b64) {
-  window.__done = null;
+  reset();
   try {
-    const buffer = b64bytes(b64);
-    docx.renderAsync(buffer, document.getElementById('doc'), null, {
+    docx.renderAsync(b64bytes(b64), host, null, {
       breakPages: true,
       inWrapper: true,
       ignoreWidth: true,
@@ -63,32 +140,136 @@ function convertBase64(b64) {
   }
 }
 
-function convertXlsx(b64) {
-  window.__done = null;
+function convertSheet(b64, kind) {
+  reset();
   try {
-    const buffer = b64bytes(b64);
-    const book = XLSX.read(buffer, { type: 'array' });
-    const host = document.getElementById('doc');
-    host.innerHTML = '';
+    var book;
+    if (kind === 'csv' || kind === 'tsv') {
+      var text = decodeText(b64bytes(b64));
+      var sep = kind === 'tsv' ? '\t' : guessSeparator(text);
+      book = XLSX.read(text, { type: 'string', FS: sep });
+    } else {
+      book = XLSX.read(b64bytes(b64), { type: 'array' });
+    }
+    var titled = kind !== 'csv' && kind !== 'tsv';
+    var made = 0;
+    var lastError = null;
     book.SheetNames.forEach(function (name) {
-      const sheet = book.Sheets[name];
-      const box = document.createElement('div');
-      box.className = 'sheet';
-      const title = document.createElement('h3');
-      title.textContent = name;
-      box.appendChild(title);
-      const table = XLSX.utils.sheet_to_html(sheet, { editable: false });
-      const wrap = document.createElement('div');
-      wrap.innerHTML = table;
-      box.appendChild(wrap);
-      host.appendChild(box);
+      var sheet = book.Sheets[name];
+      // Chart sheets and empty sheets have no cell range and cannot be printed.
+      if (!sheet || !sheet['!ref']) return;
+      try {
+        var box = document.createElement('div');
+        box.className = 'sheet';
+        if (titled) {
+          var title = document.createElement('h3');
+          title.textContent = name;
+          box.appendChild(title);
+        }
+        var wrap = document.createElement('div');
+        wrap.innerHTML = XLSX.utils.sheet_to_html(sheet, { editable: false });
+        box.appendChild(wrap);
+        host.appendChild(box);
+        made++;
+      } catch (e) {
+        lastError = e;
+      }
     });
+    if (!made) throw (lastError || new Error('В книге нет данных'));
     window.__done = 'ok:0';
     return 'started';
   } catch (e) {
     window.__done = 'err:' + e.message;
     return 'started';
   }
+}
+
+/* Excel for Windows writes ";" where others write ",". */
+function guessSeparator(text) {
+  var line = (text.split(/\r?\n/).find(function (l) { return l.trim().length > 0; })) || '';
+  var counts = { ',': 0, ';': 0, '\t': 0 };
+  var quoted = false;
+  for (var i = 0; i < line.length; i++) {
+    var ch = line[i];
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && counts[ch] !== undefined) counts[ch]++;
+  }
+  var best = ',';
+  Object.keys(counts).forEach(function (key) {
+    if (counts[key] > counts[best]) best = key;
+  });
+  return best;
+}
+
+function convertText(b64, mode) {
+  reset();
+  try {
+    var text = decodeText(b64bytes(b64));
+    if (mode === 'md') {
+      var box = paper();
+      box.appendChild(sanitize(marked.parse(text)));
+    } else if (mode === 'html') {
+      paper('raw').appendChild(sanitize(text));
+    } else {
+      var plain = document.createElement('div');
+      plain.className = 'plain';
+      plain.textContent = text;
+      paper().appendChild(plain);
+    }
+    window.__done = 'ok:0';
+    return 'started';
+  } catch (e) {
+    window.__done = 'err:' + e.message;
+    return 'started';
+  }
+}
+
+function convertRtf(b64) {
+  reset();
+  try {
+    RTFJS.loggingEnabled(false);
+    if (window.WMFJS) WMFJS.loggingEnabled(false);
+    if (window.EMFJS) EMFJS.loggingEnabled(false);
+    var doc = new RTFJS.Document(b64bytes(b64));
+    doc.render().then(function (elements) {
+      var box = paper();
+      elements.forEach(function (el) { box.appendChild(el); });
+      window.__done = 'ok:0';
+    }).catch(function (e) {
+      window.__done = 'err:' + e.message;
+    });
+    return 'started';
+  } catch (e) {
+    window.__done = 'err:' + e.message;
+    return 'started';
+  }
+}
+
+/* Word 97-2003: the WASM reader gives an HTML fragment of the document. */
+function convertDoc(b64) {
+  reset();
+  var oxide = window.officeOxide;
+  if (!oxide) {
+    window.__done = 'err:Модуль для .doc не загрузился';
+    return 'started';
+  }
+  oxide.ready.then(function (WasmDocument) {
+    var doc = new WasmDocument(b64bytes(b64), 'doc');
+    var html = doc.toHtml();
+    if (!html || !html.trim()) {
+      html = doc.plainText();
+      var plain = document.createElement('div');
+      plain.className = 'plain';
+      plain.textContent = html;
+      paper().appendChild(plain);
+    } else {
+      paper('doc').innerHTML = html;
+    }
+    window.__done = 'ok:0';
+  }).catch(function (e) {
+    window.__done = 'err:' + (e && e.message ? e.message : 'старый .doc не открылся');
+  });
+  return 'started';
 }
 </script>
 </body>

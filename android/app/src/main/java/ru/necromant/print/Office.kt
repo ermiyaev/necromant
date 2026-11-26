@@ -17,31 +17,48 @@ import android.print.PrintDocumentInfo
 import android.util.Base64
 import android.util.Log
 import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import java.io.File
 
 /**
- * Office documents become PDF on the phone: mammoth turns DOCX into clean HTML
- * inside an off-screen WebView, and Android's own print adapter writes the PDF.
- * No computer, no internet, no cloud service.
+ * A document becomes a PDF on the phone inside an off-screen WebView, and
+ * Android's own print adapter writes the PDF. No computer, no internet, no
+ * cloud service: every converter ships inside the app.
  */
 object Office {
     private const val TAG = "Office"
 
+    /** Local origin for the converter page, so scripts and the WASM module load. */
+    private const val ORIGIN = "https://necromant.local"
+
+    private val extensions = listOf(
+        ".doc", ".docx", ".rtf",
+        ".xls", ".xlsx", ".ods", ".csv", ".tsv",
+        ".txt", ".text", ".log", ".md", ".markdown",
+        ".html", ".htm",
+    )
+
     fun isOffice(mime: String, name: String): Boolean {
         val lower = name.lowercase()
-        return mime.startsWith("application/vnd.openxmlformats-officedocument.wordprocessingml") ||
-            mime.startsWith("application/vnd.openxmlformats-officedocument.spreadsheetml") ||
-            mime == "application/msword" ||
-            mime == "application/vnd.ms-excel" ||
-            mime == "application/rtf" ||
-            lower.endsWith(".docx") ||
-            lower.endsWith(".doc") ||
-            lower.endsWith(".rtf") ||
-            lower.endsWith(".xlsx") ||
-            lower.endsWith(".xls")
+        if (extensions.any { lower.endsWith(it) }) return true
+        return mime.startsWith("application/vnd.openxmlformats-officedocument") ||
+            mime.startsWith("application/vnd.oasis.opendocument.spreadsheet") ||
+            mime in setOf(
+                "application/msword",
+                "application/vnd.ms-excel",
+                "application/rtf",
+                "text/rtf",
+                "text/csv",
+                "text/tab-separated-values",
+                "text/plain",
+                "text/markdown",
+                "text/x-markdown",
+                "text/html",
+            )
     }
 
     /** Convert `uri` into an A4 PDF in the cache folder. Callback comes on the UI thread. */
@@ -49,12 +66,16 @@ object Office {
         val lower = name.lowercase()
         val kind = when {
             lower.endsWith(".docx") -> "docx"
-            lower.endsWith(".xlsx") || lower.endsWith(".xls") -> "xlsx"
+            lower.endsWith(".doc") -> "doc"
+            lower.endsWith(".rtf") -> "rtf"
+            lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".ods") -> "sheet"
+            lower.endsWith(".csv") -> "csv"
+            lower.endsWith(".tsv") -> "tsv"
+            lower.endsWith(".md") || lower.endsWith(".markdown") -> "md"
+            lower.endsWith(".html") || lower.endsWith(".htm") -> "html"
+            lower.endsWith(".txt") || lower.endsWith(".text") || lower.endsWith(".log") -> "txt"
             else -> {
-                done(
-                    null,
-                    "Пока конвертирую DOCX и XLSX. Старый .doc, .rtf и презентации — следом.",
-                )
+                done(null, "Этот формат пока не печатается.")
                 return
             }
         }
@@ -86,6 +107,34 @@ object Office {
         ui.postDelayed({ finish(null, "Конвертация не уложилась в минуту") }, 60_000)
 
         web.webViewClient = object : WebViewClient() {
+            /** Serves the converter page and its files from the app itself. */
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?,
+            ): WebResourceResponse? {
+                val url = request?.url ?: return null
+                if (url.host != "necromant.local") return null
+                val path = url.path.orEmpty().trimStart('/')
+                val asset = if (path.isEmpty() || path == "converter.html") "converter.html" else path
+                if (asset.contains("..")) return null
+                val stream = try {
+                    activity.assets.open(asset)
+                } catch (e: Exception) {
+                    return null
+                }
+                val mime = when {
+                    asset.endsWith(".html") -> "text/html"
+                    asset.endsWith(".js") -> "text/javascript"
+                    asset.endsWith(".wasm") -> "application/wasm"
+                    asset.endsWith(".css") -> "text/css"
+                    asset.endsWith(".json") -> "application/json"
+                    asset.endsWith(".png") -> "image/png"
+                    else -> "application/octet-stream"
+                }
+                val text = mime.startsWith("text/") || mime == "application/json"
+                return WebResourceResponse(mime, if (text) "utf-8" else null, stream)
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 val bytes = try {
                     activity.contentResolver.openInputStream(uri)?.use { it.readBytes() }
@@ -97,8 +146,14 @@ object Office {
                     return
                 }
                 val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                val call = if (kind == "xlsx") "convertXlsx" else "convertBase64"
-                web.evaluateJavascript("$call('$encoded')") { }
+                val call = when (kind) {
+                    "docx" -> "convertBase64('$encoded')"
+                    "doc" -> "convertDoc('$encoded')"
+                    "rtf" -> "convertRtf('$encoded')"
+                    "sheet", "csv", "tsv" -> "convertSheet('$encoded','$kind')"
+                    else -> "convertText('$encoded','$kind')"
+                }
+                web.evaluateJavascript(call) { }
                 poll(web, ui, 0) { htmlError ->
                     if (htmlError != null) {
                         finish(null, htmlError)
@@ -110,7 +165,7 @@ object Office {
                 }
             }
         }
-        web.loadUrl("file:///android_asset/converter.html")
+        web.loadUrl("$ORIGIN/converter.html")
     }
 
     private fun poll(
