@@ -177,8 +177,11 @@ class PrintActivity : Activity() {
             copiesValue.text = copies.toString()
         }
 
-        if (!isPdf || items.size > 1) {
-            // Page ranges belong to one PDF; with a queue every page is printed.
+        // Word and Excel become a PDF here: their page numbers appear after
+        // conversion, but the range must already be available.
+        val paginated = items.size == 1 && (items[0].isPdf || items[0].isOffice)
+        if (!paginated) {
+            // Page ranges belong to one document; with a queue every page is printed.
             findViewById<View>(R.id.pagesLabel).visibility = View.GONE
             findViewById<View>(R.id.pages).visibility = View.GONE
             findViewById<View>(R.id.pagesExample).visibility = View.GONE
