@@ -20,6 +20,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioGroup
@@ -67,6 +68,10 @@ class PrintActivity : Activity() {
     private var renderToken = 0
     private val sheet: SheetState get() = sheets[current]
     private var fullView: SheetPreviewView? = null
+    private var fullCollage: CollageView? = null
+    private var fullGridBtn: TextView? = null
+    private var fullFreeBtn: TextView? = null
+    private var fullSync: (() -> Unit)? = null
     private var syncing = false
     /** A sheet is being laid out again; nothing may be sent meanwhile. */
     private var busy = false
@@ -81,6 +86,9 @@ class PrintActivity : Activity() {
     /** A PDF or a converted office file: its pages are the document's pages. */
     private val documentMode: Boolean
         get() = items.isNotEmpty() && (items[current].isPdf || items[current].isOffice)
+
+    /** Photos only: those can become one page. */
+    private fun canCollage(): Boolean = items.isNotEmpty() && items.all { it.isImage }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -124,7 +132,7 @@ class PrintActivity : Activity() {
         findViewById<TextView>(R.id.collageGallery).setOnClickListener { saveCollage(false) }
         findViewById<TextView>(R.id.collagePdf).setOnClickListener { saveCollage(true) }
         findViewById<View>(R.id.collageToggle).visibility =
-            if (items.size > 1 && items.all { it.isImage }) View.VISIBLE else View.GONE
+            if (canCollage()) View.VISIBLE else View.GONE
 
         findViewById<TextView>(R.id.prevPage).setOnClickListener { showPage(page - 1) }
         findViewById<TextView>(R.id.nextPage).setOnClickListener { showPage(page + 1) }
@@ -552,13 +560,34 @@ class PrintActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
         }
+        val box = FrameLayout(this)
         val view = SheetPreviewView(this).apply {
             state = sheet
             interactive = !documentMode || unlocked
         }
-        root.addView(view, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
-        ))
+        val collageView = CollageView(this).apply {
+            // The same list as the small preview: a move here moves there too.
+            photos = collagePreview.photos
+            grid = collagePreview.grid
+        }
+        box.addView(
+            view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        box.addView(
+            collageView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        root.addView(
+            box,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
 
         val accent = accentColor()
         fun pill(text: String, size: Float): TextView = TextView(this).apply {
@@ -579,6 +608,48 @@ class PrintActivity : Activity() {
             isClickable = true
         }
 
+        // Collage controls live in the big view too: that is where a photo is
+        // actually easy to place by hand.
+        val collageToggle = TextView(this).apply {
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+            setBackgroundResource(R.drawable.pill_outline)
+            isClickable = true
+            setPadding(dp(16), 0, dp(16), 0)
+            setOnClickListener { toggleCollage() }
+        }
+        val toggleParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(44),
+        )
+        toggleParams.setMargins(dp(30), dp(6), dp(30), 0)
+        root.addView(collageToggle, toggleParams)
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(30), dp(6), dp(30), 0)
+        }
+        val gridButton = pill(getString(R.string.collage_grid), 13f)
+        val freeButton = pill(getString(R.string.collage_free), 13f)
+        gridButton.setPadding(dp(16), 0, dp(16), 0)
+        freeButton.setPadding(dp(16), 0, dp(16), 0)
+        gridButton.setOnClickListener { setCollageMode(true) }
+        freeButton.setOnClickListener { setCollageMode(false) }
+        modeRow.addView(
+            gridButton,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40)),
+        )
+        modeRow.addView(
+            freeButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                dp(40),
+            ).apply { marginStart = dp(8) },
+        )
+        root.addView(modeRow)
+
         // Queue navigation and a reset stay in the full-screen view too.
         val nav = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -598,11 +669,6 @@ class PrintActivity : Activity() {
         nav.addView(index, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         nav.addView(next)
         nav.addView(reset, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(10) })
-        val single = items.size <= 1
-        nav.visibility = if (single) View.GONE else View.VISIBLE
-        prev.visibility = if (single) View.GONE else View.VISIBLE
-        next.visibility = if (single) View.GONE else View.VISIBLE
-        index.visibility = if (single) View.GONE else View.VISIBLE
         root.addView(nav)
 
         // Pages of a document, and the lock that allows moving its layout.
@@ -629,9 +695,7 @@ class PrintActivity : Activity() {
         root.addView(pageNav)
 
         fun syncDoc() {
-            nav.visibility = if (items.size > 1) View.VISIBLE else View.GONE
             reset.visibility = if (items[current].isImage) View.VISIBLE else View.GONE
-            pageNav.visibility = if (documentMode) View.VISIBLE else View.GONE
             val multi = documentMode && pageCount > 1
             prevPage.visibility = if (multi) View.VISIBLE else View.GONE
             nextPage.visibility = if (multi) View.VISIBLE else View.GONE
@@ -645,19 +709,52 @@ class PrintActivity : Activity() {
             view.interactive = !documentMode || unlocked
         }
 
+        val hint = TextView(this).apply {
+            setTextColor(Color.parseColor("#B8C8BE"))
+            textSize = 12.5f
+            gravity = Gravity.CENTER
+            setPadding(0, 10, 0, 4)
+        }
+        root.addView(hint)
+
+        fun syncAll() {
+            val on = collageOn
+            view.visibility = if (on) View.GONE else View.VISIBLE
+            collageView.visibility = if (on) View.VISIBLE else View.GONE
+            collageToggle.visibility = if (canCollage()) View.VISIBLE else View.GONE
+            collageToggle.text = getString(
+                if (on) R.string.collage_toggle_off else R.string.collage_toggle,
+            )
+            modeRow.visibility = if (on) View.VISIBLE else View.GONE
+            styleModes(gridButton, freeButton, collageView.grid)
+            nav.visibility = if (!on && items.size > 1) View.VISIBLE else View.GONE
+            pageNav.visibility = if (!on && documentMode) View.VISIBLE else View.GONE
+            hint.text = getString(
+                when {
+                    on -> R.string.collage_gesture
+                    documentMode -> R.string.print_fullscreen_hint_doc
+                    else -> R.string.print_fullscreen_hint
+                },
+            )
+            if (on) collageView.invalidate()
+        }
+
         prevPage.setOnClickListener {
             showPage(page - 1)
             syncDoc()
+            syncAll()
             view.invalidate()
         }
         nextPage.setOnClickListener {
             showPage(page + 1)
             syncDoc()
+            syncAll()
             view.invalidate()
         }
         lock.setOnClickListener {
             setUnlocked(!unlocked)
             syncDoc()
+            syncAll()
         }
         prev.setOnClickListener {
             if (current > 0) {
@@ -665,6 +762,7 @@ class PrintActivity : Activity() {
                 view.state = sheet
                 index.text = "${current + 1} / ${items.size}"
                 syncDoc()
+                syncAll()
                 view.invalidate()
             }
         }
@@ -674,22 +772,13 @@ class PrintActivity : Activity() {
                 view.state = sheet
                 index.text = "${current + 1} / ${items.size}"
                 syncDoc()
+                syncAll()
                 view.invalidate()
             }
         }
         syncDoc()
+        syncAll()
 
-        val hint = TextView(this).apply {
-            text = getString(
-                if (documentMode) R.string.print_fullscreen_hint_doc
-                else R.string.print_fullscreen_hint,
-            )
-            setTextColor(Color.parseColor("#B8C8BE"))
-            textSize = 12.5f
-            gravity = Gravity.CENTER
-            setPadding(0, 10, 0, 4)
-        }
-        root.addView(hint)
         val done = TextView(this).apply {
             text = getString(R.string.print_fullscreen_done)
             setTextColor(Color.WHITE)
@@ -706,8 +795,21 @@ class PrintActivity : Activity() {
         )
         params.setMargins(40, 10, 40, 34)
         root.addView(done, params)
+
         fullView = view
-        dialog.setOnDismissListener { fullView = null }
+        fullCollage = collageView
+        fullGridBtn = gridButton
+        fullFreeBtn = freeButton
+        fullSync = { syncAll() }
+        dialog.setOnDismissListener {
+            fullView = null
+            fullCollage = null
+            fullGridBtn = null
+            fullFreeBtn = null
+            fullSync = null
+            collagePreview.invalidate()
+            if (collageOn) applyCollageUi()
+        }
         dialog.setContentView(root)
         dialog.show()
     }
@@ -791,12 +893,24 @@ class PrintActivity : Activity() {
     private fun setCollageMode(grid: Boolean) {
         collagePreview.grid = grid
         if (!grid) collagePreview.enterFreeFromGrid()
-        val on = findViewById<TextView>(R.id.collageGrid)
-        val off = findViewById<TextView>(R.id.collageFree)
-        on.setBackgroundResource(if (grid) R.drawable.pill_accent else R.drawable.pill_outline)
-        off.setBackgroundResource(if (grid) R.drawable.pill_outline else R.drawable.pill_accent)
-        on.setTextColor(attrColor(if (grid) R.attr.onAccent else R.attr.accent))
-        off.setTextColor(attrColor(if (grid) R.attr.accent else R.attr.onAccent))
+        styleModes(findViewById(R.id.collageGrid), findViewById(R.id.collageFree), grid)
+        fullCollage?.grid = grid
+        fullGridBtn?.let { gridButton ->
+            fullFreeBtn?.let { freeButton -> styleModes(gridButton, freeButton, grid) }
+        }
+        collagePreview.invalidate()
+        fullCollage?.invalidate()
+    }
+
+    private fun styleModes(gridButton: TextView, freeButton: TextView, grid: Boolean) {
+        gridButton.setBackgroundResource(
+            if (grid) R.drawable.pill_accent else R.drawable.pill_outline,
+        )
+        freeButton.setBackgroundResource(
+            if (grid) R.drawable.pill_outline else R.drawable.pill_accent,
+        )
+        gridButton.setTextColor(attrColor(if (grid) R.attr.onAccent else R.attr.accent))
+        freeButton.setTextColor(attrColor(if (grid) R.attr.accent else R.attr.onAccent))
     }
 
     private fun applyCollageUi() {
@@ -804,6 +918,8 @@ class PrintActivity : Activity() {
         findViewById<View>(R.id.preview).visibility = if (on) View.GONE else View.VISIBLE
         findViewById<View>(R.id.collagePreview).visibility = if (on) View.VISIBLE else View.GONE
         findViewById<View>(R.id.collageTools).visibility = if (on) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.collageToggle).visibility =
+            if (canCollage()) View.VISIBLE else View.GONE
         findViewById<TextView>(R.id.collageToggle).text = getString(
             if (on) R.string.collage_toggle_off else R.string.collage_toggle,
         )
@@ -819,6 +935,7 @@ class PrintActivity : Activity() {
             findViewById<TextView>(R.id.fileName).text =
                 "Коллаж · ${collagePreview.photos.size} фото"
         }
+        fullSync?.invoke()
     }
 
     private fun attrColor(attr: Int): Int {

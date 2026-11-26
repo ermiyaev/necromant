@@ -48,7 +48,11 @@ class CollageView @JvmOverloads constructor(
     /** Everything needed to draw the page away from the screen. */
     data class Layer(val grid: Boolean, val photos: List<Photo>)
 
-    val photos = mutableListOf<Photo>()
+    /**
+     * The photographs of this sheet. The print screen and the full-screen view
+     * share one list, so a picture moved in either place moves in both.
+     */
+    var photos: MutableList<Photo> = mutableListOf()
     var grid = true
         set(value) {
             field = value
