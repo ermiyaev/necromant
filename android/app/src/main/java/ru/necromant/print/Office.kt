@@ -22,6 +22,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
+import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
 import java.io.File
 
 /**
@@ -108,7 +110,9 @@ object Office {
                                     Regex("scale=\"(\\d+)\"").find(tag)?.groupValues?.get(1)
                                         ?.toFloatOrNull()?.let { scale = it / 100f }
                                 }
-                                fit = text.contains("fitToPage=\"1\"")
+                                fit = text.contains("fitToPage=\"1\"") ||
+                                    Regex("<pageSetup[^>]*fitToWidth=\"1\"").containsMatchIn(text) ||
+                                    Regex("<pageSetup[^>]*fitToHeight=\"1\"").containsMatchIn(text)
                             }
                         }
                         entry = zip.nextEntry
@@ -149,6 +153,69 @@ object Office {
         } else {
             SheetMeta(false, 12.7f, 12.7f, 10f, 10f, 1f, false, "")
         }
+        val flags = meta.orientations.split(',').filter { it.isNotEmpty() }
+        if (kind == "xlsx" && flags.size > 1 && flags.any { it == "L" }) {
+            // Mixed portrait and landscape sheets cannot share one page size:
+            // print each sheet alone and merge the PDFs back into one file.
+            renderSheets(activity, uri, kind, meta, flags, done)
+        } else {
+            renderOne(activity, uri, kind, meta, -1, meta.landscape, done)
+        }
+    }
+
+    private fun renderSheets(
+        activity: Activity,
+        uri: Uri,
+        kind: String,
+        meta: SheetMeta,
+        flags: List<String>,
+        done: (File?, String?) -> Unit,
+    ) {
+        val files = mutableListOf<File>()
+        fun next(index: Int) {
+            if (index >= flags.size) {
+                merge(activity, files, done)
+                return
+            }
+            renderOne(activity, uri, kind, meta, index, flags[index] == "L") { file, error ->
+                if (file == null) {
+                    files.forEach { it.delete() }
+                    done(null, error)
+                    return@renderOne
+                }
+                files.add(file)
+                next(index + 1)
+            }
+        }
+        next(0)
+    }
+
+    private fun merge(activity: Activity, files: List<File>, done: (File?, String?) -> Unit) {
+        Thread {
+            val handler = Handler(Looper.getMainLooper())
+            try {
+                val out = File(activity.cacheDir, "office-${System.currentTimeMillis()}.pdf")
+                val merger = PDFMergerUtility()
+                files.forEach { merger.addSource(it) }
+                merger.destinationFileName = out.absolutePath
+                merger.mergeDocuments(MemoryUsageSetting.setupMainMemoryOnly())
+                files.forEach { it.delete() }
+                handler.post { done(out, null) }
+            } catch (e: Exception) {
+                handler.post { done(null, "Склейка PDF не удалась: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun renderOne(
+        activity: Activity,
+        uri: Uri,
+        kind: String,
+        meta: SheetMeta,
+        onlyIndex: Int,
+        landscape: Boolean,
+        done: (File?, String?) -> Unit,
+    ) {
         val density = activity.resources.displayMetrics.density
         val web = WebView(activity).apply {
             settings.javaScriptEnabled = true
@@ -160,8 +227,8 @@ object Office {
             web,
             0,
             FrameLayout.LayoutParams(
-                ((if (meta.landscape) 1123 else 794) * density).toInt(),
-                ((if (meta.landscape) 794 else 1123) * density).toInt(),
+                ((if (landscape) 1123 else 794) * density).toInt(),
+                ((if (landscape) 794 else 1123) * density).toInt(),
             ),
         )
 
@@ -224,9 +291,9 @@ object Office {
                     "doc" -> "convertDoc('$encoded')"
                     "rtf" -> "convertRtf('$encoded')"
                     "sheet", "xlsx", "xls", "ods", "csv", "tsv" ->
-                        "convertSheet('$encoded','$kind',${meta.landscape}," +
+                        "convertSheet('$encoded','$kind',$landscape," +
                             "${meta.leftMm},${meta.rightMm},${meta.topMm},${meta.bottomMm}," +
-                            "${meta.scale},${meta.fit},'${meta.orientations}')"
+                            "${meta.scale},${meta.fit},'${meta.orientations}',$onlyIndex)"
                     else -> "convertText('$encoded','$kind')"
                 }
                 web.evaluateJavascript(call) { }
@@ -235,7 +302,7 @@ object Office {
                         finish(null, htmlError)
                     } else {
                         ui.postDelayed({
-                            printToPdf(activity, web, meta.landscape) { file, error ->
+                            printToPdf(activity, web, landscape) { file, error ->
                                 finish(file, error)
                             }
                         }, 400)

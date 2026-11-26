@@ -460,8 +460,16 @@ function renderSizedSheet(sheet, info) {
     info.charts.forEach(function (a) {
       var x = xs[a.col] || 0;
       var y = ys[a.row] || 0;
-      var w = a.cx ? a.cx / 9525 : 400;
-      var h = a.cy ? a.cy / 9525 : 250;
+      var w = a.cx ? a.cx / 9525 : 0;
+      var h = a.cy ? a.cy / 9525 : 0;
+      if ((!w || !h) && a.toCol !== null && a.toCol !== undefined) {
+        var right = xs[a.toCol];
+        var bottom = ys[a.toRow];
+        if (right !== undefined) w = right - x;
+        if (bottom !== undefined) h = bottom - y;
+      }
+      if (!w) w = 200;
+      if (!h) h = 150;
       if (a.image) {
         cells.push('<div style="position:absolute;left:' + x + 'px;top:' + y +
           'px;width:' + w + 'px;height:' + h + 'px">' +
@@ -501,38 +509,50 @@ function parseChartXml(xml, book) {
     : /<(?:c:)?pieChart>/.test(xml) ? 'pie' : 'line';
   var titleMatch = xml.match(/<(?:c:)?title>[\s\S]*?<a:t>([^<]*)<\/a:t>/);
   var title = titleMatch ? decodeXml(titleMatch[1]) : '';
-  var ser = (xml.match(/<(?:c:)?ser>[\s\S]*?<\/(?:c:)?ser>/) || [''])[0];
-  function points(tag) {
-    var block = (ser.match(new RegExp('<(?:c:)?' + tag + '>[\\s\\S]*?</(?:c:)?' + tag + '>')) || [''])[0];
-    var out = [];
-    var re = /<(?:c:)?pt idx="(\d+)"><(?:c:)?v>([^<]*)<\/(?:c:)?v><\/(?:c:)?pt>/g;
-    var m;
-    while ((m = re.exec(block))) out[+m[1]] = decodeXml(m[2]);
-    return out;
-  }
-  var cats = points('cat');
-  var vals = points('val').map(Number);
-  if (!vals.length && book) {
-    // A chart without a cache keeps only the range: read the cells themselves.
-    var valRef = ser.match(/<(?:c:)?val>[\s\S]*?<(?:c:)?f>([^<]+)<\/(?:c:)?f>/);
-    var catRef = ser.match(/<(?:c:)?cat>[\s\S]*?<(?:c:)?f>([^<]+)<\/(?:c:)?f>/);
-    if (catRef) cats = resolveChartRange(book, catRef[1], false) || [];
-    if (valRef) vals = (resolveChartRange(book, valRef[1], true) || []).map(Number);
-  }
-  var colorMatch = ser.match(/<a:srgbClr val="([0-9A-Fa-f]{6})"/);
-  var maxMatch = xml.match(/<(?:c:)?max val="([\d.]+)"\s*\/>/);
   var barDir = (xml.match(/<(?:c:)?barDir val="(\w+)"/) || [])[1] || 'col';
   var legend = /<(?:c:)?legend>/.test(xml);
+  var blocks = xml.match(/<(?:c:)?ser>[\s\S]*?<\/(?:c:)?ser>/g) || [];
+  var series = blocks.map(function (block) { return parseChartSeries(block, book); });
+  var first = series[0] || { cats: [], vals: [], color: '#2f5597', name: '' };
+  var maxMatch = xml.match(/<(?:c:)?max val="([\d.]+)"\s*\/>/);
   return {
     type: type,
     barDir: barDir,
     legend: legend,
     title: title,
-    cats: cats,
-    vals: vals,
-    color: colorMatch ? '#' + colorMatch[1] : '#2f5597',
+    series: series,
+    cats: first.cats,
+    vals: first.vals,
+    color: first.color,
     max: maxMatch ? parseFloat(maxMatch[1]) : null,
     min: 0
+  };
+}
+
+function parseChartSeries(block, book) {
+  function points(tag) {
+    var part = (block.match(new RegExp('<(?:c:)?' + tag + '>[\\s\\S]*?</(?:c:)?' + tag + '>')) || [''])[0];
+    var out = [];
+    var re = /<(?:c:)?pt idx="(\d+)"><(?:c:)?v>([^<]*)<\/(?:c:)?v><\/(?:c:)?pt>/g;
+    var m;
+    while ((m = re.exec(part))) out[+m[1]] = decodeXml(m[2]);
+    return out;
+  }
+  var cats = points('cat');
+  var vals = points('val').map(Number);
+  if (!vals.length && book) {
+    var valRef = block.match(/<(?:c:)?val>[\s\S]*?<(?:c:)?f>([^<]+)<\/(?:c:)?f>/);
+    var catRef = block.match(/<(?:c:)?cat>[\s\S]*?<(?:c:)?f>([^<]+)<\/(?:c:)?f>/);
+    if (catRef) cats = resolveChartRange(book, catRef[1], false) || [];
+    if (valRef) vals = (resolveChartRange(book, valRef[1], true) || []).map(Number);
+  }
+  var colorMatch = block.match(/<a:srgbClr val="([0-9A-Fa-f]{6})"/);
+  var nameMatch = block.match(/<(?:c:)?tx>[\s\S]*?<(?:c:)?v>([^<]*)<\/(?:c:)?v>/);
+  return {
+    name: nameMatch ? decodeXml(nameMatch[1]) : '',
+    cats: cats,
+    vals: vals,
+    color: colorMatch ? '#' + colorMatch[1] : null
   };
 }
 
@@ -576,6 +596,8 @@ function parseDrawingAnchors(xml) {
     var block = m[2];
     var from = block.match(
       /<(?:xdr:)?from><(?:xdr:)?col>(\d+)<\/(?:xdr:)?col>[\s\S]*?<(?:xdr:)?row>(\d+)<\/(?:xdr:)?row>/);
+    var to = block.match(
+      /<(?:xdr:)?to><(?:xdr:)?col>(\d+)<\/(?:xdr:)?col>[\s\S]*?<(?:xdr:)?row>(\d+)<\/(?:xdr:)?row>/);
     var ext = block.match(/<(?:xdr:)?ext cx="(\d+)" cy="(\d+)"/);
     var chartRel = block.match(/r:id="([^"]+)"/);
     var embed = block.match(/r:embed="([^"]+)"/);
@@ -583,6 +605,8 @@ function parseDrawingAnchors(xml) {
     out.push({
       col: +from[1],
       row: +from[2],
+      toCol: to ? +to[1] : null,
+      toRow: to ? +to[2] : null,
       cx: ext ? +ext[1] : 0,
       cy: ext ? +ext[2] : 0,
       rid: chartRel ? chartRel[1] : null,
@@ -832,7 +856,10 @@ function fitToPage(scale, fit) {
       var width = xls.offsetWidth;
       var height = xls.offsetHeight;
       if (width > 0 && height > 0) {
-        z = Math.min(z, page.w / width, page.h / height);
+        // Fit to page both ways; Excel never enlarges past 100%, but Canon's
+        // preview fills the sheet more, so allow a little growth.
+        z = Math.min(page.w / width, page.h / height);
+        if (z > 1.25) z = 1.25;
       }
     }
     xls.style.zoom = z.toFixed(3);
@@ -868,7 +895,7 @@ function rotateSheet(box) {
   rot.appendChild(xls);
   wrap.appendChild(rot);
 }
-function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit, orientations) {
+function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit, orientations, onlyIndex) {
   reset();
   setPageMargins(landscape, ml, mr, mt, mb);
   try {
@@ -883,12 +910,12 @@ function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit, orientat
     }
     if (kind === 'xlsx') {
       readXlsxStyles(bytes, book).then(function (info) {
-        buildSheets(book, kind, info, false, scale, fit, orientations);
+        buildSheets(book, kind, info, false, scale, fit, orientations, onlyIndex);
       }).catch(function () {
-        buildSheets(book, kind, null, false, scale, fit, orientations);
+        buildSheets(book, kind, null, false, scale, fit, orientations, onlyIndex);
       });
     } else {
-      buildSheets(book, kind, null, false, scale, fit, orientations);
+      buildSheets(book, kind, null, false, scale, fit, orientations, onlyIndex);
     }
     return 'started';
   } catch (e) {
@@ -897,12 +924,13 @@ function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit, orientat
   }
 }
 
-function buildSheets(book, kind, info, gridLines, scale, fit, orientations) {
+function buildSheets(book, kind, info, gridLines, scale, fit, orientations, onlyIndex) {
   try {
     var titled = kind !== 'csv' && kind !== 'tsv';
     var made = 0;
     var lastError = null;
     book.SheetNames.forEach(function (name, index) {
+      if (onlyIndex >= 0 && index !== onlyIndex) return;
       var sheet = book.Sheets[name];
       // Chart sheets and empty sheets have no cell range and cannot be printed.
       if (!sheet || !sheet['!ref']) return;
@@ -1474,6 +1502,174 @@ function convertDocLegacy(b64) {
     window.__done = 'err:' + (e && e.message ? e.message : 'старый .doc не открылся');
   });
   return 'started';
+}
+</script>
+<script>
+/* Final chart renderer: several series, pie, grouped bars, legend. */
+function chartSvg(chart, width, height) {
+  var palette = ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5',
+    '#70AD47', '#264478', '#9E480E'];
+  var series = (chart.series && chart.series.length) ? chart.series
+    : [{ cats: chart.cats || [], vals: chart.vals || [], color: chart.color, name: '' }];
+  var pie = chart.type === 'pie';
+  var horizontal = chart.type === 'bar' && chart.barDir === 'bar';
+  var multi = series.length > 1;
+  var legendItems = [];
+  if (pie) {
+    legendItems = (series[0].cats || []).map(function (c, i) {
+      return { label: c, color: palette[i % palette.length] };
+    });
+  } else if (multi) {
+    legendItems = series.map(function (s, i) {
+      return { label: s.name || ('Ряд ' + (i + 1)), color: s.color || palette[i % palette.length] };
+    });
+  } else if (chart.type === 'bar' && (series[0].cats || []).length > 1) {
+    legendItems = series[0].cats.map(function (c, i) {
+      return { label: c, color: palette[i % palette.length] };
+    });
+  }
+  var legend = chart.legend || (legendItems.length > 0 && (pie || multi || chart.type === 'bar'));
+  var padL = horizontal ? 80 : 40;
+  var padR = (legend && legendItems.length) ? 95 : 10;
+  var padT = 24;
+  var padB = 24;
+  var iw = width - padL - padR;
+  var ih = height - padT - padB;
+  var allVals = [];
+  series.forEach(function (s) {
+    (s.vals || []).forEach(function (v) {
+      if (isFinite(v)) allVals.push(v);
+    });
+  });
+  var max = chart.max;
+  if (!max) {
+    max = Math.max.apply(null, allVals.concat([0]));
+    if (max <= 0) max = 1;
+    max = max * 1.1;
+  }
+  var n = (series[0].cats || series[0].vals || []).length;
+  var parts = ['<rect x="0" y="0" width="' + width + '" height="' + height +
+    '" fill="#fff" stroke="#d5d5d5"/>'];
+  if (chart.title) {
+    parts.push('<text x="' + (width / 2) + '" y="15" text-anchor="middle" ' +
+      'font-size="10" font-weight="600">' + escapeHtml(chart.title) + '</text>');
+  }
+
+  if (pie) {
+    var vals = (series[0].vals || []).map(Number);
+    var total = 0;
+    vals.forEach(function (v) { if (v > 0) total += v; });
+    if (total <= 0) total = 1;
+    var cx = padL + iw / 2 - (legend ? 10 : 0);
+    var cy = padT + ih / 2;
+    var radius = Math.max(10, Math.min(iw, ih) / 2 * 0.85);
+    var angle = -Math.PI / 2;
+    for (var p = 0; p < vals.length; p++) {
+      var share = Math.max(0, vals[p]) / total;
+      if (share <= 0) continue;
+      var next = angle + Math.PI * 2 * share;
+      parts.push('<path d="' + arcPath(cx, cy, radius, angle, next) +
+        '" fill="' + palette[p % palette.length] + '" stroke="#fff"/>');
+      angle = next;
+    }
+  } else {
+    if (horizontal) {
+      for (var g = 0; g <= 4; g++) {
+        var gx = padL + iw * g / 4;
+        parts.push('<line x1="' + gx + '" y1="' + padT + '" x2="' + gx + '" y2="' +
+          (padT + ih) + '" stroke="#e8e8e8"/>');
+        parts.push('<text x="' + gx + '" y="' + (height - 8) + '" text-anchor="middle" ' +
+          'font-size="7">' + formatTick(chart.min + (max - chart.min) * g / 4) + '</text>');
+      }
+      for (var c = 0; c < n; c++) {
+        var rowH = ih / Math.max(n, 1);
+        var bars = series.length;
+        var bh = rowH * 0.8 / bars;
+        for (var s = 0; s < bars; s++) {
+          var value = series[s].vals[c];
+          var bw = Math.max(0, iw * (value - chart.min) / (max - chart.min || 1));
+          parts.push('<rect x="' + padL + '" y="' +
+            (padT + rowH * c + rowH * 0.1 + s * bh) + '" width="' + bw +
+            '" height="' + bh + '" fill="' +
+            (bars > 1 ? (series[s].color || palette[s % palette.length])
+              : palette[c % palette.length]) + '"/>');
+        }
+        parts.push('<text x="' + (padL - 4) + '" y="' + (padT + rowH * c + rowH / 2 + 2) +
+          '" text-anchor="end" font-size="7">' +
+          escapeHtml(series[0].cats[c] || '') + '</text>');
+      }
+    } else {
+      for (var g2 = 0; g2 <= 4; g2++) {
+        var yy = padT + ih * g2 / 4;
+        parts.push('<line x1="' + padL + '" y1="' + yy + '" x2="' + (width - padR) +
+          '" y2="' + yy + '" stroke="#e8e8e8"/>');
+        parts.push('<text x="' + (padL - 4) + '" y="' + (yy + 3) + '" text-anchor="end" ' +
+          'font-size="7">' + formatTick(max - (max - chart.min) * g2 / 4) + '</text>');
+      }
+      var step = Math.max(1, Math.ceil(n / 8));
+      for (var i = 0; i < n; i += step) {
+        var x1 = padL + (n > 1 ? iw * i / (n - 1) : iw / 2);
+        parts.push('<text x="' + x1 + '" y="' + (height - 8) + '" text-anchor="middle" ' +
+          'font-size="7">' + escapeHtml(series[0].cats[i] || '') + '</text>');
+      }
+      if (chart.type === 'bar') {
+        var groupW = iw / Math.max(n, 1);
+        var barW = groupW * 0.8 / series.length;
+        for (var c2 = 0; c2 < n; c2++) {
+          for (var s2 = 0; s2 < series.length; s2++) {
+            var v2 = series[s2].vals[c2];
+            var h2 = ih * (v2 - chart.min) / (max - chart.min || 1);
+            parts.push('<rect x="' + (padL + groupW * c2 + groupW * 0.1 + s2 * barW) +
+              '" y="' + (padT + ih - h2) + '" width="' + barW + '" height="' +
+              Math.max(0, h2) + '" fill="' +
+              (series.length > 1 ? (series[s2].color || palette[s2 % palette.length])
+                : palette[c2 % palette.length]) + '"/>');
+          }
+        }
+      } else {
+        series.forEach(function (s3, si) {
+          var color = s3.color || palette[si % palette.length];
+          var path = '';
+          for (var k = 0; k < n; k++) {
+            var xk = padL + (n > 1 ? iw * k / (n - 1) : iw / 2);
+            var yk = padT + ih * (1 - (s3.vals[k] - chart.min) / (max - chart.min || 1));
+            path += (k ? 'L' : 'M') + xk + ',' + yk;
+          }
+          parts.push('<path d="' + path + '" fill="none" stroke="' + color +
+            '" stroke-width="1.5"/>');
+          for (var m2 = 0; m2 < n; m2++) {
+            var xm = padL + (n > 1 ? iw * m2 / (n - 1) : iw / 2);
+            var ym = padT + ih * (1 - (s3.vals[m2] - chart.min) / (max - chart.min || 1));
+            parts.push('<circle cx="' + xm + '" cy="' + ym + '" r="2.5" fill="' + color + '"/>');
+          }
+        });
+      }
+    }
+  }
+
+  if (legend && legendItems.length) {
+    var lx = width - padR + 8;
+    for (var e = 0; e < legendItems.length; e++) {
+      var ly = padT + 10 + e * 16;
+      if (ly > height - 10) break;
+      parts.push('<rect x="' + lx + '" y="' + (ly - 5) + '" width="7" height="7" fill="' +
+        legendItems[e].color + '"/>');
+      parts.push('<text x="' + (lx + 11) + '" y="' + ly + '" font-size="7">' +
+        escapeHtml(legendItems[e].label || '') + '</text>');
+    }
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' +
+    height + '">' + parts.join('') + '</svg>';
+}
+
+function arcPath(cx, cy, r, from, to) {
+  var x1 = cx + r * Math.cos(from);
+  var y1 = cy + r * Math.sin(from);
+  var x2 = cx + r * Math.cos(to);
+  var y2 = cy + r * Math.sin(to);
+  var large = (to - from) > Math.PI ? 1 : 0;
+  return 'M' + cx + ',' + cy + ' L' + x1 + ',' + y1 + ' A' + r + ',' + r +
+    ' 0 ' + large + ' 1 ' + x2 + ',' + y2 + ' Z';
 }
 </script>
 </body>

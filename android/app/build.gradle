@@ -11,8 +11,8 @@ android {
         applicationId "ru.necromant.print"
         minSdk 26
         targetSdk 34
-        versionCode 42
-        versionName "0.10.16"
+        versionCode 43
+        versionName "0.10.17"
     }
 
     signingConfigs {
@@ -38,4 +38,8 @@ android {
     kotlinOptions {
         jvmTarget = '17'
     }
+}
+
+dependencies {
+    implementation 'com.tom-roush:pdfbox-android:2.0.27.0'
 }
