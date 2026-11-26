@@ -1096,7 +1096,10 @@ class PrintActivity : Activity() {
         Thread {
             var sent = 0
             var failure: String? = null
-            for ((index, item) in items.withIndex()) {
+            if (!Ipp.identity(host, Prefs.port(this))) {
+                failure = "По адресу $host:${Prefs.port(this)} отвечает не «Некромант» — " +
+                    "печать отменена, чтобы не попасть на чужой принтер."
+            } else for ((index, item) in items.withIndex()) {
                 try {
                     val pdf = when {
                         item.isOffice -> item.converted?.readBytes()

@@ -123,8 +123,15 @@ object Ipp {
         }
     }
 
-    /** Cheap check from the settings screen: does the receiver answer at all? */
-    fun probe(host: String, port: Int): Boolean {
+    /** Cheap check from the settings screen: is this really «Некромант»? */
+    fun probe(host: String, port: Int): Boolean = identity(host, port)
+
+    /**
+     * A Get-Printer-Attributes request whose reply names the printer. A real
+     * capsule answers `printer-name=Necromant`; a random network printer (or a
+     * print server that happens to listen on the same port) does not.
+     */
+    fun identity(host: String, port: Int): Boolean {
         if (host.isBlank()) return false
         return try {
             val conn = URL("http://$host:$port/ipp/print").openConnection() as HttpURLConnection
@@ -145,8 +152,9 @@ object Ipp {
             conn.setFixedLengthStreamingMode(body.size)
             conn.outputStream.use { it.write(body) }
             val code = conn.responseCode
+            val reply = conn.inputStream.use { it.readBytes() }
             conn.disconnect()
-            code == 200
+            code == 200 && String(reply, Charsets.ISO_8859_1).contains("Necromant")
         } catch (e: Exception) {
             false
         }
