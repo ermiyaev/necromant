@@ -378,6 +378,27 @@ function renderSizedSheet(sheet, info) {
 
   var cells = [];
   var lines = {};
+  var page = window.__page || { w: 718, h: 1046 };
+  var k = 1;
+  if (window.__fit) {
+    k = Math.min(page.w / (total || 1), page.h / (totalH || 1));
+    k = Math.min(k, 1.25);
+    if (k < 0.6) k = 0.6;
+  }
+  if (k !== 1) {
+    total = 0;
+    for (var ci = 0; ci < colW.length; ci++) {
+      colW[ci] = Math.round(colW[ci] * k);
+      xs[ci] = total;
+      total += colW[ci];
+    }
+    totalH = 0;
+    for (var ri = 0; ri < rowH.length; ri++) {
+      rowH[ri] = Math.round(rowH[ri] * k);
+      ys[ri] = totalH;
+      totalH += rowH[ri];
+    }
+  }
   function addLine(kind, pos, from, to, side) {
     var rule = borderRule(side);
     if (!rule) return;
@@ -449,7 +470,7 @@ function renderSizedSheet(sheet, info) {
         // Clip at the row's top and bottom, but never sideways.
         css.push('clip-path:inset(0 -2000px 0 -2000px)');
       }
-      if (info.size[key]) css.push('font-size:' + info.size[key] + 'pt');
+      if (info.size[key]) css.push('font-size:' + (info.size[key] * k).toFixed(1) + 'pt');
       if (info.bold[key]) css.push('font-weight:700');
       if (info.fill[key]) css.push('background:' + info.fill[key]);
       cells.push('<div style="' + css.join(';') + '">' + inner + '</div>');
@@ -460,8 +481,8 @@ function renderSizedSheet(sheet, info) {
     info.charts.forEach(function (a) {
       var x = xs[a.col] || 0;
       var y = ys[a.row] || 0;
-      var w = a.cx ? a.cx / 9525 : 0;
-      var h = a.cy ? a.cy / 9525 : 0;
+      var w = a.cx ? (a.cx / 9525) * k : 0;
+      var h = a.cy ? (a.cy / 9525) * k : 0;
       if ((!w || !h) && a.toCol !== null && a.toCol !== undefined) {
         var right = xs[a.toCol];
         var bottom = ys[a.toRow];
@@ -484,7 +505,7 @@ function renderSizedSheet(sheet, info) {
   }
 
   var parts = ['<div class="xls" style="position:relative;width:' + total +
-    'px;height:' + totalH + 'px">'];
+    'px;height:' + totalH + 'px;font-size:' + (11 * k).toFixed(1) + 'pt">'];
   Object.keys(lines).forEach(function (lineKey) {
     var line = lines[lineKey];
     if (line.kind === 'h') {
@@ -849,20 +870,8 @@ function fitToPage(scale, fit) {
   var page = window.__page || { w: 718, h: 1046 };
   var sized = host.querySelectorAll('.xls');
   for (var i = 0; i < sized.length; i++) {
-    var xls = sized[i];
-    xls.style.zoom = '';
-    var z = scale || 1;
-    if (fit) {
-      var width = xls.offsetWidth;
-      var height = xls.offsetHeight;
-      if (width > 0 && height > 0) {
-        // Fit to page both ways; Excel never enlarges past 100%, but Canon's
-        // preview fills the sheet more, so allow a little growth.
-        z = Math.min(page.w / width, page.h / height);
-        if (z > 1.25) z = 1.25;
-      }
-    }
-    xls.style.zoom = z.toFixed(3);
+    // The sheet is already scaled cell by cell; zoom is ignored by print.
+    sized[i].style.zoom = '';
   }
   var pages = host.querySelectorAll('.sheet');
   for (var j = 0; j < pages.length; j++) {
@@ -925,6 +934,7 @@ function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit, orientat
 }
 
 function buildSheets(book, kind, info, gridLines, scale, fit, orientations, onlyIndex) {
+  window.__fit = fit;
   try {
     var titled = kind !== 'csv' && kind !== 'tsv';
     var made = 0;

@@ -11,8 +11,8 @@ android {
         applicationId "ru.necromant.print"
         minSdk 26
         targetSdk 34
-        versionCode 43
-        versionName "0.10.17"
+        versionCode 44
+        versionName "0.10.18"
     }
 
     signingConfigs {

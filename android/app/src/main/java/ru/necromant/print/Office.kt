@@ -75,8 +75,7 @@ object Office {
         val orientations: String,
     )
 
-    /** Page setup of the first worksheet: orientation, margins, scale. */
-    private fun sheetMeta(activity: Activity, uri: Uri): SheetMeta {
+    /** Page setup of the first worksheet: orientation, margins, scale. */    private fun sheetMeta(activity: Activity, uri: Uri): SheetMeta {
         var landscape = false
         var left = 12.7f
         var right = 12.7f
