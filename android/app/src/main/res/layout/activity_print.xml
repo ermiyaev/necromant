@@ -4,7 +4,8 @@
     android:layout_height="match_parent"
     android:fillViewport="true">
 
-    <LinearLayout
+    <ru.necromant.print.MaxWidthLinearLayout
+            android:layout_gravity="center_horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -43,6 +44,7 @@
         </LinearLayout>
 
         <FrameLayout
+            android:id="@+id/previewBox"
             android:layout_width="match_parent"
             android:layout_height="240dp"
             android:layout_marginTop="12dp"
@@ -501,5 +503,5 @@
             android:layout_marginTop="10dp"
             android:textColor="?attr/muted"
             android:textSize="13sp" />
-    </LinearLayout>
+    </ru.necromant.print.MaxWidthLinearLayout>
 </ScrollView>

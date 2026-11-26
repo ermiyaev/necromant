@@ -109,8 +109,7 @@ class ScanActivity : Activity() {
         findViewById<TextView>(R.id.filterGray).setOnClickListener { setFilter(1) }
         findViewById<TextView>(R.id.filterBw).setOnClickListener { setFilter(2) }
 
-        preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+        preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                 openCamera(width, height)
             }
 
@@ -126,6 +125,22 @@ class ScanActivity : Activity() {
             }
 
             override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+        }
+        if (resources.configuration.smallestScreenWidthDp >= 600) {
+            // Tablet: two 200 dp buttons around the shutter, not two half-screen bars.
+            val density = resources.displayMetrics.density
+            for (id in intArrayOf(R.id.scanGallery, R.id.scanFinish)) {
+                val view = findViewById<View>(id)
+                val params = view.layoutParams as android.widget.LinearLayout.LayoutParams
+                params.width = (200 * density).toInt()
+                params.weight = 0f
+                view.layoutParams = params
+            }
+            val next = findViewById<View>(R.id.nextPage)
+            val nextParams = next.layoutParams as android.widget.LinearLayout.LayoutParams
+            nextParams.width = (320 * density).toInt()
+            nextParams.weight = 0f
+            next.layoutParams = nextParams
         }
         updateCounts()
     }

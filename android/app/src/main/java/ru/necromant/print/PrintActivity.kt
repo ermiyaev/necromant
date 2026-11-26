@@ -116,6 +116,13 @@ class PrintActivity : Activity() {
         findViewById<TextView>(R.id.pageCountText).text = getString(R.string.print_preparing)
 
         preview = findViewById(R.id.preview)
+        if (resources.configuration.smallestScreenWidthDp >= 600) {
+            // A tablet has the room for a page big enough to actually read.
+            findViewById<View>(R.id.previewBox).layoutParams =
+                findViewById<View>(R.id.previewBox).layoutParams.apply {
+                    height = (360 * resources.displayMetrics.density).toInt()
+                }
+        }
         sheets = items.map {
             SheetState().apply {
                 changed = {

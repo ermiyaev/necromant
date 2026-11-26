@@ -68,11 +68,12 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/scanBottom"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
             android:background="#CC0A0F0C"
-            android:gravity="center_vertical"
+            android:gravity="center"
             android:orientation="horizontal"
             android:paddingStart="16dp"
             android:paddingTop="16dp"
@@ -252,9 +253,10 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/cropBottom"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
+            android:gravity="center"
             android:orientation="horizontal"
             android:paddingStart="16dp"
             android:paddingTop="8dp"

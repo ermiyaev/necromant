@@ -4,7 +4,8 @@
     android:layout_height="match_parent"
     android:fillViewport="true">
 
-    <LinearLayout
+    <ru.necromant.print.MaxWidthLinearLayout
+            android:layout_gravity="center_horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -419,5 +420,5 @@
                 android:layout_weight="1"
                 android:text="@string/quality_photo" />
         </RadioGroup>
-    </LinearLayout>
+    </ru.necromant.print.MaxWidthLinearLayout>
 </ScrollView>
