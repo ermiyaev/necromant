@@ -39,6 +39,8 @@
   .sheet td, .sheet th { padding: 2px 4px; font: 10pt sans-serif; vertical-align: top; }
   .sheet table.grid td, .sheet table.grid th { border: 1px solid #888; }
   .sheet table.gridlines td, .sheet table.gridlines th { border: 1px solid #dcdfe3; }
+  .sheet .xls { font: 9pt sans-serif; line-height: 1.15; color: #000; }
+  .sheet .xls div { font-family: sans-serif; }
   .sheet table.wide { table-layout: fixed; }
   .sheet table.wide td, .sheet table.wide th {
     font-size: 8pt;
@@ -47,7 +49,6 @@
     overflow-wrap: anywhere;
   }
 
-  /* The document model reader: structure from the file, layout from CSS. */
   .doc { font-size: 11pt; }
   .doc h1 { font-size: 17pt; }
   .doc h2 { font-size: 15pt; }
@@ -271,6 +272,125 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
+/* Excel lays cells out on a grid of its own column widths and lets text run
+   over empty cells. A table cannot do that, so a sized sheet is drawn as
+   absolutely positioned cells and border lines. */
+function renderSizedSheet(sheet, info) {
+  var range = XLSX.utils.decode_range(sheet['!ref']);
+  var merges = sheet['!merges'] || [];
+  var colW = [];
+  var xs = [];
+  var total = 0;
+  for (var c = range.s.c; c <= range.e.c; c++) {
+    var w = (info.cols && info.cols[c]) || 8;
+    var px = Math.round(w * 7);
+    colW.push(px);
+    xs.push(total);
+    total += px;
+  }
+  var rowH = [];
+  var ys = [];
+  var totalH = 0;
+  for (var r = range.s.r; r <= range.e.r; r++) {
+    var row = sheet['!rows'] && sheet['!rows'][r];
+    var h = row && row.hpt ? Math.round(row.hpt * 96 / 72) : 19;
+    rowH.push(h);
+    ys.push(totalH);
+    totalH += h;
+  }
+  var covered = {};
+  var origins = {};
+  merges.forEach(function (m) {
+    origins[m.s.r + ':' + m.s.c] = m;
+    for (var R = m.s.r; R <= m.e.r; R++) {
+      for (var C = m.s.c; C <= m.e.c; C++) {
+        if (R !== m.s.r || C !== m.s.c) covered[R + ':' + C] = true;
+      }
+    }
+  });
+
+  var cells = [];
+  var lines = {};
+  function addLine(kind, pos, from, to, side) {
+    var rule = borderRule(side);
+    if (!rule) return;
+    lines[kind + pos + ':' + from + ':' + to + ':' + rule] = {
+      kind: kind, pos: pos, from: from, to: to, rule: rule
+    };
+  }
+
+  for (var R = range.s.r; R <= range.e.r; R++) {
+    for (var C = range.s.c; C <= range.e.c; C++) {
+      var key = R + ':' + C;
+      if (covered[key]) continue;
+      var span = origins[key];
+      var cs = span ? span.e.c - C + 1 : 1;
+      var rs = span ? span.e.r - R + 1 : 1;
+      var x = xs[C];
+      var top = ys[R];
+      var width = 0;
+      var height = 0;
+      for (var i = 0; i < cs; i++) width += colW[C + i] || 0;
+      for (var j = 0; j < rs; j++) height += rowH[R + j] || 0;
+
+      var border = info.borders[key];
+      if (border) {
+        if (border.top) addLine('h', top, x, x + width, border.top);
+        if (border.bottom) addLine('h', top + height, x, x + width, border.bottom);
+        if (border.left) addLine('v', x, top, top + height, border.left);
+        if (border.right) addLine('v', x + width, top, top + height, border.right);
+      }
+
+      var cell = sheet[XLSX.utils.encode_cell({ r: R, c: C })];
+      var text = cell ? XLSX.utils.format_cell(cell) : '';
+      if (!text) continue;
+      var css = [
+        'position:absolute',
+        'left:' + x + 'px',
+        'top:' + top + 'px',
+        'width:' + width + 'px',
+        'height:' + height + 'px',
+        'box-sizing:border-box'
+      ];
+      var inner;
+      if (info.wrap[key]) {
+        css.push('white-space:normal', 'overflow:hidden', 'word-wrap:break-word', 'padding:1px 3px');
+        if (info.align[key]) css.push('text-align:' + info.align[key]);
+        inner = escapeHtml(text);
+      } else {
+        // Text that does not fit runs over the empty neighbour, and a
+        // right-aligned label runs to the left, as in Excel.
+        var anchor = 'left:3px;';
+        if (info.align[key] === 'right') anchor = 'right:3px;';
+        else if (info.align[key] === 'center') anchor = 'left:50%;transform:translateX(-50%);';
+        inner = '<span style="position:absolute;top:1px;white-space:nowrap;' +
+          anchor + '">' + escapeHtml(text) + '</span>';
+      }
+      if (info.size[key]) css.push('font-size:' + info.size[key] + 'pt');
+      if (info.bold[key]) css.push('font-weight:700');
+      cells.push('<div style="' + css.join(';') + '">' + inner + '</div>');
+    }
+  }
+
+  var parts = ['<div class="xls" style="position:relative;width:' + total +
+    'px;height:' + totalH + 'px;margin:0 auto">'];
+  Object.keys(lines).forEach(function (lineKey) {
+    var line = lines[lineKey];
+    if (line.kind === 'h') {
+      parts.push('<div style="position:absolute;left:' + line.from + 'px;top:' +
+        line.pos + 'px;width:' + (line.to - line.from) + 'px;height:0;border-top:' +
+        line.rule + '"></div>');
+    } else {
+      parts.push('<div style="position:absolute;left:' + line.pos + 'px;top:' +
+        line.from + 'px;height:' + (line.to - line.from) + 'px;width:0;border-left:' +
+        line.rule + '"></div>');
+    }
+  });
+  parts.push(cells.join(''));
+  parts.push('</div>');
+  return parts.join('');
+}
+
 function renderSheetHtml(sheet, info, kind, gridLines) {
   var range = XLSX.utils.decode_range(sheet['!ref']);
   var merges = sheet['!merges'] || [];
@@ -318,17 +438,26 @@ function renderSheetHtml(sheet, info, kind, gridLines) {
   return parts.join('');
 }
 
-/* Excel's export often fits a sheet on one page. If the sheet runs a little
-   over, scale it down instead of letting it spill onto a second sheet. */
+/* Excel's export often fits a sheet on one page at a slightly reduced scale.
+   The same scale also keeps labels inside their narrow columns. */
 function fitToPage() {
   var pageHeight = (297 - 20) / 25.4 * 96;
+  var sized = host.querySelectorAll('.xls');
+  for (var i = 0; i < sized.length; i++) {
+    var xls = sized[i];
+    xls.style.zoom = '';
+    var height = xls.offsetHeight;
+    var fit = height > 0 ? pageHeight / height : 1;
+    xls.style.zoom = Math.min(0.78, fit).toFixed(3);
+  }
   var pages = host.querySelectorAll('.sheet');
-  for (var i = 0; i < pages.length; i++) {
-    var box = pages[i];
+  for (var j = 0; j < pages.length; j++) {
+    var box = pages[j];
+    if (box.querySelector('.xls')) continue;
     box.style.zoom = '';
-    var height = box.scrollHeight;
-    if (height > pageHeight) {
-      box.style.zoom = Math.max(0.5, pageHeight / height).toFixed(3);
+    var boxHeight = box.scrollHeight;
+    if (boxHeight > pageHeight) {
+      box.style.zoom = Math.max(0.5, pageHeight / boxHeight).toFixed(3);
     }
   }
 }
@@ -388,6 +517,8 @@ function buildSheets(book, kind, info, gridLines) {
               cell.style.border = '1px solid #888';
             });
           }
+        } else if (styles && styles.cols && styles.cols.length) {
+          wrap.innerHTML = renderSizedSheet(sheet, styles);
         } else {
           wrap.innerHTML = renderSheetHtml(sheet, styles, kind, gridLines);
         }
@@ -452,7 +583,11 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
   if (fontsEl) {
     Array.prototype.forEach.call(fontsEl.children, function (font) {
       var bold = font.getElementsByTagName('b')[0];
-      fonts.push(!!bold && bold.getAttribute('val') !== '0');
+      var size = font.getElementsByTagName('sz')[0];
+      fonts.push({
+        bold: !!bold && bold.getAttribute('val') !== '0',
+        size: size ? parseFloat(size.getAttribute('val') || '0') : 0
+      });
     });
   }
 
@@ -460,9 +595,12 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
   var xfsEl = st.getElementsByTagName('cellXfs')[0];
   if (xfsEl) {
     Array.prototype.forEach.call(xfsEl.children, function (xf) {
+      var alignment = xf.getElementsByTagName('alignment')[0];
       xfs.push({
         borderId: parseInt(xf.getAttribute('borderId') || '0', 10),
-        fontId: parseInt(xf.getAttribute('fontId') || '0', 10)
+        fontId: parseInt(xf.getAttribute('fontId') || '0', 10),
+        wrap: !!alignment && alignment.getAttribute('wrapText') === '1',
+        align: alignment ? alignment.getAttribute('horizontal') : null
       });
     });
   }
@@ -487,7 +625,7 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
     if (!file) return Promise.resolve(null);
     return file.async('string').then(function (xml) {
       var doc = parser.parseFromString(xml, 'application/xml');
-      var out = { borders: {}, bold: {}, cols: [] };
+      var out = { borders: {}, bold: {}, cols: [], wrap: {}, align: {}, size: {} };
       var colsEl = doc.getElementsByTagName('cols')[0];
       if (colsEl) {
         Array.prototype.forEach.call(colsEl.children, function (col) {
@@ -507,7 +645,11 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
         var key = XLSX.utils.decode_cell(ref);
         var mapKey = key.r + ':' + key.c;
         if (border && Object.keys(border).length) out.borders[mapKey] = border;
-        if (fonts[xf.fontId]) out.bold[mapKey] = true;
+        var font = fonts[xf.fontId];
+        if (font && font.bold) out.bold[mapKey] = true;
+        if (font && font.size) out.size[mapKey] = font.size;
+        if (xf.wrap) out.wrap[mapKey] = true;
+        if (xf.align) out.align[mapKey] = xf.align;
       });
       return out;
     });
