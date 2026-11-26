@@ -68,7 +68,9 @@ object Office {
             lower.endsWith(".docx") -> "docx"
             lower.endsWith(".doc") -> "doc"
             lower.endsWith(".rtf") -> "rtf"
-            lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".ods") -> "sheet"
+            lower.endsWith(".xlsx") -> "xlsx"
+            lower.endsWith(".xls") -> "xls"
+            lower.endsWith(".ods") -> "ods"
             lower.endsWith(".csv") -> "csv"
             lower.endsWith(".tsv") -> "tsv"
             lower.endsWith(".md") || lower.endsWith(".markdown") -> "md"
@@ -150,7 +152,8 @@ object Office {
                     "docx" -> "convertBase64('$encoded')"
                     "doc" -> "convertDoc('$encoded')"
                     "rtf" -> "convertRtf('$encoded')"
-                    "sheet", "csv", "tsv" -> "convertSheet('$encoded','$kind')"
+                    "sheet", "xlsx", "xls", "ods", "csv", "tsv" ->
+                        "convertSheet('$encoded','$kind')"
                     else -> "convertText('$encoded','$kind')"
                 }
                 web.evaluateJavascript(call) { }

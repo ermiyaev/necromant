@@ -36,6 +36,8 @@
   .sheet h3 { font: 600 12pt sans-serif; margin: 0 0 4mm 0; }
   .sheet table { border-collapse: collapse; width: 100%; table-layout: auto; }
   .sheet tr { page-break-inside: avoid; break-inside: avoid; }
+  .sheet td, .sheet th { padding: 2px 4px; font: 10pt sans-serif; vertical-align: top; }
+  .sheet table.grid td, .sheet table.grid th { border: 1px solid #888; }
   .sheet table.wide { table-layout: fixed; }
   .sheet table.wide td, .sheet table.wide th {
     font-size: 8pt;
@@ -43,7 +45,6 @@
     word-break: break-word;
     overflow-wrap: anywhere;
   }
-  .sheet td, .sheet th { border: 1px solid #888; padding: 2px 4px; font: 10pt sans-serif; }
 
   /* The document model reader: structure from the file, layout from CSS. */
   .doc { font-size: 11pt; }
@@ -212,22 +213,144 @@ function convertBase64(b64) {
   }
 }
 
+/* Excel draws only the borders the author set; the sheet is rendered from the
+   cell styles instead of boxing every cell. */
+var BORDER_RULES = {
+  thin: '1px solid', medium: '2px solid', thick: '3px solid',
+  dashed: '1px dashed', dotted: '1px dotted', double: '3px double',
+  hair: '1px solid', dashDot: '1px dashed', dashDotDot: '1px dotted',
+  mediumDashed: '2px dashed', mediumDashDot: '2px dashed'
+};
+
+function borderRule(side) {
+  if (!side || !side.style) return '';
+  var rule = BORDER_RULES[side.style] || '1px solid';
+  var rgb = side.color && side.color.rgb ? String(side.color.rgb) : '';
+  var color = rgb.length >= 6 ? '#' + rgb.slice(-6) : '#000';
+  return rule + ' ' + color;
+}
+
+function borderCss(border) {
+  var out = [];
+  ['top', 'bottom', 'left', 'right'].forEach(function (side) {
+    var rule = borderRule(border[side]);
+    if (rule) out.push('border-' + side + ':' + rule);
+  });
+  return out.join(';');
+}
+
+function cellCss(cell) {
+  if (!cell || !cell.s) return '';
+  var s = cell.s;
+  var out = [];
+  if (s.border) {
+    ['top', 'bottom', 'left', 'right'].forEach(function (side) {
+      var rule = borderRule(s.border[side]);
+      if (rule) out.push('border-' + side + ':' + rule);
+    });
+  }
+  if (s.alignment) {
+    var a = s.alignment;
+    if (a.horizontal && a.horizontal !== 'general') out.push('text-align:' + a.horizontal);
+    if (a.vertical === 'center') out.push('vertical-align:middle');
+  }
+  if (s.font) {
+    if (s.font.bold) out.push('font-weight:700');
+    if (s.font.italic) out.push('font-style:italic');
+  }
+  return out.join(';');
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderSheetHtml(sheet, info, kind) {
+  var range = XLSX.utils.decode_range(sheet['!ref']);
+  var merges = sheet['!merges'] || [];
+  var covered = {};
+  var origins = {};
+  merges.forEach(function (m) {
+    origins[m.s.r + ':' + m.s.c] = m;
+    for (var R = m.s.r; R <= m.e.r; R++) {
+      for (var C = m.s.c; C <= m.e.c; C++) {
+        if (R !== m.s.r || C !== m.s.c) covered[R + ':' + C] = true;
+      }
+    }
+  });
+
+  var parts = ['<table>'];
+  for (var R = range.s.r; R <= range.e.r; R++) {
+    var row = sheet['!rows'] && sheet['!rows'][R];
+    if (row && (row.hidden || row.hpt === 0)) continue;
+    parts.push(row && row.hpt ? '<tr style="height:' + row.hpt + 'pt">' : '<tr>');
+    for (var C = range.s.c; C <= range.e.c; C++) {
+      var key = R + ':' + C;
+      if (covered[key]) continue;
+      var cell = sheet[XLSX.utils.encode_cell({ r: R, c: C })];
+      var span = origins[key];
+      var attrs = '';
+      if (span) {
+        if (span.e.c > C) attrs += ' colspan="' + (span.e.c - C + 1) + '"';
+        if (span.e.r > R) attrs += ' rowspan="' + (span.e.r - R + 1) + '"';
+      }
+      var css = '';
+      var border = info && info.borders ? info.borders[key] : null;
+      if (border) css = borderCss(border);
+      else css = cellCss(cell);
+      if (info && info.bold && info.bold[key] && css.indexOf('font-weight') < 0) {
+        css += (css ? ';' : '') + 'font-weight:700';
+      }
+      if (css) attrs += ' style="' + css + '"';
+      var text = cell ? XLSX.utils.format_cell(cell) : '';
+      if (!text && /border-/.test(css)) text = '\u00a0';
+      parts.push('<td' + attrs + '>' + escapeHtml(text) + '</td>');
+    }
+    parts.push('</tr>');
+  }
+  parts.push('</table>');
+  return parts.join('');
+}
+
 function convertSheet(b64, kind) {
   reset();
   setPageMargins();
   try {
+    var bytes = b64bytes(b64);
     var book;
     if (kind === 'csv' || kind === 'tsv') {
-      var text = decodeText(b64bytes(b64));
+      var text = decodeText(bytes);
       var sep = kind === 'tsv' ? '\t' : guessSeparator(text);
       book = XLSX.read(text, { type: 'string', FS: sep });
     } else {
-      book = XLSX.read(b64bytes(b64), { type: 'array' });
+      book = XLSX.read(bytes, { type: 'array', cellStyles: true });
     }
+    if (kind === 'xlsx') {
+      readXlsxStyles(bytes).then(function (info) {
+        buildSheets(book, kind, info);
+      }).catch(function () {
+        buildSheets(book, kind, null);
+      });
+    } else {
+      buildSheets(book, kind, null);
+    }
+    return 'started';
+  } catch (e) {
+    window.__done = 'err:' + e.message;
+    return 'started';
+  }
+}
+
+function buildSheets(book, kind, info) {
+  try {
     var titled = kind !== 'csv' && kind !== 'tsv';
     var made = 0;
     var lastError = null;
-    book.SheetNames.forEach(function (name) {
+    book.SheetNames.forEach(function (name, index) {
       var sheet = book.Sheets[name];
       // Chart sheets and empty sheets have no cell range and cannot be printed.
       if (!sheet || !sheet['!ref']) return;
@@ -241,7 +364,21 @@ function convertSheet(b64, kind) {
         }
         var wrap = document.createElement('div');
         trimSheetRange(sheet);
-        wrap.innerHTML = XLSX.utils.sheet_to_html(sheet, { editable: false });
+        var grid = kind === 'csv' || kind === 'tsv' || kind === 'ods' || kind === 'xls';
+        var styles = info ? info[index] : null;
+        if (kind === 'xlsx' && !styles) grid = true;
+        if (grid) {
+          wrap.innerHTML = XLSX.utils.sheet_to_html(sheet, { editable: false });
+          var plain = wrap.querySelector('table');
+          if (plain) {
+            plain.className = 'grid';
+            Array.prototype.forEach.call(plain.querySelectorAll('td,th'), function (cell) {
+              cell.style.border = '1px solid #888';
+            });
+          }
+        } else {
+          wrap.innerHTML = renderSheetHtml(sheet, styles, kind);
+        }
         box.appendChild(wrap);
         host.appendChild(box);
         made++;
@@ -252,11 +389,106 @@ function convertSheet(b64, kind) {
     if (!made) throw (lastError || new Error('В книге нет данных'));
     fitTables();
     window.__done = 'ok:0';
-    return 'started';
   } catch (e) {
     window.__done = 'err:' + e.message;
-    return 'started';
   }
+}
+
+/** Excel keeps borders in the workbook styles, not in the cell values. */
+function readXlsxStyles(bytes) {
+  return JSZip.loadAsync(bytes).then(function (zip) {
+    var styles = zip.file('xl/styles.xml');
+    var workbook = zip.file('xl/workbook.xml');
+    var rels = zip.file('xl/_rels/workbook.xml.rels');
+    if (!styles || !workbook || !rels) return null;
+    return Promise.all([
+      styles.async('string'),
+      workbook.async('string'),
+      rels.async('string')
+    ]).then(function (parts) {
+      return parseXlsxStyles(zip, parts[0], parts[1], parts[2]);
+    });
+  });
+}
+
+function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
+  var parser = new DOMParser();
+  var st = parser.parseFromString(stylesXml, 'application/xml');
+  var wb = parser.parseFromString(workbookXml, 'application/xml');
+  var rl = parser.parseFromString(relsXml, 'application/xml');
+
+  var borderList = [];
+  var bordersEl = st.getElementsByTagName('borders')[0];
+  if (bordersEl) {
+    Array.prototype.forEach.call(bordersEl.children, function (border) {
+      var def = {};
+      ['left', 'right', 'top', 'bottom'].forEach(function (side) {
+        var el = border.getElementsByTagName(side)[0];
+        if (!el) return;
+        var style = el.getAttribute('style');
+        if (!style) return;
+        var color = el.getElementsByTagName('color')[0];
+        def[side] = { style: style, rgb: color ? color.getAttribute('rgb') : null };
+      });
+      borderList.push(def);
+    });
+  }
+
+  var fonts = [];
+  var fontsEl = st.getElementsByTagName('fonts')[0];
+  if (fontsEl) {
+    Array.prototype.forEach.call(fontsEl.children, function (font) {
+      var bold = font.getElementsByTagName('b')[0];
+      fonts.push(!!bold && bold.getAttribute('val') !== '0');
+    });
+  }
+
+  var xfs = [];
+  var xfsEl = st.getElementsByTagName('cellXfs')[0];
+  if (xfsEl) {
+    Array.prototype.forEach.call(xfsEl.children, function (xf) {
+      xfs.push({
+        borderId: parseInt(xf.getAttribute('borderId') || '0', 10),
+        fontId: parseInt(xf.getAttribute('fontId') || '0', 10)
+      });
+    });
+  }
+
+  var relMap = {};
+  Array.prototype.forEach.call(rl.getElementsByTagName('Relationship'), function (rel) {
+    relMap[rel.getAttribute('Id')] = rel.getAttribute('Target');
+  });
+
+  var sheets = Array.prototype.slice.call(wb.getElementsByTagName('sheet'));
+  return Promise.all(sheets.map(function (sheetEl) {
+    var rid = sheetEl.getAttribute('r:id') ||
+      sheetEl.getAttributeNS(
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships',
+        'id'
+      );
+    var target = relMap[rid] || '';
+    if (!target) return Promise.resolve(null);
+    if (target.charAt(0) === '/') target = target.slice(1);
+    else target = 'xl/' + target;
+    var file = zip.file(target);
+    if (!file) return Promise.resolve(null);
+    return file.async('string').then(function (xml) {
+      var doc = parser.parseFromString(xml, 'application/xml');
+      var out = { borders: {}, bold: {} };
+      Array.prototype.forEach.call(doc.getElementsByTagName('c'), function (cell) {
+        var ref = cell.getAttribute('r');
+        if (!ref) return;
+        var styleIndex = parseInt(cell.getAttribute('s') || '0', 10);
+        var xf = xfs[styleIndex] || { borderId: 0, fontId: 0 };
+        var border = borderList[xf.borderId];
+        var key = XLSX.utils.decode_cell(ref);
+        var mapKey = key.r + ':' + key.c;
+        if (border && Object.keys(border).length) out.borders[mapKey] = border;
+        if (fonts[xf.fontId]) out.bold[mapKey] = true;
+      });
+      return out;
+    });
+  }));
 }
 
 /* Excel reports a used range that includes formatted-but-empty rows: the act
