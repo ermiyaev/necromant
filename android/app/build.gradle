@@ -21,6 +21,12 @@ android {
             storePassword "necromant2026"
             keyAlias "necromant"
             keyPassword "necromant2026"
+            // v1 is for Android 6 and older; v3 lets the key be rotated later
+            // without changing the package. Play Protect reads the same key.
+            enableV1Signing = false
+            enableV2Signing = true
+            enableV3Signing = true
+            enableV4Signing = true
         }
     }
 
