@@ -68,6 +68,7 @@ class ScanActivity : Activity() {
     private var previewSize: Size? = null
     private var flashMode = 0
     private var flashAvailable = false
+    private var focusMode: Int? = null
     private var taking = false
     private var background: HandlerThread? = null
     private var handler: Handler? = null
@@ -175,13 +176,34 @@ class ScanActivity : Activity() {
         }
         val cameraManager = manager ?: return
         try {
-            val id = cameraManager.cameraIdList.firstOrNull { candidate ->
+            val ids = cameraManager.cameraIdList
+            fun isBack(candidate: String): Boolean = try {
                 cameraManager.getCameraCharacteristics(candidate)
                     .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } ?: cameraManager.cameraIdList.firstOrNull() ?: run {
-                toast(getString(R.string.scan_camera_failed))
-                return
+            } catch (e: Exception) {
+                false
             }
+            // Camera "0" is the primary back camera by Android convention. Picking
+            // the first back-facing id can land on an ultra-wide or a depth
+            // camera on phones with several rear lenses.
+            val id = ids.firstOrNull { it == "0" && isBack(it) }
+                ?: ids.firstOrNull { candidate ->
+                    isBack(candidate) && try {
+                        val caps = cameraManager.getCameraCharacteristics(candidate)
+                            .get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                            ?: intArrayOf()
+                        caps.contains(
+                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA,
+                        )
+                    } catch (e: Exception) {
+                        false
+                    }
+                }
+                ?: ids.firstOrNull { isBack(it) }
+                ?: run {
+                    toast(getString(R.string.scan_camera_failed))
+                    return
+                }
             cameraId = id
             val traits = cameraManager.getCameraCharacteristics(id)
             sensorOrientation = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
@@ -195,6 +217,20 @@ class ScanActivity : Activity() {
             ) ?: return
             val still = chooseStill(map.getOutputSizes(ImageFormat.JPEG) ?: arrayOf()) ?: return
             previewSize = preview
+            val afModes = traits.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                ?: intArrayOf()
+            focusMode = when {
+                afModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) ->
+                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+                afModes.contains(CaptureRequest.CONTROL_AF_MODE_AUTO) ->
+                    CaptureRequest.CONTROL_AF_MODE_AUTO
+                else -> null
+            }
+            android.util.Log.i(
+                "Scan",
+                "camera=$id preview=${preview.width}x${preview.height} " +
+                    "still=${still.width}x${still.height} sensor=$sensorOrientation",
+            )
             this.preview.surfaceTexture?.setDefaultBufferSize(preview.width, preview.height)
             val surface = Surface(this.preview.surfaceTexture)
             reader?.close()
@@ -237,6 +273,7 @@ class ScanActivity : Activity() {
                             ).apply {
                                 addTarget(surface)
                                 applyFlash(this)
+                                focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
                             }
                             configured.setRepeatingRequest(request.build(), null, handler)
                             runOnUiThread { configureTransform(preview.width, preview.height) }
@@ -280,6 +317,7 @@ class ScanActivity : Activity() {
             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader?.surface ?: return)
                 applyFlash(this)
+                focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
                 set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation())
             }
             session.capture(request.build(), null, handler)
@@ -336,24 +374,31 @@ class ScanActivity : Activity() {
 
     private fun configureTransform(viewWidth: Int, viewHeight: Int) {
         val size = previewSize ?: return
-        val rotation = windowManager.defaultDisplay.rotation
+        val device = when (windowManager.defaultDisplay.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        val relative = ((sensorOrientation - device) % 360 + 360) % 360
+        val quarter = relative == 90 || relative == 270
+        val shownW = if (quarter) size.height else size.width
+        val shownH = if (quarter) size.width else size.height
+        val scale = max(
+            viewWidth.toFloat() / shownW,
+            viewHeight.toFloat() / shownH,
+        )
+        val cx = viewWidth / 2f
+        val cy = viewHeight / 2f
         val matrix = Matrix()
         val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
-        val bufferRect = RectF(0f, 0f, size.height.toFloat(), size.width.toFloat())
-        val centerX = viewRect.centerX()
-        val centerY = viewRect.centerY()
-        if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
-            bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY())
-            matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-            val scale = max(
-                viewHeight.toFloat() / size.height,
-                viewWidth.toFloat() / size.width,
-            )
-            matrix.postScale(scale, scale, centerX, centerY)
-            matrix.postRotate((90 * (rotation - 2)).toFloat(), centerX, centerY)
-        } else if (rotation == Surface.ROTATION_180) {
-            matrix.postRotate(180f, centerX, centerY)
-        }
+        val bufferRect = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
+        bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
+        // Undo the TextureView's stretch, then turn the frame upright and scale
+        // it uniformly: a 4:3 stream is cropped, never squeezed into the screen.
+        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
+        matrix.postRotate(relative.toFloat(), cx, cy)
+        matrix.postScale(scale, scale, cx, cy)
         preview.setTransform(matrix)
     }
 
@@ -394,6 +439,7 @@ class ScanActivity : Activity() {
             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(Surface(preview.surfaceTexture))
                 applyFlash(this)
+                focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
             }
             session.setRepeatingRequest(request.build(), null, handler)
         } catch (e: Exception) {
@@ -403,9 +449,15 @@ class ScanActivity : Activity() {
 
     private fun choosePreview(sizes: Array<Size>, w: Int, h: Int): Size? {
         if (sizes.isEmpty()) return null
-        val ratio = if (h == 0) 4f / 3f else w.toFloat() / h
+        // The document is the subject: a 4:3 stream has the same shape as the
+        // still capture and the least distortion. The view crops it.
+        val fourThree = sizes.filter {
+            it.width <= 1920 && it.height <= 1920 &&
+                abs(it.width.toFloat() / it.height - 4f / 3f) < 0.06f
+        }
+        if (fourThree.isNotEmpty()) return fourThree.maxByOrNull { it.width * it.height }
         return sizes.filter { it.width <= 1920 && it.height <= 1920 }
-            .minByOrNull { abs(it.width.toFloat() / it.height - ratio) }
+            .minByOrNull { abs(it.width.toFloat() / it.height - 4f / 3f) }
             ?: sizes.minByOrNull { it.width * it.height }
     }
 
