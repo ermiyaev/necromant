@@ -61,6 +61,11 @@ class HelpActivity : Activity() {
                         RouterCheck.Result.NO_LINK -> R.string.check_no_link
                     }
                     show(result, text, verdict == RouterCheck.Result.READY)
+                    if (verdict == RouterCheck.Result.READY) {
+                        result.append(
+                            "\n\n" + getString(R.string.check_direct_note),
+                        )
+                    }
                 }
             }.start()
         }

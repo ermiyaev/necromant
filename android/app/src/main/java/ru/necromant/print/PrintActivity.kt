@@ -1044,6 +1044,15 @@ class PrintActivity : Activity() {
             toast(getString(R.string.print_preparing))
             return
         }
+        if (Prefs.mode(this) == "direct") {
+            // The phone can test the router's print server, but it cannot speak
+            // CAPT yet; sending to the saved computer address would only lie.
+            val text = "Прямая печать с телефона пока не поддерживается. " +
+                "Включите компьютер с «Некромантом» и выберите «Через компьютер»."
+            findViewById<TextView>(R.id.result).text = text
+            toast(text)
+            return
+        }
         val pages = ranges()
         if (pages == null) {
             toast(getString(R.string.print_range_bad))

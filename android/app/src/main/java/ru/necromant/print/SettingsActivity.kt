@@ -66,6 +66,9 @@ class SettingsActivity : Activity() {
             Prefs.setMode(this, if (isDirect) "direct" else "host")
             schemeHost.active = !isDirect
             schemeDirect.active = isDirect
+            if (isDirect) {
+                toast(getString(R.string.direct_unavailable))
+            }
         }
 
         findViewById<Button>(R.id.testPage).setOnClickListener { sendTestPage() }

@@ -86,6 +86,8 @@
     <string name="scan_shot_count">Снято: %1$d</string>
     <string name="scan_processing">Обрабатываю…</string>
     <string name="scan_print">Напечатать</string>
+    <string name="direct_unavailable">Прямая печать с телефона пока не поддерживается — нужен компьютер с «Некромантом».</string>
+    <string name="check_direct_note">Принт-сервер и принтер отвечают. Но прямая печать с телефона пока не поддерживается: задания идут через компьютер.</string>
     <string name="scan_crop_hint">Тяните углы, стороны или всю рамку · лупа подскажет</string>
     <string name="how_it_works">Как это работает</string>
     <string name="how_step_1">1. Служба печати включается один раз в настройках Android.</string>
