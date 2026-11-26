@@ -357,19 +357,33 @@ function renderSizedSheet(sheet, info) {
         'height:' + height + 'px',
         'box-sizing:border-box'
       ];
+      var valign = info.valign[key] || 'bottom';
+      var italic = info.italic[key] ? 'font-style:italic;' : '';
+      var underline = info.underline[key] ? 'text-decoration:underline;' : '';
+      var color = info.color[key] ? 'color:' + info.color[key] + ';' : '';
       var inner;
       if (info.wrap[key]) {
-        css.push('white-space:normal', 'overflow:hidden', 'word-wrap:break-word', 'padding:1px 3px');
+        css.push('white-space:normal', 'overflow:hidden', 'word-wrap:break-word', 'padding:1px 3px', 'display:flex');
+        css.push('align-items:' + (valign === 'center' ? 'center'
+          : valign === 'top' ? 'flex-start' : 'flex-end'));
         if (info.align[key]) css.push('text-align:' + info.align[key]);
-        inner = escapeHtml(text);
+        inner = '<div style="width:100%;' + italic + underline + color + '">' +
+          escapeHtml(text) + '</div>';
       } else {
         // Text that does not fit runs over the empty neighbour, and a
         // right-aligned label runs to the left, as in Excel.
-        var anchor = 'left:3px;';
-        if (info.align[key] === 'right') anchor = 'right:3px;';
-        else if (info.align[key] === 'center') anchor = 'left:50%;transform:translateX(-50%);';
-        inner = '<span style="position:absolute;top:1px;white-space:nowrap;' +
-          anchor + '">' + escapeHtml(text) + '</span>';
+        var hpos = 'left:3px;';
+        var htrans = '';
+        if (info.align[key] === 'right') hpos = 'right:3px;';
+        else if (info.align[key] === 'center') { hpos = 'left:50%;'; htrans = 'translateX(-50%)'; }
+        var vpos = 'bottom:1px;';
+        var vtrans = '';
+        if (valign === 'center') { vpos = 'top:50%;'; vtrans = 'translateY(-50%)'; }
+        else if (valign === 'top') { vpos = 'top:1px;'; }
+        var transform = [htrans, vtrans].filter(Boolean).join(' ');
+        inner = '<span style="position:absolute;white-space:nowrap;' + hpos + vpos +
+          (transform ? 'transform:' + transform + ';' : '') + italic + underline + color +
+          '">' + escapeHtml(text) + '</span>';
       }
       if (info.size[key]) css.push('font-size:' + info.size[key] + 'pt');
       if (info.bold[key]) css.push('font-weight:700');
@@ -593,10 +607,16 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
   if (fontsEl) {
     Array.prototype.forEach.call(fontsEl.children, function (font) {
       var bold = font.getElementsByTagName('b')[0];
+      var italic = font.getElementsByTagName('i')[0];
+      var underline = font.getElementsByTagName('u')[0];
       var size = font.getElementsByTagName('sz')[0];
+      var color = font.getElementsByTagName('color')[0];
       fonts.push({
         bold: !!bold && bold.getAttribute('val') !== '0',
-        size: size ? parseFloat(size.getAttribute('val') || '0') : 0
+        italic: !!italic && italic.getAttribute('val') !== '0',
+        underline: !!underline && underline.getAttribute('val') !== '0',
+        size: size ? parseFloat(size.getAttribute('val') || '0') : 0,
+        color: color ? color.getAttribute('rgb') : null
       });
     });
   }
@@ -610,7 +630,8 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
         borderId: parseInt(xf.getAttribute('borderId') || '0', 10),
         fontId: parseInt(xf.getAttribute('fontId') || '0', 10),
         wrap: !!alignment && alignment.getAttribute('wrapText') === '1',
-        align: alignment ? alignment.getAttribute('horizontal') : null
+        align: alignment ? alignment.getAttribute('horizontal') : null,
+        valign: alignment ? alignment.getAttribute('vertical') : null
       });
     });
   }
@@ -635,7 +656,10 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
     if (!file) return Promise.resolve(null);
     return file.async('string').then(function (xml) {
       var doc = parser.parseFromString(xml, 'application/xml');
-      var out = { borders: {}, bold: {}, cols: [], wrap: {}, align: {}, size: {} };
+      var out = {
+        borders: {}, bold: {}, cols: [], wrap: {}, align: {}, size: {},
+        valign: {}, italic: {}, underline: {}, color: {}
+      };
       var colsEl = doc.getElementsByTagName('cols')[0];
       if (colsEl) {
         Array.prototype.forEach.call(colsEl.children, function (col) {
@@ -658,8 +682,14 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
         var font = fonts[xf.fontId];
         if (font && font.bold) out.bold[mapKey] = true;
         if (font && font.size) out.size[mapKey] = font.size;
+        if (font && font.italic) out.italic[mapKey] = true;
+        if (font && font.underline) out.underline[mapKey] = true;
+        if (font && font.color && font.color.length >= 6) {
+          out.color[mapKey] = '#' + font.color.slice(-6);
+        }
         if (xf.wrap) out.wrap[mapKey] = true;
         if (xf.align) out.align[mapKey] = xf.align;
+        out.valign[mapKey] = xf.valign || 'bottom';
       });
       return out;
     });
