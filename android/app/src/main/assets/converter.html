@@ -347,9 +347,20 @@ function renderSizedSheet(sheet, info) {
   var rowH = [];
   var ys = [];
   var totalH = 0;
+  var rowFont = {};
+  if (info.size) {
+    Object.keys(info.size).forEach(function (key) {
+      var parts = key.split(':');
+      var r = parseInt(parts[0], 10);
+      var size = info.size[key];
+      if (!(r in rowFont) || size > rowFont[r]) rowFont[r] = size;
+    });
+  }
   for (var r = range.s.r; r <= range.e.r; r++) {
     var row = sheet['!rows'] && sheet['!rows'][r];
     var h = row && row.hpt ? Math.round(row.hpt * 96 / 72) : 19;
+    var need = Math.round((rowFont[r] || 11) * 1.35 + 4);
+    if (need > h) h = need;
     rowH.push(h);
     ys.push(totalH);
     totalH += h;
@@ -435,6 +446,8 @@ function renderSizedSheet(sheet, info) {
         inner = '<span style="position:absolute;white-space:nowrap;' + hpos + vpos +
           (transform ? 'transform:' + transform + ';' : '') + italic + underline + color +
           '">' + escapeHtml(text) + '</span>';
+        // Clip at the row's top and bottom, but never sideways.
+        css.push('clip-path:inset(0 -2000px 0 -2000px)');
       }
       if (info.size[key]) css.push('font-size:' + info.size[key] + 'pt');
       if (info.bold[key]) css.push('font-weight:700');
@@ -481,25 +494,32 @@ function renderSizedSheet(sheet, info) {
 }
 
 /* Charts live in xl/charts; the drawing tells where each one sits. */
-function parseChartXml(xml) {
-  var type = /<c:lineChart>/.test(xml) ? 'line'
-    : /<c:barChart>/.test(xml) ? 'bar'
-    : /<c:pieChart>/.test(xml) ? 'pie' : 'line';
-  var titleMatch = xml.match(/<c:title>[\s\S]*?<a:t>([^<]*)<\/a:t>/);
+function parseChartXml(xml, book) {
+  var type = /<(?:c:)?lineChart>/.test(xml) ? 'line'
+    : /<(?:c:)?barChart>/.test(xml) ? 'bar'
+    : /<(?:c:)?pieChart>/.test(xml) ? 'pie' : 'line';
+  var titleMatch = xml.match(/<(?:c:)?title>[\s\S]*?<a:t>([^<]*)<\/a:t>/);
   var title = titleMatch ? decodeXml(titleMatch[1]) : '';
-  var ser = (xml.match(/<c:ser>[\s\S]*?<\/c:ser>/) || [''])[0];
+  var ser = (xml.match(/<(?:c:)?ser>[\s\S]*?<\/(?:c:)?ser>/) || [''])[0];
   function points(tag) {
-    var block = (ser.match(new RegExp('<c:' + tag + '>[\\s\\S]*?</c:' + tag + '>')) || [''])[0];
+    var block = (ser.match(new RegExp('<(?:c:)?' + tag + '>[\\s\\S]*?</(?:c:)?' + tag + '>')) || [''])[0];
     var out = [];
-    var re = /<c:pt idx="(\d+)"><c:v>([^<]*)<\/c:v><\/c:pt>/g;
+    var re = /<(?:c:)?pt idx="(\d+)"><(?:c:)?v>([^<]*)<\/(?:c:)?v><\/(?:c:)?pt>/g;
     var m;
     while ((m = re.exec(block))) out[+m[1]] = decodeXml(m[2]);
     return out;
   }
   var cats = points('cat');
   var vals = points('val').map(Number);
+  if (!vals.length && book) {
+    // A chart without a cache keeps only the range: read the cells themselves.
+    var valRef = ser.match(/<(?:c:)?val>[\s\S]*?<(?:c:)?f>([^<]+)<\/(?:c:)?f>/);
+    var catRef = ser.match(/<(?:c:)?cat>[\s\S]*?<(?:c:)?f>([^<]+)<\/(?:c:)?f>/);
+    if (catRef) cats = resolveChartRange(book, catRef[1], false) || [];
+    if (valRef) vals = (resolveChartRange(book, valRef[1], true) || []).map(Number);
+  }
   var colorMatch = ser.match(/<a:srgbClr val="([0-9A-Fa-f]{6})"/);
-  var maxMatch = xml.match(/<c:max val="([\d.]+)"\/>/);
+  var maxMatch = xml.match(/<(?:c:)?max val="([\d.]+)"\s*\/>/);
   return {
     type: type,
     title: title,
@@ -509,6 +529,31 @@ function parseChartXml(xml) {
     max: maxMatch ? parseFloat(maxMatch[1]) : null,
     min: 0
   };
+}
+
+/** "Отчёт!$B$11:$B$15" -> the values of those cells. */
+function resolveChartRange(book, ref, numeric) {
+  var m = /^(?:'([^']+)'|([^!]+))!\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)$/.exec(ref);
+  if (!m) return null;
+  var name = (m[1] || m[2] || '').trim();
+  var sheet = book.Sheets[name];
+  if (!sheet) {
+    var found = Object.keys(book.Sheets).find(function (key) {
+      return key.trim() === name;
+    });
+    sheet = found ? book.Sheets[found] : null;
+  }
+  if (!sheet) return null;
+  var from = XLSX.utils.decode_cell(m[3] + m[4]);
+  var to = XLSX.utils.decode_cell(m[5] + m[6]);
+  var out = [];
+  for (var r = from.r; r <= to.r; r++) {
+    var cell = sheet[XLSX.utils.encode_cell({ r: r, c: from.c })];
+    if (!cell) out.push('');
+    else if (numeric) out.push(cell.v);
+    else out.push(cell.w !== undefined ? cell.w : cell.v);
+  }
+  return out;
 }
 
 function decodeXml(text) {
@@ -576,7 +621,7 @@ function relMapOf(xml) {
   return map;
 }
 
-function loadSheetCharts(zip, sheetPath, sheetXml) {
+function loadSheetCharts(zip, sheetPath, sheetXml, book) {
   var ref = sheetXml.match(/<drawing[^>]*r:id="([^"]+)"/);
   if (!ref) return Promise.resolve([]);
   var dir = sheetPath.replace(/[^/]+$/, '');
@@ -609,7 +654,7 @@ function loadSheetCharts(zip, sheetPath, sheetXml) {
           var chartFile = chartPath ? zip.file(chartPath) : null;
           if (!chartFile) return null;
           return chartFile.async('string').then(function (xml) {
-            anchor.chart = parseChartXml(xml);
+            anchor.chart = parseChartXml(xml, book);
             return anchor;
           });
         })).then(function (list) {
@@ -777,7 +822,7 @@ function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit) {
       book = XLSX.read(bytes, { type: 'array', cellStyles: true });
     }
     if (kind === 'xlsx') {
-      readXlsxStyles(bytes).then(function (info) {
+      readXlsxStyles(bytes, book).then(function (info) {
         buildSheets(book, kind, info, false, scale, fit);
       }).catch(function () {
         buildSheets(book, kind, null, false, scale, fit);
@@ -841,7 +886,7 @@ function buildSheets(book, kind, info, gridLines, scale, fit) {
 }
 
 /** Excel keeps borders in the workbook styles, not in the cell values. */
-function readXlsxStyles(bytes) {
+function readXlsxStyles(bytes, book) {
   return JSZip.loadAsync(bytes).then(function (zip) {
     var styles = zip.file('xl/styles.xml');
     var workbook = zip.file('xl/workbook.xml');
@@ -852,12 +897,12 @@ function readXlsxStyles(bytes) {
       workbook.async('string'),
       rels.async('string')
     ]).then(function (parts) {
-      return parseXlsxStyles(zip, parts[0], parts[1], parts[2]);
+      return parseXlsxStyles(zip, parts[0], parts[1], parts[2], book);
     });
   });
 }
 
-function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
+function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book) {
   var parser = new DOMParser();
   var st = parser.parseFromString(stylesXml, 'application/xml');
   var wb = parser.parseFromString(workbookXml, 'application/xml');
@@ -969,7 +1014,7 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
         if (xf.align) out.align[mapKey] = xf.align;
         out.valign[mapKey] = xf.valign || 'bottom';
       });
-      return loadSheetCharts(zip, target, xml).then(function (charts) {
+      return loadSheetCharts(zip, target, xml, book).then(function (charts) {
         out.charts = charts;
         return out;
       });
