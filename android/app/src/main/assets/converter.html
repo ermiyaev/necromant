@@ -318,6 +318,21 @@ function renderSheetHtml(sheet, info, kind, gridLines) {
   return parts.join('');
 }
 
+/* Excel's export often fits a sheet on one page. If the sheet runs a little
+   over, scale it down instead of letting it spill onto a second sheet. */
+function fitToPage() {
+  var pageHeight = (297 - 20) / 25.4 * 96;
+  var pages = host.querySelectorAll('.sheet');
+  for (var i = 0; i < pages.length; i++) {
+    var box = pages[i];
+    box.style.zoom = '';
+    var height = box.scrollHeight;
+    if (height > pageHeight) {
+      box.style.zoom = Math.max(0.5, pageHeight / height).toFixed(3);
+    }
+  }
+}
+
 function convertSheet(b64, kind, landscape, gridLines) {
   reset();
   setPageMargins(landscape);
@@ -385,6 +400,7 @@ function buildSheets(book, kind, info, gridLines) {
     });
     if (!made) throw (lastError || new Error('В книге нет данных'));
     fitTables();
+    fitToPage();
     window.__done = 'ok:0';
   } catch (e) {
     window.__done = 'err:' + e.message;
