@@ -259,6 +259,22 @@ fn en(ru: &str) -> Option<&'static str> {
         }
         "Сканировать сеть" => "Scan the network",
         "Найти «Некромантов» в этой сети заново" => "Look for other “Necromants” again",
+        "Приём заданий с телефона" => "Accept jobs from the phone",
+        "Принтер подключён к этому компьютеру" => "The printer is on this computer",
+        "Принтера здесь нет — задание можно передать другому «Некроманту»" => {
+            "No printer here — a job can be passed to another “Necromant”"
+        }
+        "Найти «Некромантов»" => "Find “Necromant” computers",
+        "Поиск других компьютеров с «Некромантом» в этой сети" => {
+            "Look for other computers running “Necromant” on this network"
+        }
+        "Принтер отвечает" => "The printer answers",
+        "Принтер не отвечает" => "The printer does not answer",
+        "Принтер не выбран" => "No printer selected",
+        "Печать по сети: адрес принтера не выбран" => "Network printing: no printer address chosen",
+        "Адрес принтера не выбран — нажмите «Найти в сети»" => {
+            "No printer address — press “Find on the network”"
+        }
         "Разрешить печать с телефона и других компьютеров" => {
             "Allow printing from a phone and other computers"
         }

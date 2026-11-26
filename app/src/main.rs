@@ -2931,6 +2931,18 @@ impl App {
                     match phase {
                         Phase::Ready if self.paper_fault => self.export_sheet(),
                         Phase::Ready if self.printer_seen() == Some(false) => {
+                            if let capt::Transport::Net(_, _) = capt::transport() {
+                                let ok = capt::Printer::present();
+                                self.net_seen.store(ok, Ordering::Relaxed);
+                                self.note(
+                                    if ok { Level::Info } else { Level::Warn },
+                                    lang::tr(if ok {
+                                        "Принтер отвечает"
+                                    } else {
+                                        "Принтер не отвечает"
+                                    }),
+                                );
+                            }
                             self.refresh();
                             self.start_monitor();
                             self.note(Level::Info, "Проверка подключения принтера");
@@ -3473,8 +3485,9 @@ impl App {
             }
         });
 
-        // Печать по сети
-        section(ui, "net", &lang::tr("Печать по сети"), true, |ui| {
+        // Приём заданий с телефона: this computer offers its printer to the
+        // phone, and can pass a page on to another «Некромант» with a printer.
+        section(ui, "net", &lang::tr("Приём заданий с телефона"), true, |ui| {
             let mut on = self.net_on;
             if ui
                 .checkbox(
@@ -3488,14 +3501,14 @@ impl App {
             }
             ui.add_space(4.0);
             let role = if capt::Printer::present() {
-                lang::tr("Этот компьютер: Хост — принтер здесь")
+                lang::tr("Принтер подключён к этому компьютеру")
             } else {
-                lang::tr("Этот компьютер: Клиент — печатает через хост")
+                lang::tr("Принтера здесь нет — задание можно передать другому «Некроманту»")
             };
             ui.label(RichText::new(role).size(11.5).color(GREEN_SOFT));
             if ui
-                .button(lang::tr("Сканировать сеть"))
-                .on_hover_text(lang::tr("Найти «Некромантов» в этой сети заново"))
+                .button(lang::tr("Найти «Некромантов»"))
+                .on_hover_text(lang::tr("Поиск других компьютеров с «Некромантом» в этой сети"))
                 .clicked()
             {
                 net::rescan(self.net_port, capt::Printer::present(), self.net_on);
@@ -3557,7 +3570,7 @@ impl App {
                 ui.label(RichText::new(lang::tr("Адрес вручную")).size(11.5).color(MUTED));
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.net_manual)
-                        .hint_text("192.168.1.5:6310")
+                        .hint_text("IP:6310")
                         .desired_width(180.0),
                 );
                 if edit.lost_focus() {
@@ -3616,7 +3629,9 @@ impl App {
                 if let Some(q) = self.snap.queues.iter().find(|q| q.name == self.queue_pick).cloned() {
                     kv(ui, &lang::tr("Драйвер"), if q.driver.is_empty() { "—" } else { &q.driver });
                     kv(ui, &lang::tr("Порт"), if q.port.is_empty() { "—" } else { &q.port });
-                    if q.port.to_ascii_uppercase().starts_with("USB") {
+                    if q.port.to_ascii_uppercase().starts_with("USB")
+                        && matches!(capt::transport(), capt::Transport::Usb)
+                    {
                         ui.label(
                             RichText::new(
                                 "Номер USB001 — это просто гнездо, которое выбрала Windows. \
