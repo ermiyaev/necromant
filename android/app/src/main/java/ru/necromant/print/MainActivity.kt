@@ -75,6 +75,8 @@ class MainActivity : Activity() {
                         "image/*",
                         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         "application/msword",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "application/vnd.ms-excel",
                         "application/rtf",
                     ),
                 )

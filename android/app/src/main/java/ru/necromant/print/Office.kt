@@ -33,18 +33,30 @@ object Office {
     fun isOffice(mime: String, name: String): Boolean {
         val lower = name.lowercase()
         return mime.startsWith("application/vnd.openxmlformats-officedocument.wordprocessingml") ||
+            mime.startsWith("application/vnd.openxmlformats-officedocument.spreadsheetml") ||
             mime == "application/msword" ||
+            mime == "application/vnd.ms-excel" ||
             mime == "application/rtf" ||
             lower.endsWith(".docx") ||
             lower.endsWith(".doc") ||
-            lower.endsWith(".rtf")
+            lower.endsWith(".rtf") ||
+            lower.endsWith(".xlsx") ||
+            lower.endsWith(".xls")
     }
 
     /** Convert `uri` into an A4 PDF in the cache folder. Callback comes on the UI thread. */
     fun convert(activity: Activity, uri: Uri, name: String, done: (File?, String?) -> Unit) {
-        if (!name.lowercase().endsWith(".docx")) {
-            done(null, "Пока конвертирую только DOCX. XLSX и старый .doc — следом.")
-            return
+        val lower = name.lowercase()
+        val kind = when {
+            lower.endsWith(".docx") -> "docx"
+            lower.endsWith(".xlsx") || lower.endsWith(".xls") -> "xlsx"
+            else -> {
+                done(
+                    null,
+                    "Пока конвертирую DOCX и XLSX. Старый .doc, .rtf и презентации — следом.",
+                )
+                return
+            }
         }
         val density = activity.resources.displayMetrics.density
         val web = WebView(activity).apply {
@@ -85,7 +97,8 @@ object Office {
                     return
                 }
                 val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                web.evaluateJavascript("convertBase64('$encoded')") { }
+                val call = if (kind == "xlsx") "convertXlsx" else "convertBase64"
+                web.evaluateJavascript("$call('$encoded')") { }
                 poll(web, ui, 0) { htmlError ->
                     if (htmlError != null) {
                         finish(null, htmlError)
@@ -125,7 +138,9 @@ object Office {
         val attributes = PrintAttributes.Builder()
             .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
             .setResolution(PrintAttributes.Resolution("pdf", "pdf", 300, 300))
-            .setColorMode(PrintAttributes.COLOR_MODE_MONOCHROME)
+            // Keep the document's own grays: the capsule dithers once, for the
+            // printer. A monochrome PDF is already halftoned and produces moire.
+            .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
             .setMinMargins(PrintAttributes.Margins.NO_MARGINS)
             .build()
         val fd = ParcelFileDescriptor.open(

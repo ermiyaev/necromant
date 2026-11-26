@@ -200,6 +200,13 @@ class PrintActivity : Activity() {
         findViewById<TextView>(R.id.fileName).text =
             if (items.size > 1) "${item.name}  (${current + 1} из ${items.size})" else item.name
         findViewById<TextView>(R.id.itemIndex).text = "${current + 1} / ${items.size}"
+        if (item.isOffice) {
+            // A document prints cleanest without halftone; set it before the
+            // preview is ready, so nobody prints the first sheet in Photo mode.
+            val quality = findViewById<RadioGroup>(R.id.qualityGroup)
+            quality.check(R.id.qualityText)
+            Prefs.setQuality(this, "text")
+        }
         syncScale()
         ready = false
         if (sheet.bitmap != null) {
@@ -239,6 +246,10 @@ class PrintActivity : Activity() {
                     if (index != current) return@runOnUiThread
                     isPdf = true
                     preview.interactive = false
+                    // The sheet follows the document's own page, not the last choice.
+                    val portrait = picture == null || picture.width <= picture.height
+                    val group = findViewById<RadioGroup>(R.id.orientationGroup)
+                    group.check(if (portrait) R.id.orientationPortrait else R.id.orientationLandscape)
                     pageCount = counts[index]
                     showCount(pageCount)
                     ready = true
