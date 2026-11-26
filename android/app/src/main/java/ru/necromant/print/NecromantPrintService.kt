@@ -90,7 +90,10 @@ class NecromantPrintService : PrintService() {
                 val pdf = input.readBytes()
                 ui { runCatching { printJob.setProgress(0.6f) } }
                 if (pdf.isEmpty()) failure = "документ пуст"
-                else if (!Ipp.identity(target.host, target.port)) {
+                else if (target.port == 9100) {
+                    failure = "9100 — это порт принтера, а не компьютера. " +
+                        "Для компьютера оставьте 6310."
+                } else if (!Ipp.identity(target.host, target.port)) {
                     failure = "По адресу ${target.host}:${target.port} отвечает не «Некромант» — " +
                         "задание отменено, чтобы не попасть на чужой принтер."
                 } else failure = Ipp.send(target.host, target.port, pdf, name, options)

@@ -1053,6 +1053,13 @@ class PrintActivity : Activity() {
             toast(text)
             return
         }
+        if (Prefs.port(this) == 9100) {
+            val text = "Порт 9100 — это порт принтера, а не компьютера. " +
+                "В настройках компьютера оставьте 6310."
+            findViewById<TextView>(R.id.result).text = text
+            toast(text)
+            return
+        }
         val pages = ranges()
         if (pages == null) {
             toast(getString(R.string.print_range_bad))

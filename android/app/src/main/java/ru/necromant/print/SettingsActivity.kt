@@ -109,14 +109,23 @@ class SettingsActivity : Activity() {
         findViewById<Button>(R.id.testPage).setOnClickListener { sendTestPage() }
 
         findViewById<Button>(R.id.save).setOnClickListener {
+            val chosenPort = port.text.toString().toIntOrNull() ?: 6310
+            if (chosenPort == 9100) {
+                toast(getString(R.string.port_9100))
+                return@setOnClickListener
+            }
             Prefs.setHost(this, host.text.toString())
-            Prefs.setPort(this, port.text.toString().toIntOrNull() ?: 6310)
+            Prefs.setPort(this, chosenPort)
             toast(getString(R.string.ok))
         }
 
         findViewById<Button>(R.id.check).setOnClickListener {
             val h = host.text.toString().trim()
             val p = port.text.toString().toIntOrNull() ?: 6310
+            if (p == 9100) {
+                toast(getString(R.string.port_9100))
+                return@setOnClickListener
+            }
             Thread {
                 val ok = Ipp.probe(h, p)
                 runOnUiThread { toast(getString(if (ok) R.string.ok else R.string.fail)) }

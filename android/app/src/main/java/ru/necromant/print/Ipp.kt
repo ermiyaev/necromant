@@ -98,6 +98,10 @@ object Ipp {
         options: Options = Options(),
     ): String? {
         if (host.isBlank()) return "Не указан адрес компьютера с «Некромантом»."
+        if (port == 9100) {
+            return "9100 — это порт принтера, а не компьютера. " +
+                "Для компьютера обычно 6310; адрес роутера задаётся в режиме «Прямая печать»."
+        }
         return try {
             val url = URL("http://$host:$port/ipp/print")
             val conn = url.openConnection() as HttpURLConnection
@@ -133,6 +137,9 @@ object Ipp {
      */
     fun identity(host: String, port: Int): Boolean {
         if (host.isBlank()) return false
+        // A raw printer port must never be poked with an IPP request: those
+        // bytes are printed as garbage or park the printer in an error.
+        if (port == 9100) return false
         return try {
             val conn = URL("http://$host:$port/ipp/print").openConnection() as HttpURLConnection
             conn.requestMethod = "POST"

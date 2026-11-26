@@ -87,6 +87,7 @@
     <string name="scan_shot_count">Снято: %1$d</string>
     <string name="scan_processing">Обрабатываю…</string>
     <string name="scan_print">Напечатать</string>
+    <string name="port_9100">9100 — это порт принтера, а не компьютера. Для компьютера оставьте 6310.</string>
     <string name="router_section">Роутер с принтером</string>
     <string name="router_hint">Например: 192.168.1.2</string>
     <string name="router_check">Проверить принтер</string>
