@@ -104,6 +104,7 @@
         </LinearLayout>
 
         <LinearLayout style="@style/Card"
+            android:id="@+id/computerCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
@@ -198,6 +199,56 @@
                 android:stateListAnimator="@null"
                 android:text="@string/test_page"
                 android:textColor="?attr/accent" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/routerCard"
+            style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/router_section"
+                android:textStyle="bold" />
+
+            <EditText
+                android:id="@+id/routerHostSettings"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:hint="@string/router_hint"
+                android:inputType="textUri"
+                android:singleLine="true" />
+
+            <Button
+                android:id="@+id/routerCheckSettings"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/pill_outline"
+                android:elevation="0dp"
+                android:stateListAnimator="@null"
+                android:text="@string/router_check"
+                android:textColor="?attr/accent" />
+
+            <TextView
+                android:id="@+id/routerResult"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:textColor="?attr/muted"
+                android:textSize="12.5sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/direct_unavailable"
+                android:textColor="?attr/muted"
+                android:textSize="11.5sp" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"

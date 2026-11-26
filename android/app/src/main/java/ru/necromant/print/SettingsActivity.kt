@@ -3,6 +3,7 @@ package ru.necromant.print
 import android.app.Activity
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.RadioGroup
@@ -56,19 +57,53 @@ class SettingsActivity : Activity() {
         schemeHost.direct = false
         schemeDirect.direct = true
 
+        val computerCard = findViewById<View>(R.id.computerCard)
+        val routerCard = findViewById<View>(R.id.routerCard)
+        val routerEdit = findViewById<EditText>(R.id.routerHostSettings)
+        val routerResult = findViewById<TextView>(R.id.routerResult)
+        routerEdit.setText(Prefs.routerHost(this))
+
+        fun showMode(isDirect: Boolean) {
+            schemeHost.active = !isDirect
+            schemeDirect.active = isDirect
+            computerCard.visibility = if (isDirect) View.GONE else View.VISIBLE
+            routerCard.visibility = if (isDirect) View.VISIBLE else View.GONE
+        }
+
         val modeGroup = findViewById<RadioGroup>(R.id.modeGroup)
         val direct = Prefs.mode(this) == "direct"
         modeGroup.check(if (direct) R.id.modeDirect else R.id.modeHost)
-        schemeHost.active = !direct
-        schemeDirect.active = direct
+        showMode(direct)
         modeGroup.setOnCheckedChangeListener { _, id ->
             val isDirect = id == R.id.modeDirect
             Prefs.setMode(this, if (isDirect) "direct" else "host")
-            schemeHost.active = !isDirect
-            schemeDirect.active = isDirect
+            showMode(isDirect)
             if (isDirect) {
                 toast(getString(R.string.direct_unavailable))
             }
+        }
+
+        findViewById<Button>(R.id.routerCheckSettings).setOnClickListener {
+            val host = routerEdit.text.toString().trim()
+            if (host.isBlank()) {
+                routerResult.setText(R.string.check_no_link)
+                return@setOnClickListener
+            }
+            Prefs.setRouterHost(this, host)
+            routerResult.setText(R.string.check_running)
+            Thread {
+                val verdict = RouterCheck.run(host)
+                runOnUiThread {
+                    routerResult.setText(
+                        when (verdict) {
+                            RouterCheck.Result.READY -> R.string.check_ok
+                            RouterCheck.Result.ONE_WAY -> R.string.check_one_way
+                            RouterCheck.Result.CLOSED -> R.string.check_closed
+                            RouterCheck.Result.NO_LINK -> R.string.check_no_link
+                        },
+                    )
+                }
+            }.start()
         }
 
         findViewById<Button>(R.id.testPage).setOnClickListener { sendTestPage() }
