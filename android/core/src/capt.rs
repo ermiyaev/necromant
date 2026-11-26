@@ -725,6 +725,18 @@ pub fn present(host: &str, port: u16) -> bool {
     matches!(stream.read_exact(&mut head), Ok(())) && head == [0xA0, 0xA0]
 }
 
+/// What the printer says about itself, for the check screen: model, firmware
+/// and the raster block size it reports on `0xA1A1`.
+pub fn printer_info(host: &str, port: u16) -> Result<String, String> {
+    let mut printer = Printer::open_net(host, port)?;
+    let info = printer.info()?;
+    let model = if info.device_id == 1 { "LBP-810" } else { "CAPT" };
+    Ok(format!(
+        "{model} · прошивка {}.{} · блок {} байт",
+        info.version_major, info.version_minor, info.block_size
+    ))
+}
+
 /// Send one printable window (grey, 0 = black) as one sheet.
 pub fn print_page(
     host: &str,

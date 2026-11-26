@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import java.io.File
 
 /**
@@ -35,6 +36,15 @@ object CaptPrint {
         onPage: (Int, Int) -> Unit,
     ): String {
         if (pdf.isEmpty()) return "документ пуст"
+        // A page takes a while on this printer; a dimmed screen keeps the
+        // activity alive and the person informed instead of letting Android
+        // freeze the job halfway.
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val lock = power.newWakeLock(
+            PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE,
+            "necromant:print",
+        )
+        lock.acquire(10 * 60 * 1000L)
         val file = File.createTempFile("necro-print", ".pdf", context.cacheDir)
         return try {
             file.writeBytes(pdf)
@@ -60,6 +70,7 @@ object CaptPrint {
         } catch (e: Exception) {
             e.message ?: "не удалось подготовить страницу"
         } finally {
+            if (lock.isHeld) lock.release()
             file.delete()
         }
     }

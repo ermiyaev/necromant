@@ -94,8 +94,13 @@ class SettingsActivity : Activity() {
             routerResult.setText(R.string.check_running)
             Thread {
                 val verdict = RouterCheck.run(host)
+                val details = if (verdict == RouterCheck.Result.READY) {
+                    Core.nativeInfo(host, 9100)
+                } else {
+                    ""
+                }
                 runOnUiThread {
-                    routerResult.setText(
+                    val base = getString(
                         when (verdict) {
                             RouterCheck.Result.READY -> R.string.check_ok
                             RouterCheck.Result.ONE_WAY -> R.string.check_one_way
@@ -103,6 +108,7 @@ class SettingsActivity : Activity() {
                             RouterCheck.Result.NO_LINK -> R.string.check_no_link
                         },
                     )
+                    routerResult.text = if (details.isNotEmpty()) "$base\n$details" else base
                 }
             }.start()
         }

@@ -11,6 +11,9 @@ object Core {
     /** True when a CAPT printer answers through the router. */
     external fun nativePresent(host: String, port: Int): Boolean
 
+    /** Model, firmware and block size, or "" when the printer stays silent. */
+    external fun nativeInfo(host: String, port: Int): String
+
     /**
      * Send one page at 600 dpi: [gray] is the printable window row by row,
      * 0 = black, 255 = white. Returns "" when the sheet went out, otherwise

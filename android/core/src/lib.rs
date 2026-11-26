@@ -43,6 +43,25 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePresent<'local>(
     }
 }
 
+/// What the printer says about itself: model, firmware, block size. Empty when
+/// it does not answer.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativeInfo<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    host: JString<'local>,
+    port: jint,
+) -> jstring {
+    let host: String = match env.get_string(&host) {
+        Ok(value) => value.into(),
+        Err(_) => return answer(&mut env, ""),
+    };
+    match capt::printer_info(&host, port.clamp(1, 65535) as u16) {
+        Ok(text) => answer(&mut env, &text),
+        Err(_) => answer(&mut env, ""),
+    }
+}
+
 /// Send one rendered page to the printer. Empty answer means the sheet went
 /// out; anything else is a message for the person instead.
 #[no_mangle]
