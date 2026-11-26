@@ -40,7 +40,10 @@ class PrintActivity : Activity() {
         val isPdf: Boolean
             get() = mime == "application/pdf" || name.endsWith(".pdf", true)
         val isImage: Boolean
-            get() = mime.startsWith("image/")
+            get() = mime.startsWith("image/") ||
+                name.endsWith(".jpg", true) ||
+                name.endsWith(".jpeg", true) ||
+                name.endsWith(".png", true)
         val isOffice: Boolean
             get() = Office.isOffice(mime, name)
         var converted: java.io.File? = null
@@ -217,16 +220,20 @@ class PrintActivity : Activity() {
 
     /** The name the file has in its own folder, not the content:// id. */
     private fun displayName(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (index >= 0) {
-                        val value = cursor.getString(index)
-                        if (!value.isNullOrBlank()) return value
+        try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (index >= 0) {
+                            val value = cursor.getString(index)
+                            if (!value.isNullOrBlank()) return value
+                        }
                     }
                 }
-            }
+        } catch (e: Exception) {
+            // A plain file:// URI has no content provider behind it.
+        }
         return uri.lastPathSegment ?: "Документ"
     }
 

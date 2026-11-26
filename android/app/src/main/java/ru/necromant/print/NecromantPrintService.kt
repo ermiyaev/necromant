@@ -45,6 +45,21 @@ class NecromantPrintService : PrintService() {
         val info = printJob.info ?: return
         val name = info.label ?: "Документ"
         val target = target(info.printerId?.localId ?: "")
+        val localId = info.printerId?.localId ?: ""
+        if (Prefs.mode(this) == "direct" && !localId.startsWith("ipp://")) {
+            // The phone cannot speak CAPT yet; sending an IPP job to a router's
+            // raw port would only reach whatever printer is there. Refuse until
+            // the direct path is real.
+            if (runCatching { printJob.start() }.getOrDefault(false)) {
+                runCatching {
+                    printJob.fail(
+                        "Прямая печать с телефона пока не поддерживается: включите " +
+                            "компьютер с «Некромантом» или выберите «Через компьютер».",
+                    )
+                }
+            }
+            return
+        }
         val options = Ipp.Options(
             copies = info.copies.coerceAtLeast(1),
             pages = pages(info.pages),

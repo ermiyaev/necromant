@@ -1,0 +1,409 @@
+package ru.necromant.print
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.util.AttributeSet
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * The crop frame over a photographed page. Four corner handles, four side
+ * handles and the frame itself can be moved. A magnifier follows the drag and
+ * keeps to the corner farthest from the finger, so it never hides the corner
+ * being placed.
+ */
+class ScanCropView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : View(context, attrs) {
+
+    var bitmap: Bitmap? = null
+        set(value) {
+            field = value
+            resetQuad()
+            invalidate()
+        }
+
+    /** 0 colour, 1 grey, 2 black and white. */
+    var filter = 0
+        set(value) {
+            field = value
+            paint.colorFilter = filterOf(value)
+            invalidate()
+        }
+
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * resources.displayMetrics.density
+        color = Color.parseColor("#57D08D")
+    }
+    private val dim = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#99000000") }
+    private val handle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#57D08D") }
+    private val handleRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * resources.displayMetrics.density
+        color = Color.WHITE
+    }
+    private val loupeRing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f * resources.displayMetrics.density
+        color = Color.parseColor("#57D08D")
+    }
+    private val loupeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val cross = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeWidth = 1f * resources.displayMetrics.density
+        color = Color.parseColor("#8057D08D")
+    }
+
+    /** Corners in bitmap fractions: x0,y0, x1,y1, x2,y2, x3,y3 clockwise. */
+    private val quad = FloatArray(8)
+
+    private var active = -1
+    private var downX = 0f
+    private var downY = 0f
+    private var curX = 0f
+    private var curY = 0f
+    private val start = FloatArray(8)
+    private var loupeX = 0f
+    private var loupeY = 0f
+    private var showLoupe = false
+
+    /** Called when the frame changes, e.g. to enable the next button. */
+    var onChanged: (() -> Unit)? = null
+
+    private val density = resources.displayMetrics.density
+    private val cornerRadius = 26f * density
+    private val sideRadius = 20f * density
+    private val loupeRadius = 56f * density
+
+    init {
+        paint.colorFilter = filterOf(0)
+        resetQuad()
+    }
+
+    private fun filterOf(mode: Int): ColorMatrixColorFilter? = when (mode) {
+        1 -> ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+        2 -> ColorMatrixColorFilter(
+            ColorMatrix(
+                floatArrayOf(
+                    0.66f, 1.29f, 0.25f, 0f, -160f,
+                    0.66f, 1.29f, 0.25f, 0f, -160f,
+                    0.66f, 1.29f, 0.25f, 0f, -160f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+        else -> null
+    }
+
+    /** Start a little inside the photo, not on its very edge. */
+    fun resetQuad() {
+        val inset = 0.07f
+        val p = floatArrayOf(
+            inset, inset,
+            1f - inset, inset,
+            1f - inset, 1f - inset,
+            inset, 1f - inset,
+        )
+        p.copyInto(quad)
+        active = -1
+        showLoupe = false
+        invalidate()
+    }
+
+    fun imageRect(): RectF {
+        val b = bitmap ?: return RectF()
+        if (b.width == 0 || b.height == 0 || width == 0 || height == 0) return RectF()
+        val k = min(width / b.width.toFloat(), height / b.height.toFloat())
+        val w = b.width * k
+        val h = b.height * k
+        val left = (width - w) / 2f
+        val top = (height - h) / 2f
+        return RectF(left, top, left + w, top + h)
+    }
+
+    private fun screenX(i: Int): Float = imageRect().left + quad[i * 2] * imageRect().width()
+
+    private fun screenY(i: Int): Float = imageRect().top + quad[i * 2 + 1] * imageRect().height()
+
+    private fun midpoint(i: Int): FloatArray {
+        val j = (i + 1) % 4
+        return floatArrayOf((screenX(i) + screenX(j)) / 2f, (screenY(i) + screenY(j)) / 2f)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val b = bitmap ?: return
+        val r = imageRect()
+        if (r.width() <= 0f) return
+        canvas.drawColor(Color.BLACK)
+        canvas.drawBitmap(b, null, r, paint)
+
+        // Dim everything outside the frame.
+        val path = Path().apply {
+            fillType = Path.FillType.EVEN_ODD
+            addRect(0f, 0f, width.toFloat(), height.toFloat(), Path.Direction.CW)
+            moveTo(screenX(0), screenY(0))
+            lineTo(screenX(1), screenY(1))
+            lineTo(screenX(2), screenY(2))
+            lineTo(screenX(3), screenY(3))
+            close()
+        }
+        canvas.drawPath(path, dim)
+
+        // Sides and a light inner grid.
+        canvas.drawPath(
+            Path().apply {
+                moveTo(screenX(0), screenY(0))
+                lineTo(screenX(1), screenY(1))
+                lineTo(screenX(2), screenY(2))
+                lineTo(screenX(3), screenY(3))
+                close()
+            },
+            framePaint,
+        )
+
+        // Side handles: small rings at the middle of each side.
+        for (i in 0 until 4) {
+            val m = midpoint(i)
+            canvas.drawCircle(m[0], m[1], sideRadius * 0.42f, handle)
+            canvas.drawCircle(m[0], m[1], sideRadius * 0.42f, handleRing)
+        }
+
+        // Corner handles.
+        for (i in 0 until 4) {
+            val x = screenX(i)
+            val y = screenY(i)
+            canvas.drawCircle(x, y, cornerRadius * 0.38f, handle)
+            canvas.drawCircle(x, y, cornerRadius * 0.38f, handleRing)
+            if (active == i) {
+                canvas.drawCircle(x, y, cornerRadius * 0.62f, framePaint)
+            }
+        }
+
+        if (showLoupe) drawLoupe(canvas, b)
+    }
+
+    /** The magnifier sits in the view corner farthest from the finger. */
+    private fun drawLoupe(canvas: Canvas, b: Bitmap) {
+        val margin = loupeRadius + 18f * density
+        val spots = arrayOf(
+            floatArrayOf(margin, margin),
+            floatArrayOf(width - margin, margin),
+            floatArrayOf(width - margin, height - margin),
+            floatArrayOf(margin, height - margin),
+        )
+        var best = spots[0]
+        var bestDistance = -1f
+        for (spot in spots) {
+            val d = hypot(spot[0] - curX, spot[1] - curY)
+            if (d > bestDistance) {
+                bestDistance = d
+                best = spot
+            }
+        }
+        loupeX = best[0]
+        loupeY = best[1]
+        val clip = Path().apply { addCircle(loupeX, loupeY, loupeRadius, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(clip)
+        canvas.drawCircle(loupeX, loupeY, loupeRadius, loupeFill)
+        val zoom = 2.6f
+        canvas.translate(loupeX, loupeY)
+        canvas.scale(zoom, zoom)
+        canvas.translate(-curX, -curY)
+        canvas.drawBitmap(b, null, imageRect(), paint)
+        canvas.restore()
+        canvas.drawCircle(loupeX, loupeY, loupeRadius, loupeRing)
+        canvas.drawLine(loupeX - 12f * density, loupeY, loupeX + 12f * density, loupeY, cross)
+        canvas.drawLine(loupeX, loupeY - 12f * density, loupeX, loupeY + 12f * density, cross)
+    }
+
+    private fun hit(x: Float, y: Float): Int {
+        for (i in 0 until 4) {
+            if (hypot(x - screenX(i), y - screenY(i)) <= cornerRadius) return i
+        }
+        for (i in 0 until 4) {
+            val m = midpoint(i)
+            if (hypot(x - m[0], y - m[1]) <= sideRadius) return 4 + i
+        }
+        if (inside(x, y)) return 8
+        return -1
+    }
+
+    private fun inside(x: Float, y: Float): Boolean {
+        var hit = false
+        var j = 3
+        for (i in 0 until 4) {
+            val xi = screenX(i)
+            val yi = screenY(i)
+            val xj = screenX(j)
+            val yj = screenY(j)
+            if ((yi > y) != (yj > y) &&
+                x < (xj - xi) * (y - yi) / (yj - yi + 1e-6f) + xi
+            ) {
+                hit = !hit
+            }
+            j = i
+        }
+        return hit
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (bitmap == null) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                active = hit(event.x, event.y)
+                if (active < 0) return false
+                downX = event.x
+                downY = event.y
+                curX = event.x
+                curY = event.y
+                quad.copyInto(start)
+                showLoupe = active in 0..7
+                invalidate()
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (active < 0) return false
+                curX = event.x
+                curY = event.y
+                applyDrag()
+                invalidate()
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                active = -1
+                showLoupe = false
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    private fun applyDrag() {
+        val r = imageRect()
+        if (r.width() <= 0f || r.height() <= 0f) return
+        val dxNorm = (curX - downX) / r.width()
+        val dyNorm = (curY - downY) / r.height()
+        when {
+            active < 4 -> {
+                quad[active * 2] = start[active * 2] + dxNorm
+                quad[active * 2 + 1] = start[active * 2 + 1] + dyNorm
+            }
+            active < 8 -> {
+                val i = active - 4
+                val j = (i + 1) % 4
+                val ax = r.left + start[i * 2] * r.width()
+                val ay = r.top + start[i * 2 + 1] * r.height()
+                val bx = r.left + start[j * 2] * r.width()
+                val by = r.top + start[j * 2 + 1] * r.height()
+                val ex = bx - ax
+                val ey = by - ay
+                val len = hypot(ex, ey)
+                if (len < 1f) return
+                val nx = -ey / len
+                val ny = ex / len
+                val move = (curX - downX) * nx + (curY - downY) * ny
+                val ox = move * nx / r.width()
+                val oy = move * ny / r.height()
+                quad[i * 2] = start[i * 2] + ox
+                quad[i * 2 + 1] = start[i * 2 + 1] + oy
+                quad[j * 2] = start[j * 2] + ox
+                quad[j * 2 + 1] = start[j * 2 + 1] + oy
+            }
+            else -> {
+                for (k in 0 until 4) {
+                    quad[k * 2] = start[k * 2] + dxNorm
+                    quad[k * 2 + 1] = start[k * 2 + 1] + dyNorm
+                }
+            }
+        }
+        for (k in quad.indices) quad[k] = quad[k].coerceIn(0.002f, 0.998f)
+        onChanged?.invoke()
+    }
+
+    /** The page as a straightened picture, filtered and ready to print. */
+    fun crop(): Bitmap? {
+        val b = bitmap ?: return null
+        val w = b.width.toFloat()
+        val h = b.height.toFloat()
+        val src = floatArrayOf(
+            quad[0] * w, quad[1] * h,
+            quad[2] * w, quad[3] * h,
+            quad[4] * w, quad[5] * h,
+            quad[6] * w, quad[7] * h,
+        )
+        val top = hypot(src[2] - src[0], src[3] - src[1])
+        val bottom = hypot(src[6] - src[4], src[7] - src[5])
+        val left = hypot(src[6] - src[0], src[7] - src[1])
+        val right = hypot(src[4] - src[2], src[5] - src[3])
+        val outW = ((top + bottom) / 2f).roundToInt().coerceIn(200, 2200)
+        val outH = ((left + right) / 2f).roundToInt().coerceIn(200, 3000)
+        val dst = floatArrayOf(
+            0f, 0f,
+            outW.toFloat(), 0f,
+            outW.toFloat(), outH.toFloat(),
+            0f, outH.toFloat(),
+        )
+        val matrix = Matrix()
+        if (!matrix.setPolyToPoly(src, 0, dst, 0, 4)) {
+            // A degenerate frame: fall back to the plain rectangle.
+            matrix.setRectToRect(RectF(0f, 0f, w, h), RectF(0f, 0f, outW.toFloat(), outH.toFloat()), Matrix.ScaleToFit.FILL)
+        }
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.WHITE)
+        canvas.drawBitmap(b, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
+        if (filter == 1) desaturate(out)
+        if (filter == 2) threshold(out)
+        return out
+    }
+
+    private fun desaturate(bitmap: Bitmap) {
+        val canvas = Canvas(bitmap)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+        canvas.drawBitmap(bitmap, 0f, 0f, p)
+    }
+
+    /** A scan is mostly paper and ink: push the middle away, keep the edges. */
+    private fun threshold(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val v = (0.299f * Color.red(c) + 0.587f * Color.green(c) + 0.114f * Color.blue(c))
+            val out = when {
+                v > 190f -> 255
+                v < 105f -> 0
+                else -> {
+                    val t = (v - 105f) / 85f
+                    (255f * t * t * (3f - 2f * t)).roundToInt().coerceIn(0, 255)
+                }
+            }
+            pixels[i] = Color.rgb(out, out, out)
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        invalidate()
+    }
+}

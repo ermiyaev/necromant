@@ -568,6 +568,16 @@ impl Printer {
             pending: Vec::new(),
         };
         printer.drain(250);
+        // A print server may be shared with an ordinary printer (a Samsung on
+        // the same LAN). Only a CAPT printer answers the status request; if
+        // this one does not, refuse before a single byte of the page is sent.
+        if printer.status().is_err() {
+            return Err(format!(
+                "По адресу {}:{} отвечает не принтер CAPT — печать отменена.",
+                host.trim(),
+                port
+            ));
+        }
         Ok(printer)
     }
 
@@ -606,11 +616,22 @@ impl Printer {
     pub fn present() -> bool {
         match transport() {
             Transport::Net(host, port) => {
+                use std::io::{Read, Write};
                 use std::net::{SocketAddr, TcpStream};
                 let Ok(addr) = format!("{}:{}", host.trim(), port).parse::<SocketAddr>() else {
                     return false;
                 };
-                TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(600)).is_ok()
+                let Ok(mut stream) =
+                    TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(600))
+                else {
+                    return false;
+                };
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(900)));
+                if stream.write_all(&[0xA0, 0xA0, 0x04, 0x00]).is_err() {
+                    return false;
+                }
+                let mut head = [0u8; 2];
+                matches!(stream.read_exact(&mut head), Ok(())) && head == [0xA0, 0xA0]
             }
             Transport::Usb => usb_print_paths().iter().any(|p| is_supported(p)),
         }
@@ -971,7 +992,12 @@ impl Printer {
         // The printer names the raster block it wants (0xA1A1); the driver
         // never puts more than one 0x7AE0 block in a packet, so the smaller
         // limit wins — transport_take applies both.
-        let block = (info.block_size as usize).clamp(1024, 32767);
+        let mut block = (info.block_size as usize).clamp(1024, 32767);
+        if matches!(&self.link, Link::Net(_)) {
+            // A router's print server has a small USB buffer and no error
+            // channel of its own: smaller blocks keep it from overflowing.
+            block = block.min(8192);
+        }
         let before = self.status_paper()?;
         if before.error() {
             return Err(format!(
@@ -1083,6 +1109,11 @@ impl Printer {
             packet.push((size >> 8) as u8);
             packet.extend_from_slice(&chunk);
             self.write(&packet)?;
+            if matches!(&self.link, Link::Net(_)) {
+                // Let the router hand the block to the cable before the next
+                // one arrives; a raw TCP pump has no flow control of its own.
+                std::thread::sleep(Duration::from_millis(4));
+            }
             offset += take;
             let done = offset as f32 / stream.len() as f32;
             progress(

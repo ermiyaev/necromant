@@ -4,6 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
     <!-- Android 8 and 9 write the saved collage into the public folders. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -104,6 +108,12 @@
         <activity
             android:name=".PrintActivity"
             android:exported="false"
+            android:theme="@style/AppTheme" />
+
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
             android:theme="@style/AppTheme" />
 
         <!-- The system finds this service and puts «Necromant» into every print

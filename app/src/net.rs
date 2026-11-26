@@ -362,9 +362,10 @@ pub fn relay_for(source: &std::path::Path) -> Option<Peer> {
     target()
 }
 
-/// Ports a router's print server listens on. 9100 is the RAW one used almost
-/// everywhere; 515 is LPD, offered by older firmware.
-const RAW_PORTS: [u16; 2] = [9100, 515];
+/// The RAW port a router's print server listens on. 9100 is the one used almost
+/// everywhere; LPD (515) is not scanned because a printer behind it cannot be
+/// asked whether it speaks CAPT, and a foreign printer must never be picked.
+const RAW_PORTS: [u16; 1] = [9100];
 
 static SCAN: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static SCAN_RUNNING: AtomicBool = AtomicBool::new(false);
@@ -403,19 +404,24 @@ pub fn start_scan() {
                             let Ok(addr) = format!("{host}:{port}").parse() else {
                                 continue;
                             };
-                            if std::net::TcpStream::connect_timeout(
+                            let Ok(stream) = std::net::TcpStream::connect_timeout(
                                 &addr,
                                 Duration::from_millis(160),
-                            )
-                            .is_ok()
-                            {
-                                if let Ok(mut list) = found.lock() {
-                                    if !list.contains(&host) {
-                                        list.push(host.clone());
-                                    }
-                                }
-                                break;
+                            ) else {
+                                continue;
+                            };
+                            // Only a printer that answers CAPT belongs in the
+                            // list: an ordinary network printer on 9100 (the
+                            // Samsung in the same flat) must never be offered.
+                            if !capt_answers(stream) {
+                                continue;
                             }
+                            if let Ok(mut list) = found.lock() {
+                                if !list.contains(&host) {
+                                    list.push(host.clone());
+                                }
+                            }
+                            break;
                         }
                     }
                 }));
@@ -441,6 +447,20 @@ pub fn start_scan() {
 /// `None` while the scan runs, then the list of hosts that answered.
 pub fn scan_results() -> Option<Vec<String>> {
     SCAN.lock().ok().and_then(|g| g.clone())
+}
+
+/// Ask the printer behind a print server for its status. Only a CAPT printer
+/// answers `A0 A0`; a plain PCL/PostScript printer stays silent or closes.
+fn capt_answers(mut stream: std::net::TcpStream) -> bool {
+    use std::io::{Read, Write};
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(900)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(900)));
+    if stream.write_all(&[0xA0, 0xA0, 0x04, 0x00]).is_err() {
+        return false;
+    }
+    let _ = stream.flush();
+    let mut head = [0u8; 2];
+    matches!(stream.read_exact(&mut head), Ok(())) && head == [0xA0, 0xA0]
 }
 
 pub fn scan_running() -> bool {
