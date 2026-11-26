@@ -87,7 +87,6 @@
     <string name="scan_processing">Обрабатываю…</string>
     <string name="scan_print">Напечатать</string>
     <string name="direct_unavailable">Прямая печать с телефона пока не поддерживается — нужен компьютер с «Некромантом».</string>
-    <string name="check_direct_note">Принт-сервер и принтер отвечают. Но прямая печать с телефона пока не поддерживается: задания идут через компьютер.</string>
     <string name="scan_crop_hint">Тяните углы, стороны или всю рамку · лупа подскажет</string>
     <string name="how_it_works">Как это работает</string>
     <string name="how_step_1">1. Служба печати включается один раз в настройках Android.</string>
@@ -136,7 +135,7 @@
     <string name="help_check_hint">Сначала подключите принтер к USB-порту роутера, включите его и принт-сервер. Проверка смотрит порт 9100 (RAW) и отправляет принтеру запрос состояния: без подключённого принтера она покажет «порт закрыт». Если принтер ответил — роутер пропускает данные в обе стороны. Роутер только с LPR проверку не пройдёт.</string>
     <string name="router_ip_hint">Адрес роутера</string>
     <string name="check_button">Проверить</string>
-    <string name="check_ok">Принтер ответил: роутер двусторонний, прямая печать возможна.</string>
+    <string name="check_ok">Принтер ответил: роутер двусторонний. Прямая печать с телефона пока не поддерживается — нужен компьютер.</string>
     <string name="check_one_way">Порт открыт, но принтер молчит: скорее всего, роутер передаёт данные только в одну сторону.</string>
     <string name="check_closed">Порт 9100 закрыт: принт-сервер выключен, или роутер не видит принтер в USB-порту.</string>
     <string name="check_no_link">Нет связи с роутером: проверьте адрес и Wi-Fi.</string>
@@ -150,7 +149,7 @@
     <string name="mode_host">Через компьютер</string>
     <string name="mode_host_hint">Телефон → роутер → компьютер с «Некромантом» → принтер</string>
     <string name="mode_direct">Прямая печать</string>
-    <string name="mode_direct_hint">Телефон → роутер → принтер, компьютер не нужен</string>
+    <string name="mode_direct_hint">Проверка связи и принт-сервера; печать пока через компьютер</string>
 
     <string name="computer">Компьютер</string>
     <string name="host_hint">192.168.1.39</string>
