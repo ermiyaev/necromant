@@ -16,6 +16,10 @@ pub static GEAR_PNG: &[u8] = include_bytes!("../assets/gear.png");
 /// A wifi antenna for the network chip, drawn in the same weight as the cog.
 pub static WIFI_PNG: &[u8] = include_bytes!("../assets/wifi.png");
 
+/// The easter egg: a looping burning skull (animated WebP with transparency)
+/// shown instead of the printer after ten quick pokes at its picture.
+pub static SKULL_WEBP: &[u8] = include_bytes!("../assets/skull.webp");
+
 /// The same photograph made into a Windows icon (16…256 px) by build.rs: it is
 /// linked into the executable as the program's icon and read back here so the
 /// tray can put the same picture next to the clock.

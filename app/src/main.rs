@@ -200,6 +200,11 @@ struct App {
     gear: Option<egui::TextureHandle>,
     wifi: Option<egui::TextureHandle>,
     glow: Option<egui::TextureHandle>,
+    /// The burning skull: loaded by the tenth quick poke at the picture and
+    /// played frame by frame, so there is only one texture, not a hundred.
+    skull: Option<Skull>,
+    skull_taps: u32,
+    skull_tap_at: f64,
     preview: Option<egui::TextureHandle>,
     preview_dirty: bool,
     /// The Word document the preview belongs to, if the person dropped one:
@@ -428,6 +433,9 @@ impl App {
             gear: load_gear(&cc.egui_ctx),
             wifi: load_icon(&cc.egui_ctx, "wifi", crate::bundle::WIFI_PNG),
             glow: Some(load_glow(&cc.egui_ctx)),
+            skull: None,
+            skull_taps: 0,
+            skull_tap_at: 0.0,
             preview: None,
             preview_dirty: true,
             preview_docx: None,
@@ -2739,9 +2747,32 @@ impl App {
         });
     }
 
+    /// Ten pokes at the printer inside a second and a half light the skull;
+    /// a slower series is just a person looking at the picture.
+    fn poke_printer(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        if now - self.skull_tap_at > 0.65 {
+            self.skull_taps = 0;
+        }
+        self.skull_tap_at = now;
+        self.skull_taps += 1;
+        if self.skull_taps >= 10 && self.skull.is_none() {
+            self.skull_taps = 0;
+            self.skull = Skull::new(ctx);
+        }
+    }
+
     fn home(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let phase = self.phase();
         let t = if self.screenshot.is_some() { 0.6 } else { self.pulse };
+        if self.skull.is_some() {
+            let now = ctx.input(|i| i.time);
+            if let Some(skull) = self.skull.as_mut() {
+                skull.advance(now);
+            }
+            // The animation owns the clock while it burns.
+            ctx.request_repaint_after(std::time::Duration::from_millis(20));
+        }
         let width = ui.available_width().min(640.0);
         // The picture takes whatever height is left over: bigger in a tall
         // window, smaller when the queue or a notice needs the room. That is
@@ -2775,7 +2806,19 @@ impl App {
             ui.add_space(2.0);
             ui.set_max_width(width);
             if !hide_hero {
-                printer_hero(ui, self.photo.as_ref(), self.glow.as_ref(), phase, t, hero_h);
+                let skull = self.skull.as_ref().map(|s| s.texture.clone());
+                let hero = printer_hero(
+                    ui,
+                    self.photo.as_ref(),
+                    self.glow.as_ref(),
+                    skull.as_ref(),
+                    phase,
+                    t,
+                    hero_h,
+                );
+                if hero.clicked() {
+                    self.poke_printer(ctx);
+                }
                 ui.add_space(2.0);
             }
             let (head, sub) = self.headline();
@@ -4982,18 +5025,22 @@ fn printer_hero(
     ui: &mut egui::Ui,
     tex: Option<&egui::TextureHandle>,
     glow: Option<&egui::TextureHandle>,
+    skull: Option<&egui::TextureHandle>,
     phase: Phase,
     t: f32,
     h: f32,
-) {
-    let ratio = tex
-        .map(|t| {
+) -> egui::Response {
+    let ratio = if skull.is_some() {
+        1.0
+    } else {
+        tex.map(|t| {
             let s = t.size_vec2();
             s.x / s.y.max(1.0)
         })
-        .unwrap_or(0.86);
+        .unwrap_or(0.86)
+    };
     let w = (h * ratio).clamp(96.0, 300.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(w, h), Sense::click());
     let p = ui.painter();
     let c = rect.center();
 
@@ -5009,19 +5056,91 @@ fn printer_hero(
         );
     }
 
-    match tex {
-        Some(tex) => {
-            let s = tex.size_vec2();
-            let k = (w / s.x).min(h / s.y);
-            let img = egui::Rect::from_center_size(c, s * k);
-            p.image(
-                tex.id(),
-                img,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
+    if let Some(skull) = skull {
+        let s = skull.size_vec2();
+        let k = (w / s.x).min(h / s.y);
+        let img = egui::Rect::from_center_size(c, s * k);
+        p.image(
+            skull.id(),
+            img,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        match tex {
+            Some(tex) => {
+                let s = tex.size_vec2();
+                let k = (w / s.x).min(h / s.y);
+                let img = egui::Rect::from_center_size(c, s * k);
+                p.image(
+                    tex.id(),
+                    img,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            None => draw_eye(p, egui::Rect::from_center_size(c, Vec2::splat(h)), phase, t),
         }
-        None => draw_eye(p, egui::Rect::from_center_size(c, Vec2::splat(h)), phase, t),
+    }
+    response
+}
+
+/// The easter egg: one texture replaced with the next frame of the bundled
+/// animated WebP. A hundred frames would be a hundred textures in video memory;
+/// the file is small enough to decode a frame at a time.
+struct Skull {
+    decoder: image_webp::WebPDecoder<std::io::Cursor<&'static [u8]>>,
+    texture: egui::TextureHandle,
+    buffer: Vec<u8>,
+    size: [usize; 2],
+    next_at: f64,
+}
+
+impl Skull {
+    fn new(ctx: &egui::Context) -> Option<Skull> {
+        let decoder =
+            image_webp::WebPDecoder::new(std::io::Cursor::new(crate::bundle::SKULL_WEBP)).ok()?;
+        let (w, h) = decoder.dimensions();
+        let len = decoder.output_buffer_size()?;
+        let mut skull = Skull {
+            decoder,
+            texture: ctx.load_texture(
+                "skull",
+                egui::ColorImage {
+                    size: [w as usize, h as usize],
+                    pixels: vec![Color32::TRANSPARENT; w as usize * h as usize],
+                },
+                egui::TextureOptions::LINEAR,
+            ),
+            buffer: vec![0; len],
+            size: [w as usize, h as usize],
+            next_at: 0.0,
+        };
+        skull.step(0.0);
+        Some(skull)
+    }
+
+    /// Show the next frame when its time has come; the file loops forever.
+    fn advance(&mut self, now: f64) {
+        if now >= self.next_at {
+            self.step(now);
+        }
+    }
+
+    fn step(&mut self, now: f64) {
+        let delay = match self.decoder.read_frame(&mut self.buffer) {
+            Ok(ms) => ms.clamp(20, 200),
+            Err(_) => {
+                self.decoder.reset_animation();
+                self.decoder
+                    .read_frame(&mut self.buffer)
+                    .unwrap_or(40)
+                    .clamp(20, 200)
+            }
+        };
+        let image = egui::ColorImage::from_rgba_unmultiplied(self.size, &self.buffer);
+        self.texture.set(image, egui::TextureOptions::LINEAR);
+        self.next_at = now + delay as f64 / 1000.0;
     }
 }
 

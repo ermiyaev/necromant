@@ -3,8 +3,12 @@ package ru.necromant.print
 import android.app.Activity
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.print.PrintManager
 import android.provider.Settings
 import android.widget.Button
@@ -21,6 +25,9 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private val openFile = 42
     private val openPhoto = 43
+    /** Ten quick pokes on the printer light the skull; a slow one does not. */
+    private var heroTaps = 0
+    private var heroTapAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -45,6 +52,8 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.openHelp).setOnClickListener {
             startActivity(Intent(this, HelpActivity::class.java))
         }
+
+        tapPrinterForSkull()
 
         val quality = findViewById<RadioGroup>(R.id.qualityGroup)
         when (Prefs.quality(this)) {
@@ -164,6 +173,35 @@ class MainActivity : Activity() {
             putExtra("mime", contentResolver.getType(uris.first()) ?: "")
         }
         startActivity(screen)
+    }
+
+    /**
+     * Ten quick pokes on the printer light the skull and it burns on its own.
+     * A pause longer than half a second starts the count again, so an ordinary
+     * poke at the picture never sets it off by accident.
+     */
+    private fun tapPrinterForSkull() {
+        val hero = findViewById<ImageView>(R.id.hero)
+        hero.setOnClickListener {
+            val now = SystemClock.elapsedRealtime()
+            if (now - heroTapAt > 650) heroTaps = 0
+            heroTapAt = now
+            heroTaps++
+            if (heroTaps < 10) return@setOnClickListener
+            heroTaps = 0
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    val source = ImageDecoder.createSource(resources, R.raw.skull)
+                    val drawable = ImageDecoder.decodeDrawable(source)
+                    hero.setImageDrawable(drawable)
+                    (drawable as? AnimatedImageDrawable)?.start()
+                    return@setOnClickListener
+                } catch (e: Exception) {
+                    // Fall through to the still first frame.
+                }
+            }
+            hero.setImageResource(R.raw.skull)
+        }
     }
 
     override fun onResume() {

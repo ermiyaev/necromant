@@ -1,6 +1,6 @@
 [package]
 name = "lbp810-capsule"
-version = "0.13.0"
+version = "0.13.1"
 edition = "2021"
 
 [dependencies]
@@ -10,6 +10,7 @@ zip = { version = "0.6.6", default-features = false, features = ["deflate"] }
 flate2 = "1.1"
 ab_glyph = "0.2.28"
 image = { version = "0.24.9", default-features = false, features = ["png", "jpeg", "bmp", "gif"] }
+image-webp = "0.2"
 winreg = "0.52.0"
 mdns-sd = "0.22.0"
 if-addrs = "0.15.0"
