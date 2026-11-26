@@ -242,8 +242,8 @@ object Office {
         )
     }
 
-    /** Page count and first-page preview of a converted PDF. */
-    fun preview(file: File): Pair<Int, Bitmap?> {
+    /** Page count and the preview of the chosen page (0 = the first). */
+    fun preview(file: File, pageNumber: Int = 0): Pair<Int, Bitmap?> {
         var count = 0
         var bitmap: Bitmap? = null
         try {
@@ -251,7 +251,7 @@ object Office {
             val renderer = PdfRenderer(pfd)
             count = renderer.pageCount
             if (count > 0) {
-                val page = renderer.openPage(0)
+                val page = renderer.openPage(pageNumber.coerceIn(0, count - 1))
                 val scale = 1000f / page.width
                 val w = (page.width * scale).toInt().coerceAtLeast(1)
                 val h = (page.height * scale).toInt().coerceAtLeast(1)

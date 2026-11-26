@@ -29,6 +29,13 @@
   .sheet:last-child { page-break-after: auto; break-after: auto; }
   .sheet h3 { font: 600 12pt sans-serif; margin: 0 0 4mm 0; }
   .sheet table { border-collapse: collapse; width: 100%; table-layout: auto; }
+  .sheet table.wide { table-layout: fixed; }
+  .sheet table.wide td, .sheet table.wide th {
+    font-size: 8pt;
+    padding: 1px 2px;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
   .sheet td, .sheet th { border: 1px solid #888; padding: 2px 4px; font: 10pt sans-serif; }
 
   /* The document model reader: structure from the file, layout from CSS. */
@@ -203,6 +210,7 @@ function convertSheet(b64, kind) {
       }
     });
     if (!made) throw (lastError || new Error('В книге нет данных'));
+    fitTables();
     window.__done = 'ok:0';
     return 'started';
   } catch (e) {
@@ -211,9 +219,18 @@ function convertSheet(b64, kind) {
   }
 }
 
+/* A sheet with many columns would be cut off: fixed widths wrap it on the page. */
+function fitTables() {
+  var pages = host.querySelectorAll('.sheet');
+  for (var i = 0; i < pages.length; i++) {
+    var table = pages[i].querySelector('table');
+    if (!table || !table.rows.length) continue;
+    if (table.rows[0].cells.length > 8) table.className = 'wide';
+  }
+}
+
 /* Excel for Windows writes ";" where others write ",". */
-function guessSeparator(text) {
-  var line = (text.split(/\r?\n/).find(function (l) { return l.trim().length > 0; })) || '';
+function guessSeparator(text) {  var line = (text.split(/\r?\n/).find(function (l) { return l.trim().length > 0; })) || '';
   var counts = { ',': 0, ';': 0, '\t': 0 };
   var quoted = false;
   for (var i = 0; i < line.length; i++) {

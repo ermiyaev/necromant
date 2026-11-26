@@ -50,6 +50,62 @@
             android:background="@drawable/card" />
 
         <LinearLayout
+            android:id="@+id/pageRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/prevPage"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="‹"
+                android:textColor="?attr/accent"
+                android:textSize="22sp" />
+
+            <TextView
+                android:id="@+id/pageIndex"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/nextPage"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="›"
+                android:textColor="?attr/accent"
+                android:textSize="22sp" />
+
+            <ImageView
+                android:id="@+id/lock"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:contentDescription="@string/print_unlock"
+                android:focusable="true"
+                android:padding="12dp"
+                android:src="@drawable/ic_lock"
+                android:tint="?attr/accent" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/scaleRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

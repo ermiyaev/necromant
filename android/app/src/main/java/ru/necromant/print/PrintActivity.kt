@@ -56,9 +56,17 @@ class PrintActivity : Activity() {
     private lateinit var sheets: MutableList<SheetState>
     private var counts = IntArray(1) { 1 }
     private var current = 0
+    private var pageOf = IntArray(0)
+    private var page = 0
+    private var unlocked = false
+    private var renderToken = 0
     private val sheet: SheetState get() = sheets[current]
     private var fullView: SheetPreviewView? = null
     private var syncing = false
+
+    /** A PDF or a converted office file: its pages are the document's pages. */
+    private val documentMode: Boolean
+        get() = items.isNotEmpty() && (items[current].isPdf || items[current].isOffice)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -73,6 +81,7 @@ class PrintActivity : Activity() {
         }
         items = uris.map { Item(it, displayName(it), contentResolver.getType(it) ?: "") }
         counts = IntArray(items.size) { 1 }
+        pageOf = IntArray(items.size)
         name = items.first().name
         isPdf = items.first().isPdf
 
@@ -92,8 +101,13 @@ class PrintActivity : Activity() {
             }
         }.toMutableList()
         preview.state = sheet
-        preview.interactive = !isPdf
         preview.onTap = { openFullPreview() }
+
+        findViewById<TextView>(R.id.prevPage).setOnClickListener { showPage(page - 1) }
+        findViewById<TextView>(R.id.nextPage).setOnClickListener { showPage(page + 1) }
+        findViewById<ImageView>(R.id.lock).setOnClickListener {
+            setUnlocked(!unlocked)
+        }
 
         scaleBar = findViewById(R.id.scaleBar)
         scaleBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -192,11 +206,13 @@ class PrintActivity : Activity() {
         current = index.coerceIn(0, items.lastIndex)
         val item = items[current]
         isPdf = item.isPdf
+        page = pageOf[current]
+        unlocked = false
         preview.state = sheet
-        preview.interactive = !isPdf
         preview.invalidate()
         fullView?.state = sheet
         fullView?.invalidate()
+        applyLock()
         findViewById<TextView>(R.id.fileName).text =
             if (items.size > 1) "${item.name}  (${current + 1} из ${items.size})" else item.name
         findViewById<TextView>(R.id.itemIndex).text = "${current + 1} / ${items.size}"
@@ -212,6 +228,7 @@ class PrintActivity : Activity() {
         if (sheet.bitmap != null) {
             pageCount = counts[current]
             showCount(pageCount)
+            updatePageRow()
             ready = true
         } else {
             loadItem(current)
@@ -222,6 +239,113 @@ class PrintActivity : Activity() {
         findViewById<TextView>(R.id.pageCountText).text =
             getString(R.string.print_pages_count, count) +
                 if (items.size > 1) " · файлов: ${items.size}" else ""
+    }
+
+    /**
+     * A document prints as it is: dragging its layout would only mislead, so
+     * gestures are off until the lock says otherwise. Locking again puts the
+     * page back where it belongs.
+     */
+    private fun setUnlocked(value: Boolean) {
+        unlocked = value
+        if (!value) {
+            sheet.scale = 1f
+            sheet.dx = 0f
+            sheet.dy = 0f
+            sheet.touch()
+        }
+        applyLock()
+    }
+
+    private fun applyLock() {
+        val free = unlocked
+        preview.interactive = !documentMode || free
+        fullView?.interactive = !documentMode || free
+        val lock = findViewById<ImageView>(R.id.lock)
+        lock.setImageResource(if (free) R.drawable.ic_lock_open else R.drawable.ic_lock)
+        lock.contentDescription = getString(if (free) R.string.print_lock else R.string.print_unlock)
+    }
+
+    /** Page arrows exist only for a document with more than one page. */
+    private fun updatePageRow() {
+        findViewById<View>(R.id.pageRow).visibility =
+            if (documentMode) View.VISIBLE else View.GONE
+        if (!documentMode) return
+        val multi = pageCount > 1
+        findViewById<View>(R.id.prevPage).visibility = if (multi) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.nextPage).visibility = if (multi) View.VISIBLE else View.GONE
+        val label = findViewById<TextView>(R.id.pageIndex)
+        // Even an empty label keeps the lock on the right.
+        label.visibility = View.VISIBLE
+        label.text = if (multi) getString(R.string.print_page_short, page + 1, pageCount) else ""
+        findViewById<View>(R.id.prevPage).alpha = if (page > 0) 1f else 0.35f
+        findViewById<View>(R.id.nextPage).alpha = if (page < pageCount - 1) 1f else 0.35f
+    }
+
+    private fun showPage(target: Int) {
+        if (!documentMode || pageCount <= 1) return
+        val next = target.coerceIn(0, pageCount - 1)
+        if (next == page) return
+        page = next
+        pageOf[current] = next
+        updatePageRow()
+        loadPage(current, next)
+    }
+
+    /** Renders one page of a PDF or of an already converted document. */
+    private fun renderPage(item: Item, wanted: Int): Pair<Int, Bitmap?> {
+        if (item.isOffice) {
+            val file = item.converted ?: return 1 to null
+            return Office.preview(file, wanted)
+        }
+        contentResolver.openFileDescriptor(item.uri, "r")?.use { pfd ->
+            val renderer = PdfRenderer(pfd)
+            try {
+                val count = renderer.pageCount.coerceAtLeast(1)
+                val page = renderer.openPage(wanted.coerceIn(0, count - 1))
+                try {
+                    val scale = 1000f / page.width
+                    val w = (page.width * scale).toInt().coerceAtLeast(1)
+                    val h = (page.height * scale).toInt().coerceAtLeast(1)
+                    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    bmp.eraseColor(Color.WHITE)
+                    page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    return count to bmp
+                } finally {
+                    page.close()
+                }
+            } finally {
+                renderer.close()
+            }
+        }
+        return 1 to null
+    }
+
+    /** Turns a page without touching the queue or the print settings. */
+    private fun loadPage(index: Int, wanted: Int) {
+        val item = items[index]
+        if (!item.isPdf && !item.isOffice) return
+        val token = ++renderToken
+        Thread {
+            val picture = try {
+                renderPage(item, wanted)
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                if (token != renderToken || index != current) return@runOnUiThread
+                if (picture == null) {
+                    toast(getString(R.string.print_no_size))
+                    return@runOnUiThread
+                }
+                counts[index] = picture.first
+                picture.second?.let { sheets[index].bitmap = it }
+                pageCount = picture.first
+                preview.invalidate()
+                fullView?.invalidate()
+                updatePageRow()
+            }
+        }.start()
     }
 
     /** An office file becomes a PDF right here, then behaves like any PDF. */
@@ -239,19 +363,22 @@ class PrintActivity : Activity() {
             }
             item.converted = file
             Thread {
-                val (count, picture) = Office.preview(file)
+                val (count, picture) = Office.preview(file, 0)
                 runOnUiThread {
                     sheets[index].bitmap = picture
                     counts[index] = count.coerceAtLeast(1)
+                    pageOf[index] = 0
                     if (index != current) return@runOnUiThread
                     isPdf = true
-                    preview.interactive = false
+                    page = 0
                     // The sheet follows the document's own page, not the last choice.
                     val portrait = picture == null || picture.width <= picture.height
                     val group = findViewById<RadioGroup>(R.id.orientationGroup)
                     group.check(if (portrait) R.id.orientationPortrait else R.id.orientationLandscape)
                     pageCount = counts[index]
                     showCount(pageCount)
+                    applyLock()
+                    updatePageRow()
                     ready = true
                     preview.invalidate()
                     fullView?.invalidate()
@@ -260,39 +387,24 @@ class PrintActivity : Activity() {
         }
     }
 
-    /** The picture for one file, or the first page of its PDF, plus its page count. */
+    /** The picture for one file, or the chosen page of its document, plus its page count. */
     private fun loadItem(index: Int) {
         val item = items[index]
-        if (item.isOffice) {
+        if (item.isOffice && item.converted == null) {
             convertItem(index)
             return
         }
+        val wanted = pageOf[index]
+        val token = ++renderToken
         Thread {
             var picture: Bitmap? = null
             var count = 1
             var error: String? = null
             try {
-                if (item.isPdf) {
-                    contentResolver.openFileDescriptor(item.uri, "r")?.use { pfd ->
-                        val renderer = PdfRenderer(pfd)
-                        try {
-                            count = renderer.pageCount.coerceAtLeast(1)
-                            val page = renderer.openPage(0)
-                            try {
-                                val scale = 1000f / page.width
-                                val w = (page.width * scale).toInt().coerceAtLeast(1)
-                                val h = (page.height * scale).toInt().coerceAtLeast(1)
-                                val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                                bmp.eraseColor(Color.WHITE)
-                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                picture = bmp
-                            } finally {
-                                page.close()
-                            }
-                        } finally {
-                            renderer.close()
-                        }
-                    }
+                if (item.isPdf || item.isOffice) {
+                    val rendered = renderPage(item, wanted)
+                    count = rendered.first
+                    picture = rendered.second
                 } else {
                     val bytes = raw(item.uri)
                     if (bytes == null) {
@@ -314,15 +426,16 @@ class PrintActivity : Activity() {
             }
 
             runOnUiThread {
+                if (token != renderToken || index != current) return@runOnUiThread
                 counts[index] = count
                 if (picture != null) sheets[index].bitmap = picture
-                if (index != current) return@runOnUiThread
                 if (picture != null) {
                     preview.invalidate()
                     fullView?.invalidate()
                 }
                 pageCount = count
                 showCount(count)
+                updatePageRow()
                 ready = true
                 if (error != null) {
                     findViewById<TextView>(R.id.pageCountText).text = error
@@ -346,18 +459,12 @@ class PrintActivity : Activity() {
         }
         val view = SheetPreviewView(this).apply {
             state = sheet
-            interactive = !items[current].isPdf
+            interactive = !documentMode || unlocked
         }
         root.addView(view, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f,
         ))
 
-        // Queue navigation and a reset stay in the full-screen view too.
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(30, 4, 30, 0)
-        }
         val accent = accentColor()
         fun pill(text: String, size: Float): TextView = TextView(this).apply {
             this.text = text
@@ -366,8 +473,22 @@ class PrintActivity : Activity() {
             setTextColor(accent)
             setBackgroundResource(R.drawable.pill_outline)
             isClickable = true
-            val params = LinearLayout.LayoutParams(dp(44), dp(44))
-            layoutParams = params
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        }
+        fun icon(res: Int): ImageView = ImageView(this).apply {
+            setImageResource(res)
+            setColorFilter(accent)
+            setBackgroundResource(R.drawable.pill_outline)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+            isClickable = true
+        }
+
+        // Queue navigation and a reset stay in the full-screen view too.
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(30, 4, 30, 0)
         }
         val prev = pill("‹", 22f)
         val next = pill("›", 22f)
@@ -377,45 +498,97 @@ class PrintActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
         }
-        val reset = ImageView(this).apply {
-            setImageResource(R.drawable.ic_reset)
-            setColorFilter(accent)
-            setBackgroundResource(R.drawable.pill_outline)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-            isClickable = true
-            setOnClickListener { sheet.reset() }
-        }
+        val reset = icon(R.drawable.ic_reset).apply { setOnClickListener { sheet.reset() } }
         nav.addView(prev)
         nav.addView(index, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         nav.addView(next)
         nav.addView(reset, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(10) })
         val single = items.size <= 1
+        nav.visibility = if (single) View.GONE else View.VISIBLE
         prev.visibility = if (single) View.GONE else View.VISIBLE
         next.visibility = if (single) View.GONE else View.VISIBLE
         index.visibility = if (single) View.GONE else View.VISIBLE
+        root.addView(nav)
+
+        // Pages of a document, and the lock that allows moving its layout.
+        val pageNav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(30, 4, 30, 0)
+        }
+        val prevPage = pill("‹", 22f)
+        val nextPage = pill("›", 22f)
+        val pageIndex = TextView(this).apply {
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+        }
+        val lock = icon(R.drawable.ic_lock)
+        pageNav.addView(prevPage)
+        pageNav.addView(
+            pageIndex,
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        pageNav.addView(nextPage)
+        pageNav.addView(lock, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(10) })
+        root.addView(pageNav)
+
+        fun syncDoc() {
+            nav.visibility = if (items.size > 1) View.VISIBLE else View.GONE
+            reset.visibility = if (items[current].isImage) View.VISIBLE else View.GONE
+            pageNav.visibility = if (documentMode) View.VISIBLE else View.GONE
+            val multi = documentMode && pageCount > 1
+            prevPage.visibility = if (multi) View.VISIBLE else View.GONE
+            nextPage.visibility = if (multi) View.VISIBLE else View.GONE
+            pageIndex.text =
+                if (multi) getString(R.string.print_page_short, page + 1, pageCount) else ""
+            prevPage.alpha = if (page > 0) 1f else 0.35f
+            nextPage.alpha = if (page < pageCount - 1) 1f else 0.35f
+            lock.setImageResource(if (unlocked) R.drawable.ic_lock_open else R.drawable.ic_lock)
+            lock.contentDescription =
+                getString(if (unlocked) R.string.print_lock else R.string.print_unlock)
+            view.interactive = !documentMode || unlocked
+        }
+
+        prevPage.setOnClickListener {
+            showPage(page - 1)
+            syncDoc()
+            view.invalidate()
+        }
+        nextPage.setOnClickListener {
+            showPage(page + 1)
+            syncDoc()
+            view.invalidate()
+        }
+        lock.setOnClickListener {
+            setUnlocked(!unlocked)
+            syncDoc()
+        }
         prev.setOnClickListener {
             if (current > 0) {
                 showItem(current - 1)
                 view.state = sheet
-                view.interactive = !items[current].isPdf
-                view.invalidate()
                 index.text = "${current + 1} / ${items.size}"
+                syncDoc()
+                view.invalidate()
             }
         }
         next.setOnClickListener {
             if (current < items.lastIndex) {
                 showItem(current + 1)
                 view.state = sheet
-                view.interactive = !items[current].isPdf
-                view.invalidate()
                 index.text = "${current + 1} / ${items.size}"
+                syncDoc()
+                view.invalidate()
             }
         }
-        root.addView(nav)
+        syncDoc()
 
         val hint = TextView(this).apply {
-            text = getString(R.string.print_fullscreen_hint)
+            text = getString(
+                if (documentMode) R.string.print_fullscreen_hint_doc
+                else R.string.print_fullscreen_hint,
+            )
             setTextColor(Color.parseColor("#B8C8BE"))
             textSize = 12.5f
             gravity = Gravity.CENTER

@@ -32,7 +32,11 @@
     <string name="print_scale">Масштаб</string>
     <string name="print_reset">Сбросить масштаб и положение</string>
     <string name="print_fullscreen_hint">Перетащите · щипок — масштаб</string>
+    <string name="print_fullscreen_hint_doc">Стрелки — страницы · замок разрешает двигать</string>
     <string name="print_fullscreen_done">Готово</string>
+    <string name="print_page_short">стр. %1$d / %2$d</string>
+    <string name="print_lock">Заблокировать макет</string>
+    <string name="print_unlock">Разрешить двигать макет</string>
     <string name="print_preparing">Готовлю предпросмотр…</string>
     <string name="print_sending">Отправляю на печать…</string>
     <string name="print_pages_count">Страниц: %1$d</string>
