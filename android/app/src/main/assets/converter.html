@@ -282,6 +282,16 @@ function escapeHtml(text) {
    absolutely positioned cells and border lines. */
 function renderSizedSheet(sheet, info) {
   var range = XLSX.utils.decode_range(sheet['!ref']);
+  if (info.charts && info.charts.length) {
+    info.charts.forEach(function (a) {
+      var wpx = a.cx ? a.cx / 9525 : 400;
+      var hpx = a.cy ? a.cy / 9525 : 250;
+      var lastRow = a.row + Math.ceil(hpx / 19) + 1;
+      var lastCol = a.col + Math.ceil(wpx / 70) + 1;
+      if (lastRow > range.e.r) range.e.r = lastRow;
+      if (lastCol > range.e.c) range.e.c = lastCol;
+    });
+  }
   var merges = sheet['!merges'] || [];
   var colW = [];
   var xs = [];
@@ -391,6 +401,19 @@ function renderSizedSheet(sheet, info) {
     }
   }
 
+  if (info.charts) {
+    info.charts.forEach(function (a) {
+      if (!a.chart) return;
+      var x = xs[a.col] || 0;
+      var y = ys[a.row] || 0;
+      var w = a.cx ? a.cx / 9525 : 400;
+      var h = a.cy ? a.cy / 9525 : 250;
+      cells.push('<div style="position:absolute;left:' + x + 'px;top:' + y +
+        'px;width:' + w + 'px;height:' + h + 'px">' +
+        chartSvg(a.chart, w, h) + '</div>');
+    });
+  }
+
   var parts = ['<div class="xls" style="position:relative;width:' + total +
     'px;height:' + totalH + 'px">'];
   Object.keys(lines).forEach(function (lineKey) {
@@ -408,6 +431,192 @@ function renderSizedSheet(sheet, info) {
   parts.push(cells.join(''));
   parts.push('</div>');
   return parts.join('');
+}
+
+/* Charts live in xl/charts; the drawing tells where each one sits. */
+function parseChartXml(xml) {
+  var type = /<c:lineChart>/.test(xml) ? 'line'
+    : /<c:barChart>/.test(xml) ? 'bar'
+    : /<c:pieChart>/.test(xml) ? 'pie' : 'line';
+  var titleMatch = xml.match(/<c:title>[\s\S]*?<a:t>([^<]*)<\/a:t>/);
+  var title = titleMatch ? decodeXml(titleMatch[1]) : '';
+  var ser = (xml.match(/<c:ser>[\s\S]*?<\/c:ser>/) || [''])[0];
+  function points(tag) {
+    var block = (ser.match(new RegExp('<c:' + tag + '>[\\s\\S]*?</c:' + tag + '>')) || [''])[0];
+    var out = [];
+    var re = /<c:pt idx="(\d+)"><c:v>([^<]*)<\/c:v><\/c:pt>/g;
+    var m;
+    while ((m = re.exec(block))) out[+m[1]] = decodeXml(m[2]);
+    return out;
+  }
+  var cats = points('cat');
+  var vals = points('val').map(Number);
+  var colorMatch = ser.match(/<a:srgbClr val="([0-9A-Fa-f]{6})"/);
+  var maxMatch = xml.match(/<c:max val="([\d.]+)"\/>/);
+  return {
+    type: type,
+    title: title,
+    cats: cats,
+    vals: vals,
+    color: colorMatch ? '#' + colorMatch[1] : '#2f5597',
+    max: maxMatch ? parseFloat(maxMatch[1]) : null,
+    min: 0
+  };
+}
+
+function decodeXml(text) {
+  return String(text)
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function parseDrawingAnchors(xml) {
+  var out = [];
+  var re = /<xdr:(oneCellAnchor|twoCellAnchor)>([\s\S]*?)<\/xdr:\1>/g;
+  var m;
+  while ((m = re.exec(xml))) {
+    var block = m[2];
+    var from = block.match(/<xdr:from><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/);
+    var ext = block.match(/<xdr:ext cx="(\d+)" cy="(\d+)"/);
+    var rid = block.match(/r:id="([^"]+)"/);
+    if (!from || !rid) continue;
+    out.push({
+      col: +from[1],
+      row: +from[2],
+      cx: ext ? +ext[1] : 0,
+      cy: ext ? +ext[2] : 0,
+      rid: rid[1]
+    });
+  }
+  return out;
+}
+
+function resolvePart(from, target) {
+  if (!target) return '';
+  if (target.charAt(0) === '/') return target.slice(1);
+  var parts = from.split('/');
+  parts.pop();
+  target.split('/').forEach(function (piece) {
+    if (piece === '..') parts.pop();
+    else if (piece !== '.' && piece !== '') parts.push(piece);
+  });
+  return parts.join('/');
+}
+
+function relMapOf(xml) {
+  var map = {};
+  var re = /<Relationship\b[^>]*>/g;
+  var m;
+  while ((m = re.exec(xml))) {
+    var tag = m[0];
+    var id = /\bId="([^"]+)"/.exec(tag);
+    var target = /\bTarget="([^"]+)"/.exec(tag);
+    if (id && target) map[id[1]] = target[1];
+  }
+  return map;
+}
+
+function loadSheetCharts(zip, sheetPath, sheetXml) {
+  var ref = sheetXml.match(/<drawing[^>]*r:id="([^"]+)"/);
+  if (!ref) return Promise.resolve([]);
+  var dir = sheetPath.replace(/[^/]+$/, '');
+  var base = sheetPath.replace(/^.*\//, '');
+  var sheetRels = zip.file(dir + '_rels/' + base + '.rels');
+  if (!sheetRels) return Promise.resolve([]);
+  return sheetRels.async('string').then(function (relsXml) {
+    var drawingPath = resolvePart(sheetPath, relMapOf(relsXml)[ref[1]]);
+    var drawingFile = drawingPath ? zip.file(drawingPath) : null;
+    if (!drawingFile) return [];
+    return drawingFile.async('string').then(function (drawingXml) {
+      var anchors = parseDrawingAnchors(drawingXml);
+      var drawingDir = drawingPath.replace(/[^/]+$/, '');
+      var drawingRels = zip.file(drawingDir + '_rels/' +
+        drawingPath.replace(/^.*\//, '') + '.rels');
+      if (!drawingRels) return [];
+      return drawingRels.async('string').then(function (rels) {
+        var map = relMapOf(rels);
+        return Promise.all(anchors.map(function (anchor) {
+          var chartPath = resolvePart(drawingPath, map[anchor.rid]);
+          var chartFile = chartPath ? zip.file(chartPath) : null;
+          if (!chartFile) return null;
+          return chartFile.async('string').then(function (xml) {
+            anchor.chart = parseChartXml(xml);
+            return anchor;
+          });
+        })).then(function (list) {
+          return list.filter(Boolean);
+        });
+      });
+    });
+  });
+}
+
+function chartSvg(chart, width, height) {
+  var padL = 40;
+  var padR = 10;
+  var padT = 24;
+  var padB = 24;
+  var iw = width - padL - padR;
+  var ih = height - padT - padB;
+  var vals = chart.vals.map(Number).filter(function (v) { return isFinite(v); });
+  var max = chart.max;
+  if (!max) {
+    max = Math.max.apply(null, vals.concat([0]));
+    if (max <= 0) max = 1;
+    max = max * 1.1;
+  }
+  var n = chart.vals.length;
+  function px(i) { return padL + (n > 1 ? iw * i / (n - 1) : iw / 2); }
+  function py(v) { return padT + ih * (1 - (v - chart.min) / (max - chart.min || 1)); }
+  var parts = ['<rect x="0" y="0" width="' + width + '" height="' + height +
+    '" fill="#fff" stroke="#d5d5d5"/>'];
+  if (chart.title) {
+    parts.push('<text x="' + (width / 2) + '" y="15" text-anchor="middle" ' +
+      'font-size="10" font-weight="600">' + escapeHtml(chart.title) + '</text>');
+  }
+  for (var g = 0; g <= 4; g++) {
+    var yy = padT + ih * g / 4;
+    parts.push('<line x1="' + padL + '" y1="' + yy + '" x2="' + (width - padR) +
+      '" y2="' + yy + '" stroke="#e8e8e8"/>');
+    var value = max - (max - chart.min) * g / 4;
+    parts.push('<text x="' + (padL - 4) + '" y="' + (yy + 3) +
+      '" text-anchor="end" font-size="7">' + formatTick(value) + '</text>');
+  }
+  var step = Math.max(1, Math.ceil(n / 8));
+  for (var i = 0; i < n; i += step) {
+    parts.push('<text x="' + px(i) + '" y="' + (height - 8) +
+      '" text-anchor="middle" font-size="7">' +
+      escapeHtml(chart.cats[i] || '') + '</text>');
+  }
+  if (chart.type === 'bar') {
+    var barW = iw / Math.max(n, 1) * 0.6;
+    for (var b = 0; b < n; b++) {
+      var x0 = padL + iw * b / Math.max(n, 1) + (iw / Math.max(n, 1) - barW) / 2;
+      var y0 = py(chart.vals[b]);
+      parts.push('<rect x="' + x0 + '" y="' + y0 + '" width="' + barW +
+        '" height="' + Math.max(0, padT + ih - y0) + '" fill="' + chart.color + '"/>');
+    }
+  } else {
+    var path = '';
+    for (var p = 0; p < n; p++) {
+      path += (p ? 'L' : 'M') + px(p) + ',' + py(chart.vals[p]);
+    }
+    parts.push('<path d="' + path + '" fill="none" stroke="' + chart.color +
+      '" stroke-width="1.5"/>');
+    for (var q = 0; q < n; q++) {
+      parts.push('<circle cx="' + px(q) + '" cy="' + py(chart.vals[q]) +
+        '" r="2.5" fill="' + chart.color + '"/>');
+    }
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' +
+    height + '">' + parts.join('') + '</svg>';
+}
+
+function formatTick(value) {
+  if (Math.abs(value) >= 100) return Math.round(value).toString();
+  if (Math.abs(value) >= 10) return value.toFixed(1).replace(/\.0$/, '');
+  return value.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
 }
 
 function renderSheetHtml(sheet, info, kind, gridLines) {
@@ -691,7 +900,10 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
         if (xf.align) out.align[mapKey] = xf.align;
         out.valign[mapKey] = xf.valign || 'bottom';
       });
-      return out;
+      return loadSheetCharts(zip, target, xml).then(function (charts) {
+        out.charts = charts;
+        return out;
+      });
     });
   }));
 }
