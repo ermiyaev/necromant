@@ -191,6 +191,44 @@ function setPageMargins(landscape, ml, mr, mt, mb) {
   };
 }
 
+/* docx-preview marks embedded pictures as application/octet-stream; a browser
+   will not paint that. The file's first bytes tell the real type. */
+function fixImageTypes() {
+  var imgs = host.querySelectorAll('img');
+  for (var i = 0; i < imgs.length; i++) {
+    var src = imgs[i].src || '';
+    var match = src.match(/^data:application\/octet-stream;base64,(.*)$/);
+    if (!match) continue;
+    var head = atob(match[1].slice(0, 16));
+    var bytes = [];
+    for (var j = 0; j < head.length; j++) bytes.push(head.charCodeAt(j));
+    var type = '';
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) type = 'image/png';
+    else if (bytes[0] === 0xff && bytes[1] === 0xd8) type = 'image/jpeg';
+    else if (bytes[0] === 0x47 && bytes[1] === 0x49) type = 'image/gif';
+    else if (bytes[0] === 0x42 && bytes[1] === 0x4d) type = 'image/bmp';
+    if (type) imgs[i].src = 'data:' + type + ';base64,' + match[1];
+  }
+}
+
+/* Do not print a page before its pictures are decoded. */
+function waitImages(done) {
+  var imgs = host.querySelectorAll('img');
+  var left = 0;
+  for (var i = 0; i < imgs.length; i++) {
+    if (!imgs[i].complete) left++;
+  }
+  if (left === 0) { done(); return; }
+  for (var j = 0; j < imgs.length; j++) {
+    if (imgs[j].complete) continue;
+    var handler = function () {
+      if (--left <= 0) done();
+    };
+    imgs[j].addEventListener('load', handler, { once: true });
+    imgs[j].addEventListener('error', handler, { once: true });
+  }
+}
+
 function convertBase64(b64) {
   reset();
   setPageMargins();
@@ -209,8 +247,11 @@ function convertBase64(b64) {
       renderFooters: false,
       useBase64URL: true
     }).then(function () {
-      trimTrailingEmpty();
-      window.__done = 'ok:0';
+      fixImageTypes();
+      waitImages(function () {
+        trimTrailingEmpty();
+        window.__done = 'ok:0';
+      });
     }).catch(function (e) {
       window.__done = 'err:' + e.message;
     });
@@ -403,14 +444,20 @@ function renderSizedSheet(sheet, info) {
 
   if (info.charts) {
     info.charts.forEach(function (a) {
-      if (!a.chart) return;
       var x = xs[a.col] || 0;
       var y = ys[a.row] || 0;
       var w = a.cx ? a.cx / 9525 : 400;
       var h = a.cy ? a.cy / 9525 : 250;
-      cells.push('<div style="position:absolute;left:' + x + 'px;top:' + y +
-        'px;width:' + w + 'px;height:' + h + 'px">' +
-        chartSvg(a.chart, w, h) + '</div>');
+      if (a.image) {
+        cells.push('<div style="position:absolute;left:' + x + 'px;top:' + y +
+          'px;width:' + w + 'px;height:' + h + 'px">' +
+          '<img src="data:' + a.image.mime + ';base64,' + a.image.data +
+          '" style="width:' + w + 'px;height:' + h + 'px">' + '</div>');
+      } else if (a.chart) {
+        cells.push('<div style="position:absolute;left:' + x + 'px;top:' + y +
+          'px;width:' + w + 'px;height:' + h + 'px">' +
+          chartSvg(a.chart, w, h) + '</div>');
+      }
     });
   }
 
@@ -473,23 +520,35 @@ function decodeXml(text) {
 
 function parseDrawingAnchors(xml) {
   var out = [];
-  var re = /<xdr:(oneCellAnchor|twoCellAnchor)>([\s\S]*?)<\/xdr:\1>/g;
+  var re = /<(?:xdr:)?(oneCellAnchor|twoCellAnchor)>([\s\S]*?)<\/(?:xdr:)?\1>/g;
   var m;
   while ((m = re.exec(xml))) {
     var block = m[2];
-    var from = block.match(/<xdr:from><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/);
-    var ext = block.match(/<xdr:ext cx="(\d+)" cy="(\d+)"/);
-    var rid = block.match(/r:id="([^"]+)"/);
-    if (!from || !rid) continue;
+    var from = block.match(
+      /<(?:xdr:)?from><(?:xdr:)?col>(\d+)<\/(?:xdr:)?col>[\s\S]*?<(?:xdr:)?row>(\d+)<\/(?:xdr:)?row>/);
+    var ext = block.match(/<(?:xdr:)?ext cx="(\d+)" cy="(\d+)"/);
+    var chartRel = block.match(/r:id="([^"]+)"/);
+    var embed = block.match(/r:embed="([^"]+)"/);
+    if (!from) continue;
     out.push({
       col: +from[1],
       row: +from[2],
       cx: ext ? +ext[1] : 0,
       cy: ext ? +ext[2] : 0,
-      rid: rid[1]
+      rid: chartRel ? chartRel[1] : null,
+      embed: embed ? embed[1] : null
     });
   }
   return out;
+}
+
+function mediaMime(path) {
+  var lower = path.toLowerCase();
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  return 'application/octet-stream';
 }
 
 function resolvePart(from, target) {
@@ -537,6 +596,15 @@ function loadSheetCharts(zip, sheetPath, sheetXml) {
       return drawingRels.async('string').then(function (rels) {
         var map = relMapOf(rels);
         return Promise.all(anchors.map(function (anchor) {
+          if (anchor.embed) {
+            var mediaPath = resolvePart(drawingPath, map[anchor.embed]);
+            var mediaFile = mediaPath ? zip.file(mediaPath) : null;
+            if (!mediaFile) return null;
+            return mediaFile.async('base64').then(function (base64) {
+              anchor.image = { data: base64, mime: mediaMime(mediaPath) };
+              return anchor;
+            });
+          }
           var chartPath = resolvePart(drawingPath, map[anchor.rid]);
           var chartFile = chartPath ? zip.file(chartPath) : null;
           if (!chartFile) return null;
@@ -750,7 +818,8 @@ function buildSheets(book, kind, info, gridLines, scale, fit) {
               cell.style.border = '1px solid #888';
             });
           }
-        } else if (styles && styles.cols && styles.cols.length) {
+        } else if (styles && ((styles.cols && styles.cols.length) ||
+                   (styles.charts && styles.charts.length))) {
           wrap.innerHTML = renderSizedSheet(sheet, styles);
         } else {
           wrap.innerHTML = renderSheetHtml(sheet, styles, kind, gridLines);
