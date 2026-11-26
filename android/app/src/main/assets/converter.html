@@ -38,6 +38,7 @@
   .sheet tr { page-break-inside: avoid; break-inside: avoid; }
   .sheet td, .sheet th { padding: 2px 4px; font: 10pt sans-serif; vertical-align: top; }
   .sheet table.grid td, .sheet table.grid th { border: 1px solid #888; }
+  .sheet table.gridlines td, .sheet table.gridlines th { border: 1px solid #dcdfe3; }
   .sheet table.wide { table-layout: fixed; }
   .sheet table.wide td, .sheet table.wide th {
     font-size: 8pt;
@@ -173,14 +174,15 @@ function trimTrailingEmpty() {
 /* The printer cannot reach the outer 5 mm of the sheet; every printed page
    keeps at least 12 mm top and bottom so nothing is cut and a line never sits
    on the edge. Horizontal margins come from the document or .paper. */
-function setPageMargins() {
+function setPageMargins(landscape) {
   var style = document.getElementById('pageMargins');
   if (!style) {
     style = document.createElement('style');
     style.id = 'pageMargins';
     document.head.appendChild(style);
   }
-  style.textContent = '@page { size: A4; margin: 10mm 0; }';
+  style.textContent = '@page { size: A4' + (landscape ? ' landscape' : '') +
+    '; margin: 10mm 0; }';
 }
 
 function convertBase64(b64) {
@@ -269,7 +271,7 @@ function escapeHtml(text) {
     .replace(/"/g, '&quot;');
 }
 
-function renderSheetHtml(sheet, info, kind) {
+function renderSheetHtml(sheet, info, kind, gridLines) {
   var range = XLSX.utils.decode_range(sheet['!ref']);
   var merges = sheet['!merges'] || [];
   var covered = {};
@@ -283,7 +285,7 @@ function renderSheetHtml(sheet, info, kind) {
     }
   });
 
-  var parts = ['<table>'];
+  var parts = ['<table' + (gridLines ? ' class="gridlines"' : '') + '>'];
   for (var R = range.s.r; R <= range.e.r; R++) {
     var row = sheet['!rows'] && sheet['!rows'][R];
     if (row && (row.hidden || row.hpt === 0)) continue;
@@ -316,9 +318,9 @@ function renderSheetHtml(sheet, info, kind) {
   return parts.join('');
 }
 
-function convertSheet(b64, kind) {
+function convertSheet(b64, kind, landscape, gridLines) {
   reset();
-  setPageMargins();
+  setPageMargins(landscape);
   try {
     var bytes = b64bytes(b64);
     var book;
@@ -331,12 +333,12 @@ function convertSheet(b64, kind) {
     }
     if (kind === 'xlsx') {
       readXlsxStyles(bytes).then(function (info) {
-        buildSheets(book, kind, info);
+        buildSheets(book, kind, info, gridLines);
       }).catch(function () {
-        buildSheets(book, kind, null);
+        buildSheets(book, kind, null, gridLines);
       });
     } else {
-      buildSheets(book, kind, null);
+      buildSheets(book, kind, null, gridLines);
     }
     return 'started';
   } catch (e) {
@@ -345,7 +347,7 @@ function convertSheet(b64, kind) {
   }
 }
 
-function buildSheets(book, kind, info) {
+function buildSheets(book, kind, info, gridLines) {
   try {
     var titled = kind !== 'csv' && kind !== 'tsv';
     var made = 0;
@@ -357,11 +359,6 @@ function buildSheets(book, kind, info) {
       try {
         var box = document.createElement('div');
         box.className = 'sheet';
-        if (titled) {
-          var title = document.createElement('h3');
-          title.textContent = name;
-          box.appendChild(title);
-        }
         var wrap = document.createElement('div');
         trimSheetRange(sheet);
         var grid = kind === 'csv' || kind === 'tsv' || kind === 'ods' || kind === 'xls';
@@ -377,7 +374,7 @@ function buildSheets(book, kind, info) {
             });
           }
         } else {
-          wrap.innerHTML = renderSheetHtml(sheet, styles, kind);
+          wrap.innerHTML = renderSheetHtml(sheet, styles, kind, gridLines);
         }
         box.appendChild(wrap);
         host.appendChild(box);
@@ -474,7 +471,17 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml) {
     if (!file) return Promise.resolve(null);
     return file.async('string').then(function (xml) {
       var doc = parser.parseFromString(xml, 'application/xml');
-      var out = { borders: {}, bold: {} };
+      var out = { borders: {}, bold: {}, cols: [] };
+      var colsEl = doc.getElementsByTagName('cols')[0];
+      if (colsEl) {
+        Array.prototype.forEach.call(colsEl.children, function (col) {
+          var min = parseInt(col.getAttribute('min') || '0', 10) - 1;
+          var max = parseInt(col.getAttribute('max') || '0', 10) - 1;
+          var width = parseFloat(col.getAttribute('width') || '0');
+          if (width <= 0) return;
+          for (var c = min; c <= max; c++) out.cols[c] = width;
+        });
+      }
       Array.prototype.forEach.call(doc.getElementsByTagName('c'), function (cell) {
         var ref = cell.getAttribute('r');
         if (!ref) return;

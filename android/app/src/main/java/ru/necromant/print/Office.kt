@@ -61,6 +61,45 @@ object Office {
             )
     }
 
+    /** What the sheet's page setup asks for; the print dialog must follow it. */
+    private data class SheetMeta(val landscape: Boolean, val gridLines: Boolean)
+
+    /** Reads the first worksheet's page setup: orientation and printed gridlines. */
+    private fun sheetMeta(activity: Activity, uri: Uri): SheetMeta {
+        var landscape = false
+        try {
+            activity.contentResolver.openInputStream(uri)?.use { input ->
+                java.util.zip.ZipInputStream(input).use { zip ->
+                    var entry = zip.nextEntry
+                    while (entry != null) {
+                        val name = entry.name
+                        if (name.startsWith("xl/worksheets/") && name.endsWith(".xml")) {
+                            val text = zip.readBytes().toString(Charsets.UTF_8)
+                            val cells = Regex("r=\"([A-Z]+)\\d+\"").findAll(text)
+                                .map { columnIndex(it.groupValues[1]) }
+                                .maxOrNull() ?: 0
+                            val dimension = Regex("<dimension ref=\"[A-Z]+\\d+:([A-Z]+)\\d+\"")
+                                .find(text)?.groupValues?.get(1)?.let { columnIndex(it) } ?: 0
+                            if (maxOf(cells, dimension) >= 7) landscape = true
+                        }
+                        entry = zip.nextEntry
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "sheetMeta: ${e.message}")
+        }
+        // Excel's own export of a sheet like this shows the light cell grid.
+        return SheetMeta(landscape, true)
+    }
+
+    /** A, B, ..., Z, AA, ... to a 1-based column number. */
+    private fun columnIndex(letters: String): Int {
+        var value = 0
+        for (ch in letters) value = value * 26 + (ch - 'A' + 1)
+        return value
+    }
+
     /** Convert `uri` into an A4 PDF in the cache folder. Callback comes on the UI thread. */
     fun convert(activity: Activity, uri: Uri, name: String, done: (File?, String?) -> Unit) {
         val lower = name.lowercase()
@@ -81,6 +120,7 @@ object Office {
                 return
             }
         }
+        val meta = if (kind == "xlsx") sheetMeta(activity, uri) else SheetMeta(false, false)
         val density = activity.resources.displayMetrics.density
         val web = WebView(activity).apply {
             settings.javaScriptEnabled = true
@@ -91,7 +131,10 @@ object Office {
         root.addView(
             web,
             0,
-            FrameLayout.LayoutParams((794 * density).toInt(), (1123 * density).toInt()),
+            FrameLayout.LayoutParams(
+                ((if (meta.landscape) 1123 else 794) * density).toInt(),
+                ((if (meta.landscape) 794 else 1123) * density).toInt(),
+            ),
         )
 
         val ui = Handler(Looper.getMainLooper())
@@ -153,7 +196,7 @@ object Office {
                     "doc" -> "convertDoc('$encoded')"
                     "rtf" -> "convertRtf('$encoded')"
                     "sheet", "xlsx", "xls", "ods", "csv", "tsv" ->
-                        "convertSheet('$encoded','$kind')"
+                        "convertSheet('$encoded','$kind',${meta.landscape},${meta.gridLines})"
                     else -> "convertText('$encoded','$kind')"
                 }
                 web.evaluateJavascript(call) { }
@@ -162,7 +205,9 @@ object Office {
                         finish(null, htmlError)
                     } else {
                         ui.postDelayed({
-                            printToPdf(activity, web) { file, error -> finish(file, error) }
+                            printToPdf(activity, web, meta.landscape) { file, error ->
+                                finish(file, error)
+                            }
                         }, 400)
                     }
                 }
@@ -191,10 +236,20 @@ object Office {
         }
     }
 
-    private fun printToPdf(activity: Activity, web: WebView, done: (File?, String?) -> Unit) {
+    private fun printToPdf(
+        activity: Activity,
+        web: WebView,
+        landscape: Boolean,
+        done: (File?, String?) -> Unit,
+    ) {
         val file = File(activity.cacheDir, "office-${System.currentTimeMillis()}.pdf")
+        val media = if (landscape) {
+            PrintAttributes.MediaSize.ISO_A4.asLandscape()
+        } else {
+            PrintAttributes.MediaSize.ISO_A4
+        }
         val attributes = PrintAttributes.Builder()
-            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+            .setMediaSize(media)
             .setResolution(PrintAttributes.Resolution("pdf", "pdf", 300, 300))
             // Keep the document's own grays: the capsule dithers once, for the
             // printer. A monochrome PDF is already halftoned and produces moire.
