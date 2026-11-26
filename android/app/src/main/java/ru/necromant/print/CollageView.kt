@@ -39,8 +39,10 @@ class CollageView @JvmOverloads constructor(
         var y: Float = 0.5f,
         var w: Float = 0.55f,
         var rotation: Float = 0f,
+        /** True once the person moved it by hand; a grid photo is not moved. */
+        var moved: Boolean = false,
     ) {
-        fun copy() = Photo(bitmap, x, y, w, rotation)
+        fun copy() = Photo(bitmap, x, y, w, rotation, moved)
     }
 
     /** Everything needed to draw the page away from the screen. */
@@ -110,6 +112,23 @@ class CollageView @JvmOverloads constructor(
     }
 
     fun snapshot(): Layer = Layer(grid, photos.map { it.copy() })
+
+    /**
+     * «Свободно» starts from the grid, not from a pile: every picture keeps
+     * the cell it had until the person actually moves it.
+     */
+    fun enterFreeFromGrid() {
+        if (photos.isEmpty()) return
+        photos.forEachIndexed { index, photo ->
+            if (photo.moved) return@forEachIndexed
+            val cell = gridCell(photos, index)
+            photo.x = cell.centerX()
+            photo.y = cell.centerY()
+            photo.w = cell.width()
+            photo.rotation = 0f
+        }
+        invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
         val page = pageRect()
@@ -215,8 +234,7 @@ class CollageView @JvmOverloads constructor(
         return null
     }
 
-    private fun span(event: MotionEvent): Float =
-        hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+    private fun span(event: MotionEvent): Float =        hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
 
     private fun angle(event: MotionEvent): Float =
         Math.toDegrees(
@@ -253,6 +271,7 @@ class CollageView @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> {
                 val photo = active ?: return true
+                photo.moved = true
                 if (event.pointerCount >= 2) {
                     val current = span(event)
                     if (pinchSpan > 0f && current > 0f) {
@@ -313,6 +332,20 @@ class CollageView @JvmOverloads constructor(
                 }
             }
             return best
+        }
+
+        /** Where the grid puts this photo, as fractions of the page. */
+        fun gridCell(photos: List<Photo>, index: Int): RectF {
+            val (cols, rows) = gridShape(photos)
+            val mx = 0.03f
+            val my = 0.03f
+            val gapX = 0.014f
+            val gapY = 0.014f * 210f / 297f
+            val cellW = (1f - mx * 2 - gapX * (cols - 1)) / cols
+            val cellH = (1f - my * 2 - gapY * (rows - 1)) / rows
+            val left = mx + (index % cols) * (cellW + gapX)
+            val top = my + (index / cols) * (cellH + gapY)
+            return RectF(left, top, left + cellW, top + cellH)
         }
 
         /** Draw a saved layer onto any canvas and page, screen or PDF. */

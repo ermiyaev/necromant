@@ -53,14 +53,12 @@
     <string name="pick_file_hint">PDF и документы</string>
     <string name="pick_photo_hint">Из галереи</string>
 
-    <string name="collage_title">Коллаж</string>
-    <string name="collage_hint">Сетка или свободно · галерея или PDF</string>
+    <string name="collage_toggle">Собрать все фото в коллаж</string>
+    <string name="collage_toggle_off">Вернуть отдельные страницы</string>
     <string name="collage_grid">Сетка</string>
     <string name="collage_free">Свободно</string>
-    <string name="collage_add">Добавить фото</string>
     <string name="collage_gallery">В галерею</string>
     <string name="collage_pdf">PDF</string>
-    <string name="collage_empty">Добавьте фотографии</string>
     <string name="collage_gesture">Тяните фото · щипок — размер и поворот · долгое нажатие — убрать</string>
     <string name="collage_saved">Сохранено в галерею</string>
     <string name="collage_saved_pdf">PDF сохранён</string>

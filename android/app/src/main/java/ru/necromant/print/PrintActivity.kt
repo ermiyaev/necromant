@@ -13,6 +13,7 @@ import android.graphics.RectF
 import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.Gravity
@@ -70,6 +71,13 @@ class PrintActivity : Activity() {
     /** A sheet is being laid out again; nothing may be sent meanwhile. */
     private var busy = false
 
+    /** Photos of one queue can become a single page instead of one page each. */
+    private lateinit var collagePreview: CollageView
+    private var collageOn = false
+    private var collageBusy = false
+    private val askCollageStorage = 73
+    private var pendingCollageSave: Boolean? = null
+
     /** A PDF or a converted office file: its pages are the document's pages. */
     private val documentMode: Boolean
         get() = items.isNotEmpty() && (items[current].isPdf || items[current].isOffice)
@@ -108,6 +116,15 @@ class PrintActivity : Activity() {
         }.toMutableList()
         preview.state = sheet
         preview.onTap = { openFullPreview() }
+
+        collagePreview = findViewById(R.id.collagePreview)
+        findViewById<TextView>(R.id.collageToggle).setOnClickListener { toggleCollage() }
+        findViewById<TextView>(R.id.collageGrid).setOnClickListener { setCollageMode(true) }
+        findViewById<TextView>(R.id.collageFree).setOnClickListener { setCollageMode(false) }
+        findViewById<TextView>(R.id.collageGallery).setOnClickListener { saveCollage(false) }
+        findViewById<TextView>(R.id.collagePdf).setOnClickListener { saveCollage(true) }
+        findViewById<View>(R.id.collageToggle).visibility =
+            if (items.size > 1 && items.all { it.isImage }) View.VISIBLE else View.GONE
 
         findViewById<TextView>(R.id.prevPage).setOnClickListener { showPage(page - 1) }
         findViewById<TextView>(R.id.nextPage).setOnClickListener { showPage(page + 1) }
@@ -282,6 +299,11 @@ class PrintActivity : Activity() {
 
     /** Page arrows exist only for a document with more than one page. */
     private fun updatePageRow() {
+        if (collageOn) {
+            findViewById<View>(R.id.pageRow).visibility = View.GONE
+            findViewById<View>(R.id.navRow).visibility = View.GONE
+            return
+        }
         findViewById<View>(R.id.pageRow).visibility =
             if (documentMode) View.VISIBLE else View.GONE
         if (!documentMode) return
@@ -726,6 +748,163 @@ class PrintActivity : Activity() {
         return out
     }
 
+    /** All photos of the queue on one page, or back to a page each. */
+    private fun toggleCollage() {
+        if (collageBusy) return
+        if (collageOn) {
+            collageOn = false
+            collagePreview.photos.forEach { it.bitmap.recycle() }
+            collagePreview.photos.clear()
+            collagePreview.invalidate()
+            applyCollageUi()
+            showItem(current)
+            return
+        }
+        collageBusy = true
+        findViewById<TextView>(R.id.collageToggle).text = getString(R.string.collage_loading)
+        Thread {
+            val bitmaps = items.mapNotNull {
+                try {
+                    decode(it.uri, 1500)
+                } catch (e: Exception) {
+                    null
+                }
+            }
+            runOnUiThread {
+                collageBusy = false
+                if (bitmaps.isEmpty()) {
+                    applyCollageUi()
+                    toast(getString(R.string.print_no_size))
+                    return@runOnUiThread
+                }
+                collagePreview.photos.clear()
+                bitmaps.forEach { collagePreview.photos.add(CollageView.Photo(it)) }
+                collagePreview.grid = true
+                collageOn = true
+                setCollageMode(true)
+                applyCollageUi()
+                collagePreview.invalidate()
+            }
+        }.start()
+    }
+
+    private fun setCollageMode(grid: Boolean) {
+        collagePreview.grid = grid
+        if (!grid) collagePreview.enterFreeFromGrid()
+        val on = findViewById<TextView>(R.id.collageGrid)
+        val off = findViewById<TextView>(R.id.collageFree)
+        on.setBackgroundResource(if (grid) R.drawable.pill_accent else R.drawable.pill_outline)
+        off.setBackgroundResource(if (grid) R.drawable.pill_outline else R.drawable.pill_accent)
+        on.setTextColor(attrColor(if (grid) R.attr.onAccent else R.attr.accent))
+        off.setTextColor(attrColor(if (grid) R.attr.accent else R.attr.onAccent))
+    }
+
+    private fun applyCollageUi() {
+        val on = collageOn
+        findViewById<View>(R.id.preview).visibility = if (on) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.collagePreview).visibility = if (on) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.collageTools).visibility = if (on) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.collageToggle).text = getString(
+            if (on) R.string.collage_toggle_off else R.string.collage_toggle,
+        )
+        findViewById<View>(R.id.navRow).visibility =
+            if (!on && items.size > 1) View.VISIBLE else View.GONE
+        if (on) {
+            findViewById<View>(R.id.pageRow).visibility = View.GONE
+            findViewById<View>(R.id.scaleRow).visibility = View.GONE
+            findViewById<View>(R.id.orientationLabel).visibility = View.GONE
+            findViewById<View>(R.id.orientationGroup).visibility = View.GONE
+            findViewById<TextView>(R.id.pageCountText).text =
+                getString(R.string.collage_gesture)
+            findViewById<TextView>(R.id.fileName).text =
+                "Коллаж · ${collagePreview.photos.size} фото"
+        }
+    }
+
+    private fun attrColor(attr: Int): Int {
+        val values = obtainStyledAttributes(intArrayOf(attr))
+        return try {
+            values.getColor(0, Color.WHITE)
+        } finally {
+            values.recycle()
+        }
+    }
+
+    private fun saveCollage(asPdf: Boolean) {
+        if (busy || collageBusy || collagePreview.photos.isEmpty()) return
+        if (!collageWritable(asPdf)) return
+        busy = true
+        val layer = collagePreview.snapshot()
+        val name = "collage-" +
+            java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(java.util.Date())
+        Thread {
+            val ok = if (asPdf) {
+                CollageSaver.pdf(this, layer, name)
+            } else {
+                CollageSaver.gallery(this, layer, name)
+            }
+            runOnUiThread {
+                busy = false
+                toast(
+                    getString(
+                        if (ok) {
+                            if (asPdf) R.string.collage_saved_pdf else R.string.collage_saved
+                        } else {
+                            R.string.collage_save_failed
+                        },
+                    ),
+                )
+            }
+        }.start()
+    }
+
+    /** Android 8 and 9 need the old permission to write into Pictures and Downloads. */
+    private fun collageWritable(asPdf: Boolean): Boolean {
+        if (Build.VERSION.SDK_INT >= 29) return true
+        if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return true
+        }
+        pendingCollageSave = asPdf
+        requestPermissions(
+            arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+            askCollageStorage,
+        )
+        return false
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != askCollageStorage) return
+        val pdf = pendingCollageSave
+        pendingCollageSave = null
+        if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            pdf != null
+        ) {
+            saveCollage(pdf)
+        } else {
+            toast(getString(R.string.collage_save_failed))
+        }
+    }
+
+    private fun composeCollage(layer: CollageView.Layer): ByteArray {
+        val document = PdfDocument()
+        val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+        page.canvas.drawColor(Color.WHITE)
+        CollageView.drawLayer(page.canvas, RectF(0f, 0f, 595f, 842f), layer)
+        document.finishPage(page)
+        val out = ByteArrayOutputStream()
+        document.writeTo(out)
+        document.close()
+        return out.toByteArray()
+    }
+
     private fun send() {
         if (!ready || busy) {
             toast(getString(R.string.print_preparing))
@@ -765,6 +944,11 @@ class PrintActivity : Activity() {
         val result = findViewById<TextView>(R.id.result)
         result.text = getString(R.string.print_sending)
         findViewById<Button>(R.id.printNow).isEnabled = false
+
+        if (collageOn) {
+            sendCollage(options, host)
+            return
+        }
 
         Thread {
             var sent = 0
@@ -807,13 +991,46 @@ class PrintActivity : Activity() {
         }.start()
     }
 
-    /** A photo at a size that keeps it sharp at 300 dpi without eating memory. */
-    private fun decode(uri: Uri): Bitmap {
+    /** One job with one page: every photo of the queue on it. */
+    private fun sendCollage(options: Ipp.Options, host: String) {
+        val result = findViewById<TextView>(R.id.result)
+        val layer = collagePreview.snapshot()
+        if (layer.photos.isEmpty()) {
+            result.text = "Ничего не отправлено"
+            findViewById<Button>(R.id.printNow).isEnabled = true
+            return
+        }
+        Thread {
+            var failure: String? = null
+            try {
+                val pdf = composeCollage(layer)
+                failure = Ipp.send(
+                    host,
+                    Prefs.port(this),
+                    pdf,
+                    "Коллаж (${layer.photos.size})",
+                    options.copy(pages = emptyList(), landscape = false),
+                )
+            } catch (e: Exception) {
+                failure = e.message ?: "ошибка"
+            }
+            val answer = failure ?: "Отправлено"
+            Prefs.setLastResult(this, answer)
+            runOnUiThread {
+                result.text = answer
+                toast(answer)
+                findViewById<Button>(R.id.printNow).isEnabled = true
+            }
+        }.start()
+    }
+
+    /** A photo at a size that keeps it sharp without eating memory. */
+    private fun decode(uri: Uri, max: Int = 2400): Bitmap {
         val bytes = raw(uri) ?: throw IllegalStateException("файл не читается")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
-        while (bounds.outWidth / sample > 2400 || bounds.outHeight / sample > 2400) {
+        while (bounds.outWidth / sample > max || bounds.outHeight / sample > max) {
             sample *= 2
         }
         val decode = BitmapFactory.Options().apply { inSampleSize = sample }
