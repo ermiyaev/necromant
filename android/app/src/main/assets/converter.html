@@ -35,6 +35,7 @@
   .sheet:last-child { page-break-after: auto; break-after: auto; }
   .sheet h3 { font: 600 12pt sans-serif; margin: 0 0 4mm 0; }
   .sheet table { border-collapse: collapse; width: 100%; table-layout: auto; }
+  .sheet tr { page-break-inside: avoid; break-inside: avoid; }
   .sheet table.wide { table-layout: fixed; }
   .sheet table.wide td, .sheet table.wide th {
     font-size: 8pt;
@@ -239,6 +240,7 @@ function convertSheet(b64, kind) {
           box.appendChild(title);
         }
         var wrap = document.createElement('div');
+        trimSheetRange(sheet);
         wrap.innerHTML = XLSX.utils.sheet_to_html(sheet, { editable: false });
         box.appendChild(wrap);
         host.appendChild(box);
@@ -257,7 +259,32 @@ function convertSheet(b64, kind) {
   }
 }
 
-/* A sheet with many columns would be cut off: fixed widths wrap it on the page. */
+/* Excel reports a used range that includes formatted-but-empty rows: the act
+   showed 234 rows of grid for 31 rows of data. Print only what has content. */
+function trimSheetRange(sheet) {
+  if (!sheet['!ref']) return;
+  var range = XLSX.utils.decode_range(sheet['!ref']);
+  var maxRow = -1;
+  var maxCol = -1;
+  Object.keys(sheet).forEach(function (key) {
+    if (!key || key.charAt(0) === '!') return;
+    var cell = sheet[key];
+    if (!cell) return;
+    var value = cell.v;
+    var filled = (value !== undefined && value !== null && String(value).trim() !== '') || cell.f;
+    if (!filled) return;
+    var addr = XLSX.utils.decode_cell(key);
+    if (addr.r > maxRow) maxRow = addr.r;
+    if (addr.c > maxCol) maxCol = addr.c;
+  });
+  if (maxRow < range.s.r) return;
+  sheet['!ref'] = XLSX.utils.encode_range({
+    s: { r: range.s.r, c: range.s.c },
+    e: { r: maxRow, c: Math.max(maxCol, range.s.c) }
+  });
+}
+
+/* A wide sheet must not be cut off: fixed widths wrap it on the page. */
 function fitTables() {
   var pages = host.querySelectorAll('.sheet');
   for (var i = 0; i < pages.length; i++) {
