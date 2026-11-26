@@ -1938,3 +1938,60 @@ mod tests {
         assert!(rows[A4_ROWS - 1].iter().all(|b| *b == 0));
     }
 }
+
+
+/// A deterministic page that exercises repeats, raw runs and near-empty lines.
+#[cfg(test)]
+fn mixed_raster() -> Vec<Vec<u8>> {
+    let mut lines = Vec::new();
+    for y in 0..130u32 {
+        let mut row = vec![0u8; 592];
+        for (x, cell) in row.iter_mut().enumerate() {
+            let v = (x as u32 * 7 + y * 13) % 11;
+            *cell = match v {
+                0..=2 => 0x00,
+                3..=4 => 0xff,
+                _ => ((x as u32 * y) % 251) as u8,
+            };
+        }
+        for cell in row.iter_mut().take(180).skip(100) {
+            *cell = 0x00;
+        }
+        lines.push(row);
+    }
+    lines
+}
+
+/// The phone carries a copy of this encoder (`android/core/src/capt.rs`). Its
+/// test compares against the bytes this encoder produced, so a divergence is
+/// caught by `cargo test` on both sides.
+#[cfg(test)]
+mod phone_golden {
+    use super::*;
+
+    fn golden_path() -> std::path::PathBuf {
+        std::path::Path::new("../android/core/tests/golden-scoa.bin").to_path_buf()
+    }
+
+    #[test]
+    #[ignore = "writes the shared golden stream for the Android port"]
+    fn write_phone_golden() {
+        let path = golden_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        std::fs::write(&path, encode_page(&mixed_raster(), 592)).unwrap();
+    }
+
+    #[test]
+    fn golden_file_is_current() {
+        let Ok(saved) = std::fs::read(golden_path()) else {
+            return;
+        };
+        assert_eq!(
+            saved,
+            encode_page(&mixed_raster(), 592),
+            "the desktop encoder changed: run `cargo test -- --ignored write_phone_golden`"
+        );
+    }
+}

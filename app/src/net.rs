@@ -290,10 +290,64 @@ pub fn local_ip() -> Option<String> {
     best
 }
 
+/// Ask a copy of the program for its name before sending a page. Only an IPP
+/// reply that names «Некромант» proves this address is ours; a stale hand-typed
+/// address or a stranger's IPP printer must never receive the document.
+fn speaks_necromant(peer: &Peer) -> bool {
+    use std::io::{Read, Write};
+    let Ok(addr) = format!("{}:{}", peer.host, peer.port).parse::<std::net::SocketAddr>() else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_secs(3)) else {
+        return false;
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(4))).ok();
+    stream.set_write_timeout(Some(Duration::from_secs(4))).ok();
+
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0x02, 0x00]);
+    put_u16(&mut body, 0x000B); // Get-Printer-Attributes
+    put_u32(&mut body, 1);
+    body.push(0x01);
+    string_attribute(&mut body, 0x47, "attributes-charset", "utf-8");
+    string_attribute(&mut body, 0x48, "attributes-natural-language", "en");
+    string_attribute(
+        &mut body,
+        0x45,
+        "printer-uri",
+        &format!("ipp://{}:{}/ipp/print", peer.host, peer.port),
+    );
+    body.push(0x03);
+
+    let head = format!(
+        "POST /ipp/print HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/ipp\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        peer.host,
+        peer.port,
+        body.len()
+    );
+    if stream
+        .write_all(head.as_bytes())
+        .and_then(|_| stream.write_all(&body))
+        .is_err()
+    {
+        return false;
+    }
+    let mut reply = Vec::new();
+    let _ = stream.read_to_end(&mut reply);
+    String::from_utf8_lossy(&reply).contains("Necromant")
+}
+
 /// Send a finished page to another copy of the program: the same IPP request a
 /// phone makes, over a plain socket.
 pub fn send_pdf(peer: &Peer, pdf: &[u8], name: &str) -> Result<(), String> {
     use std::net::SocketAddr;
+    if !speaks_necromant(peer) {
+        return Err(format!(
+            "«{}» не ответил как «Некромант» — задание отменено, чтобы не попасть \
+             на чужой принтер.",
+            peer.name
+        ));
+    }
     let addr: SocketAddr = format!("{}:{}", peer.host, peer.port)
         .parse()
         .map_err(|e| format!("Адрес «{}» не читается: {e}", peer.host))?;

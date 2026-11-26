@@ -425,9 +425,13 @@ impl App {
                 let flag = Arc::new(AtomicBool::new(true));
                 let probe = flag.clone();
                 std::thread::spawn(move || loop {
-                    let ok = crate::capt::Printer::present();
-                    probe.store(ok, Ordering::Relaxed);
-                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    // The USB presence comes from the Windows device list; a
+                    // CAPT probe every few seconds would only wake the printer.
+                    if matches!(crate::capt::transport(), crate::capt::Transport::Net(..)) {
+                        let ok = crate::capt::Printer::present();
+                        probe.store(ok, Ordering::Relaxed);
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(15));
                 });
                 flag
             },
