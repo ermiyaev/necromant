@@ -142,7 +142,7 @@
     <string name="router_ip_hint">Адрес роутера</string>
     <string name="check_button">Проверить</string>
     <string name="check_ok">Принтер ответил: связь двусторонняя. Прямая печать с телефона готова.</string>
-    <string name="check_one_way">Порт открыт, но принтер молчит: скорее всего, роутер передаёт данные только в одну сторону.</string>
+    <string name="check_one_way">Порт открыт, но принтер молчит. Включите принтер; если не поможет — включите на роутере двусторонний обмен (p910nd с ключом -b или «bidirectional»).</string>
     <string name="check_closed">Порт 9100 закрыт: принт-сервер выключен, или роутер не видит принтер в USB-порту.</string>
     <string name="check_no_link">Нет связи с роутером: проверьте адрес и Wi-Fi.</string>
     <string name="check_running">Проверяю…</string>

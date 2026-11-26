@@ -744,3 +744,49 @@ pub fn print_page(
         .send_page(&rows, A4_LINE_BYTES, A4_ROWS, &cancel)
         .map(|_| ())
 }
+
+#[cfg(test)]
+mod golden {
+    use super::*;
+
+    /// Must stay identical to `mixed_raster` in the desktop `app/src/capt.rs`.
+    fn mixed_raster() -> Vec<Vec<u8>> {
+        let mut lines = Vec::new();
+        for y in 0..130u32 {
+            let mut row = vec![0u8; 592];
+            for (x, cell) in row.iter_mut().enumerate() {
+                let v = (x as u32 * 7 + y * 13) % 11;
+                *cell = match v {
+                    0..=2 => 0x00,
+                    3..=4 => 0xff,
+                    _ => ((x as u32 * y) % 251) as u8,
+                };
+            }
+            for cell in row.iter_mut().take(180).skip(100) {
+                *cell = 0x00;
+            }
+            lines.push(row);
+        }
+        lines
+    }
+
+    /// `tests/golden-scoa.bin` was written by the desktop encoder for the same
+    /// raster. Equal bytes mean the phone speaks exactly the same SCoA.
+    #[test]
+    fn stream_matches_the_desktop_encoder() {
+        let expected = include_bytes!("../tests/golden-scoa.bin");
+        assert_eq!(encode_page(&mixed_raster(), 592), expected);
+    }
+
+    #[test]
+    fn page_parameters_match_the_lbp_810_driver() {
+        let p = page_params(592, 6778);
+        assert_eq!(p.len(), 34);
+        assert_eq!(u16::from_le_bytes([p[22], p[23]]), 112);
+        assert_eq!(u16::from_le_bytes([p[24], p[25]]), 120);
+        assert_eq!(u16::from_le_bytes([p[26], p[27]]), 592);
+        assert_eq!(u16::from_le_bytes([p[28], p[29]]), 6778);
+        assert_eq!(u16::from_le_bytes([p[30], p[31]]), 4960);
+        assert_eq!(u16::from_le_bytes([p[32], p[33]]), 7015);
+    }
+}
