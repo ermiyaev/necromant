@@ -158,9 +158,12 @@ function convertBase64(b64) {
       ignoreWidth: true,
       ignoreHeight: true,
       hideWrapperOnPrint: true,
-      ignoreLastRenderedPageBreak: false,
-      renderHeaders: true,
-      renderFooters: true,
+      // Word's saved page breaks and running footers only make sense with
+      // Word's own line heights: here they produced pages holding nothing but
+      // the footer. The browser paginates the flow itself.
+      ignoreLastRenderedPageBreak: true,
+      renderHeaders: false,
+      renderFooters: false,
       useBase64URL: true
     }).then(function () {
       window.__done = 'ok:0';
