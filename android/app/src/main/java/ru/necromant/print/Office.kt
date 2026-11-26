@@ -62,20 +62,49 @@ object Office {
     }
 
     /** What the sheet's page setup asks for; the print dialog must follow it. */
-    private data class SheetMeta(val landscape: Boolean, val gridLines: Boolean)
+    private data class SheetMeta(
+        val landscape: Boolean,
+        val leftMm: Float,
+        val rightMm: Float,
+        val topMm: Float,
+        val bottomMm: Float,
+        val scale: Float,
+        val fit: Boolean,
+    )
 
-    /** The sheet's own page orientation; the print must not invent one. */
+    /** Page setup of the first worksheet: orientation, margins, scale. */
     private fun sheetMeta(activity: Activity, uri: Uri): SheetMeta {
         var landscape = false
+        var left = 12.7f
+        var right = 12.7f
+        var top = 10f
+        var bottom = 10f
+        var scale = 1f
+        var fit = false
         try {
             activity.contentResolver.openInputStream(uri)?.use { input ->
                 java.util.zip.ZipInputStream(input).use { zip ->
                     var entry = zip.nextEntry
-                    while (entry != null) {
+                    var done = false
+                    while (entry != null && !done) {
                         val name = entry.name
                         if (name.startsWith("xl/worksheets/") && name.endsWith(".xml")) {
                             val text = zip.readBytes().toString(Charsets.UTF_8)
-                            if (text.contains("orientation=\"landscape\"")) landscape = true
+                            landscape = text.contains("orientation=\"landscape\"")
+                            Regex("<pageMargins[^>]*>").find(text)?.value?.let { tag ->
+                                fun inch(attr: String): Float? = Regex("$attr=\"([0-9.]+)\"")
+                                    .find(tag)?.groupValues?.get(1)?.toFloatOrNull()
+                                inch("left")?.let { left = it * 25.4f }
+                                inch("right")?.let { right = it * 25.4f }
+                                inch("top")?.let { top = it * 25.4f }
+                                inch("bottom")?.let { bottom = it * 25.4f }
+                            }
+                            Regex("<pageSetup[^>]*>").find(text)?.value?.let { tag ->
+                                Regex("scale=\"(\\d+)\"").find(tag)?.groupValues?.get(1)
+                                    ?.toFloatOrNull()?.let { scale = it / 100f }
+                            }
+                            fit = text.contains("fitToPage=\"1\"")
+                            done = true
                         }
                         entry = zip.nextEntry
                     }
@@ -84,7 +113,7 @@ object Office {
         } catch (e: Exception) {
             Log.w(TAG, "sheetMeta: ${e.message}")
         }
-        return SheetMeta(landscape, false)
+        return SheetMeta(landscape, left, right, top, bottom, scale, fit)
     }
 
     /** Convert `uri` into an A4 PDF in the cache folder. Callback comes on the UI thread. */
@@ -107,7 +136,11 @@ object Office {
                 return
             }
         }
-        val meta = if (kind == "xlsx") sheetMeta(activity, uri) else SheetMeta(false, false)
+        val meta = if (kind == "xlsx") {
+            sheetMeta(activity, uri)
+        } else {
+            SheetMeta(false, 12.7f, 12.7f, 10f, 10f, 1f, false)
+        }
         val density = activity.resources.displayMetrics.density
         val web = WebView(activity).apply {
             settings.javaScriptEnabled = true
@@ -183,7 +216,9 @@ object Office {
                     "doc" -> "convertDoc('$encoded')"
                     "rtf" -> "convertRtf('$encoded')"
                     "sheet", "xlsx", "xls", "ods", "csv", "tsv" ->
-                        "convertSheet('$encoded','$kind',${meta.landscape},${meta.gridLines})"
+                        "convertSheet('$encoded','$kind',${meta.landscape}," +
+                            "${meta.leftMm},${meta.rightMm},${meta.topMm},${meta.bottomMm}," +
+                            "${meta.scale},${meta.fit})"
                     else -> "convertText('$encoded','$kind')"
                 }
                 web.evaluateJavascript(call) { }

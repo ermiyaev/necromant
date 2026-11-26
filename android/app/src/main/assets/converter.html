@@ -175,7 +175,8 @@ function trimTrailingEmpty() {
 /* The printer cannot reach the outer 5 mm of the sheet; every printed page
    keeps at least 12 mm top and bottom so nothing is cut and a line never sits
    on the edge. Horizontal margins come from the document or .paper. */
-function setPageMargins(landscape) {
+function setPageMargins(landscape, ml, mr, mt, mb) {
+  if (ml === undefined) { ml = 0; mr = 0; mt = 10; mb = 10; }
   var style = document.getElementById('pageMargins');
   if (!style) {
     style = document.createElement('style');
@@ -183,7 +184,11 @@ function setPageMargins(landscape) {
     document.head.appendChild(style);
   }
   style.textContent = '@page { size: A4' + (landscape ? ' landscape' : '') +
-    '; margin: 10mm 0; }';
+    '; margin: ' + mt + 'mm ' + mr + 'mm ' + mb + 'mm ' + ml + 'mm; }';
+  window.__page = {
+    w: ((landscape ? 297 : 210) - ml - mr) / 25.4 * 96,
+    h: ((landscape ? 210 : 297) - mt - mb) / 25.4 * 96
+  };
 }
 
 function convertBase64(b64) {
@@ -438,17 +443,22 @@ function renderSheetHtml(sheet, info, kind, gridLines) {
   return parts.join('');
 }
 
-/* Excel's export often fits a sheet on one page at a slightly reduced scale.
-   The same scale also keeps labels inside their narrow columns. */
-function fitToPage() {
-  var pageHeight = (297 - 20) / 25.4 * 96;
+/* Excel prints the sheet at its own scale, or fits it to pages when asked. */
+function fitToPage(scale, fit) {
+  var page = window.__page || { w: 718, h: 1046 };
   var sized = host.querySelectorAll('.xls');
   for (var i = 0; i < sized.length; i++) {
     var xls = sized[i];
     xls.style.zoom = '';
-    var height = xls.offsetHeight;
-    var fit = height > 0 ? pageHeight / height : 1;
-    xls.style.zoom = Math.min(0.88, fit).toFixed(3);
+    var z = scale || 1;
+    if (fit) {
+      var width = xls.offsetWidth;
+      var height = xls.offsetHeight;
+      if (width > 0 && height > 0) {
+        z = Math.min(z, page.w / width, page.h / height);
+      }
+    }
+    xls.style.zoom = z.toFixed(3);
   }
   var pages = host.querySelectorAll('.sheet');
   for (var j = 0; j < pages.length; j++) {
@@ -456,15 +466,15 @@ function fitToPage() {
     if (box.querySelector('.xls')) continue;
     box.style.zoom = '';
     var boxHeight = box.scrollHeight;
-    if (boxHeight > pageHeight) {
-      box.style.zoom = Math.max(0.5, pageHeight / boxHeight).toFixed(3);
+    if (boxHeight > page.h) {
+      box.style.zoom = Math.max(0.5, page.h / boxHeight).toFixed(3);
     }
   }
 }
 
-function convertSheet(b64, kind, landscape, gridLines) {
+function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit) {
   reset();
-  setPageMargins(landscape);
+  setPageMargins(landscape, ml, mr, mt, mb);
   try {
     var bytes = b64bytes(b64);
     var book;
@@ -477,12 +487,12 @@ function convertSheet(b64, kind, landscape, gridLines) {
     }
     if (kind === 'xlsx') {
       readXlsxStyles(bytes).then(function (info) {
-        buildSheets(book, kind, info, gridLines);
+        buildSheets(book, kind, info, false, scale, fit);
       }).catch(function () {
-        buildSheets(book, kind, null, gridLines);
+        buildSheets(book, kind, null, false, scale, fit);
       });
     } else {
-      buildSheets(book, kind, null, gridLines);
+      buildSheets(book, kind, null, false, scale, fit);
     }
     return 'started';
   } catch (e) {
@@ -491,7 +501,7 @@ function convertSheet(b64, kind, landscape, gridLines) {
   }
 }
 
-function buildSheets(book, kind, info, gridLines) {
+function buildSheets(book, kind, info, gridLines, scale, fit) {
   try {
     var titled = kind !== 'csv' && kind !== 'tsv';
     var made = 0;
@@ -531,7 +541,7 @@ function buildSheets(book, kind, info, gridLines) {
     });
     if (!made) throw (lastError || new Error('В книге нет данных'));
     fitTables();
-    fitToPage();
+    fitToPage(scale, fit);
     window.__done = 'ok:0';
   } catch (e) {
     window.__done = 'err:' + e.message;
