@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html>
 <head>
 <meta charset="utf-8">
@@ -6,11 +6,17 @@
   @page { size: A4; margin: 0; }
   html, body { margin: 0; padding: 0; background: #fff !important; }
   .docx-wrapper { padding: 0 !important; background: #fff !important; }
-  .docx-wrapper > section.docx { box-shadow: none !important; margin: 0 !important; background: #fff !important; }
+  .docx-wrapper > section.docx {
+    box-shadow: none !important; margin: 0 !important; background: #fff !important;
+    /* Vertical spacing comes from @page: a continuous flow would otherwise
+       run to the sheet edge on every page after the first. */
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+  }
   section.docx, .docx { background: #fff !important; }
 
   /* Everything that is built here rather than by the document itself. */
-  .paper { padding: 12mm 10mm; box-sizing: border-box; }
+  .paper { padding: 0 10mm; box-sizing: border-box; }
   .paper img { max-width: 100%; height: auto; }
   .paper table { max-width: 100%; }
   .paper:not(.raw) table { border-collapse: collapse; }
@@ -25,7 +31,7 @@
   .paper blockquote { margin: 0 0 0.6em 0; padding-left: 3mm; border-left: 2px solid #bbb; }
   .paper ul, .paper ol { margin: 0 0 0.6em 1.2em; padding: 0; }
 
-  .sheet { padding: 12mm 10mm; box-sizing: border-box; page-break-after: always; break-after: page; }
+  .sheet { padding: 0 10mm; box-sizing: border-box; page-break-after: always; break-after: page; }
   .sheet:last-child { page-break-after: auto; break-after: auto; }
   .sheet h3 { font: 600 12pt sans-serif; margin: 0 0 4mm 0; }
   .sheet table { border-collapse: collapse; width: 100%; table-layout: auto; }
@@ -149,8 +155,35 @@ function sanitize(html) {
   return frag;
 }
 
+/* Word often ends a document with empty paragraphs; with page margins they
+   can spill onto a blank last page. */
+function trimTrailingEmpty() {
+  var all = host.querySelectorAll('.docx-wrapper > section.docx');
+  var section = all.length ? all[all.length - 1] : null;
+  if (!section) return;
+  while (section.lastElementChild) {
+    var last = section.lastElementChild;
+    if (last.textContent.trim() || last.querySelector('img,table')) break;
+    section.removeChild(last);
+  }
+}
+
+/* The printer cannot reach the outer 5 mm of the sheet; every printed page
+   keeps at least 12 mm top and bottom so nothing is cut and a line never sits
+   on the edge. Horizontal margins come from the document or .paper. */
+function setPageMargins() {
+  var style = document.getElementById('pageMargins');
+  if (!style) {
+    style = document.createElement('style');
+    style.id = 'pageMargins';
+    document.head.appendChild(style);
+  }
+  style.textContent = '@page { size: A4; margin: 10mm 0; }';
+}
+
 function convertBase64(b64) {
   reset();
+  setPageMargins();
   try {
     docx.renderAsync(b64bytes(b64), host, null, {
       breakPages: true,
@@ -166,6 +199,7 @@ function convertBase64(b64) {
       renderFooters: false,
       useBase64URL: true
     }).then(function () {
+      trimTrailingEmpty();
       window.__done = 'ok:0';
     }).catch(function (e) {
       window.__done = 'err:' + e.message;
@@ -179,6 +213,7 @@ function convertBase64(b64) {
 
 function convertSheet(b64, kind) {
   reset();
+  setPageMargins();
   try {
     var book;
     if (kind === 'csv' || kind === 'tsv') {
@@ -250,6 +285,7 @@ function guessSeparator(text) {  var line = (text.split(/\r?\n/).find(function (
 
 function convertText(b64, mode) {
   reset();
+  setPageMargins();
   try {
     var text = decodeText(b64bytes(b64));
     if (mode === 'md') {
@@ -295,6 +331,7 @@ function convertRtf(b64) {
 /* Word 97-2003 through AnyDoc: a real table grid, lists and footnotes. */
 function convertDoc(b64) {
   reset();
+  setPageMargins();
   var bytes = new Uint8Array(b64bytes(b64));
   var module = window.anydoc;
   if (!module) {
@@ -510,6 +547,7 @@ function bytesToBase64(bytes) {
 /* The same file read by office-oxide: fewer tables, but it keeps sizes. */
 function convertDocLegacy(b64) {
   reset();
+  setPageMargins();
   var oxide = window.officeOxide;
   if (!oxide) {
     window.__done = 'err:Модуль для .doc не загрузился';
