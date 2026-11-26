@@ -70,6 +70,7 @@ object Office {
         val bottomMm: Float,
         val scale: Float,
         val fit: Boolean,
+        val orientations: String,
     )
 
     /** Page setup of the first worksheet: orientation, margins, scale. */
@@ -81,30 +82,34 @@ object Office {
         var bottom = 10f
         var scale = 1f
         var fit = false
+        val flags = sortedMapOf<Int, String>()
         try {
             activity.contentResolver.openInputStream(uri)?.use { input ->
                 java.util.zip.ZipInputStream(input).use { zip ->
                     var entry = zip.nextEntry
-                    var done = false
-                    while (entry != null && !done) {
-                        val name = entry.name
-                        if (name.startsWith("xl/worksheets/") && name.endsWith(".xml")) {
+                    while (entry != null) {
+                        val match = Regex("xl/worksheets/sheet(\\d+)\\.xml").find(entry.name)
+                        if (match != null) {
+                            val index = match.groupValues[1].toIntOrNull() ?: 0
                             val text = zip.readBytes().toString(Charsets.UTF_8)
-                            landscape = text.contains("orientation=\"landscape\"")
-                            Regex("<pageMargins[^>]*>").find(text)?.value?.let { tag ->
-                                fun inch(attr: String): Float? = Regex("$attr=\"([0-9.]+)\"")
-                                    .find(tag)?.groupValues?.get(1)?.toFloatOrNull()
-                                inch("left")?.let { left = it * 25.4f }
-                                inch("right")?.let { right = it * 25.4f }
-                                inch("top")?.let { top = it * 25.4f }
-                                inch("bottom")?.let { bottom = it * 25.4f }
+                            val sheetLandscape = text.contains("orientation=\"landscape\"")
+                            flags[index] = if (sheetLandscape) "L" else "P"
+                            if (index == 1) {
+                                landscape = sheetLandscape
+                                Regex("<pageMargins[^>]*>").find(text)?.value?.let { tag ->
+                                    fun inch(attr: String): Float? = Regex("$attr=\"([0-9.]+)\"")
+                                        .find(tag)?.groupValues?.get(1)?.toFloatOrNull()
+                                    inch("left")?.let { left = it * 25.4f }
+                                    inch("right")?.let { right = it * 25.4f }
+                                    inch("top")?.let { top = it * 25.4f }
+                                    inch("bottom")?.let { bottom = it * 25.4f }
+                                }
+                                Regex("<pageSetup[^>]*>").find(text)?.value?.let { tag ->
+                                    Regex("scale=\"(\\d+)\"").find(tag)?.groupValues?.get(1)
+                                        ?.toFloatOrNull()?.let { scale = it / 100f }
+                                }
+                                fit = text.contains("fitToPage=\"1\"")
                             }
-                            Regex("<pageSetup[^>]*>").find(text)?.value?.let { tag ->
-                                Regex("scale=\"(\\d+)\"").find(tag)?.groupValues?.get(1)
-                                    ?.toFloatOrNull()?.let { scale = it / 100f }
-                            }
-                            fit = text.contains("fitToPage=\"1\"")
-                            done = true
                         }
                         entry = zip.nextEntry
                     }
@@ -113,7 +118,10 @@ object Office {
         } catch (e: Exception) {
             Log.w(TAG, "sheetMeta: ${e.message}")
         }
-        return SheetMeta(landscape, left, right, top, bottom, scale, fit)
+        return SheetMeta(
+            landscape, left, right, top, bottom, scale, fit,
+            flags.values.joinToString(","),
+        )
     }
 
     /** Convert `uri` into an A4 PDF in the cache folder. Callback comes on the UI thread. */
@@ -139,7 +147,7 @@ object Office {
         val meta = if (kind == "xlsx") {
             sheetMeta(activity, uri)
         } else {
-            SheetMeta(false, 12.7f, 12.7f, 10f, 10f, 1f, false)
+            SheetMeta(false, 12.7f, 12.7f, 10f, 10f, 1f, false, "")
         }
         val density = activity.resources.displayMetrics.density
         val web = WebView(activity).apply {
@@ -218,7 +226,7 @@ object Office {
                     "sheet", "xlsx", "xls", "ods", "csv", "tsv" ->
                         "convertSheet('$encoded','$kind',${meta.landscape}," +
                             "${meta.leftMm},${meta.rightMm},${meta.topMm},${meta.bottomMm}," +
-                            "${meta.scale},${meta.fit})"
+                            "${meta.scale},${meta.fit},'${meta.orientations}')"
                     else -> "convertText('$encoded','$kind')"
                 }
                 web.evaluateJavascript(call) { }

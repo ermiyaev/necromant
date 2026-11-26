@@ -141,6 +141,10 @@ class MainActivity : Activity() {
      */
     private fun handleShared(intent: Intent?) {
         when (intent?.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return
+                openPrint(listOf(uri))
+            }
             Intent.ACTION_SEND -> {
                 val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
                 openPrint(listOf(uri))

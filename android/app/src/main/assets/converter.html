@@ -451,6 +451,7 @@ function renderSizedSheet(sheet, info) {
       }
       if (info.size[key]) css.push('font-size:' + info.size[key] + 'pt');
       if (info.bold[key]) css.push('font-weight:700');
+      if (info.fill[key]) css.push('background:' + info.fill[key]);
       cells.push('<div style="' + css.join(';') + '">' + inner + '</div>');
     }
   }
@@ -520,8 +521,12 @@ function parseChartXml(xml, book) {
   }
   var colorMatch = ser.match(/<a:srgbClr val="([0-9A-Fa-f]{6})"/);
   var maxMatch = xml.match(/<(?:c:)?max val="([\d.]+)"\s*\/>/);
+  var barDir = (xml.match(/<(?:c:)?barDir val="(\w+)"/) || [])[1] || 'col';
+  var legend = /<(?:c:)?legend>/.test(xml);
   return {
     type: type,
+    barDir: barDir,
+    legend: legend,
     title: title,
     cats: cats,
     vals: vals,
@@ -666,8 +671,12 @@ function loadSheetCharts(zip, sheetPath, sheetXml, book) {
 }
 
 function chartSvg(chart, width, height) {
-  var padL = 40;
-  var padR = 10;
+  var palette = ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5',
+    '#70AD47', '#264478', '#9E480E'];
+  var horizontal = chart.type === 'bar' && chart.barDir === 'bar';
+  var legend = chart.legend || (chart.type === 'bar' && chart.cats.length > 1);
+  var padL = horizontal ? 80 : 40;
+  var padR = legend ? 90 : 10;
   var padT = 24;
   var padB = 24;
   var iw = width - padL - padR;
@@ -688,38 +697,70 @@ function chartSvg(chart, width, height) {
     parts.push('<text x="' + (width / 2) + '" y="15" text-anchor="middle" ' +
       'font-size="10" font-weight="600">' + escapeHtml(chart.title) + '</text>');
   }
-  for (var g = 0; g <= 4; g++) {
-    var yy = padT + ih * g / 4;
-    parts.push('<line x1="' + padL + '" y1="' + yy + '" x2="' + (width - padR) +
-      '" y2="' + yy + '" stroke="#e8e8e8"/>');
-    var value = max - (max - chart.min) * g / 4;
-    parts.push('<text x="' + (padL - 4) + '" y="' + (yy + 3) +
-      '" text-anchor="end" font-size="7">' + formatTick(value) + '</text>');
-  }
-  var step = Math.max(1, Math.ceil(n / 8));
-  for (var i = 0; i < n; i += step) {
-    parts.push('<text x="' + px(i) + '" y="' + (height - 8) +
-      '" text-anchor="middle" font-size="7">' +
-      escapeHtml(chart.cats[i] || '') + '</text>');
-  }
-  if (chart.type === 'bar') {
-    var barW = iw / Math.max(n, 1) * 0.6;
+  if (horizontal) {
+    for (var g = 0; g <= 4; g++) {
+      var gx = padL + iw * g / 4;
+      parts.push('<line x1="' + gx + '" y1="' + padT + '" x2="' + gx + '" y2="' +
+        (padT + ih) + '" stroke="#e8e8e8"/>');
+      var tick = chart.min + (max - chart.min) * g / 4;
+      parts.push('<text x="' + gx + '" y="' + (height - 8) +
+        '" text-anchor="middle" font-size="7">' + formatTick(tick) + '</text>');
+    }
     for (var b = 0; b < n; b++) {
-      var x0 = padL + iw * b / Math.max(n, 1) + (iw / Math.max(n, 1) - barW) / 2;
-      var y0 = py(chart.vals[b]);
-      parts.push('<rect x="' + x0 + '" y="' + y0 + '" width="' + barW +
-        '" height="' + Math.max(0, padT + ih - y0) + '" fill="' + chart.color + '"/>');
+      var barH = ih / Math.max(n, 1) * 0.62;
+      var by = padT + ih * b / Math.max(n, 1) + (ih / Math.max(n, 1) - barH) / 2;
+      var bw = Math.max(0, iw * (chart.vals[b] - chart.min) / (max - chart.min || 1));
+      parts.push('<rect x="' + padL + '" y="' + by + '" width="' + bw +
+        '" height="' + barH + '" fill="' + palette[b % palette.length] + '"/>');
+      parts.push('<text x="' + (padL - 4) + '" y="' + (by + barH / 2 + 2) +
+        '" text-anchor="end" font-size="7">' + escapeHtml(chart.cats[b] || '') + '</text>');
     }
   } else {
-    var path = '';
-    for (var p = 0; p < n; p++) {
-      path += (p ? 'L' : 'M') + px(p) + ',' + py(chart.vals[p]);
+    for (var g2 = 0; g2 <= 4; g2++) {
+      var yy = padT + ih * g2 / 4;
+      parts.push('<line x1="' + padL + '" y1="' + yy + '" x2="' + (width - padR) +
+        '" y2="' + yy + '" stroke="#e8e8e8"/>');
+      var value = max - (max - chart.min) * g2 / 4;
+      parts.push('<text x="' + (padL - 4) + '" y="' + (yy + 3) +
+        '" text-anchor="end" font-size="7">' + formatTick(value) + '</text>');
     }
-    parts.push('<path d="' + path + '" fill="none" stroke="' + chart.color +
-      '" stroke-width="1.5"/>');
-    for (var q = 0; q < n; q++) {
-      parts.push('<circle cx="' + px(q) + '" cy="' + py(chart.vals[q]) +
-        '" r="2.5" fill="' + chart.color + '"/>');
+    var step = Math.max(1, Math.ceil(n / 8));
+    for (var i = 0; i < n; i += step) {
+      parts.push('<text x="' + px(i) + '" y="' + (height - 8) +
+        '" text-anchor="middle" font-size="7">' +
+        escapeHtml(chart.cats[i] || '') + '</text>');
+    }
+    if (chart.type === 'bar') {
+      var barW = iw / Math.max(n, 1) * 0.6;
+      for (var b2 = 0; b2 < n; b2++) {
+        var x0 = padL + iw * b2 / Math.max(n, 1) + (iw / Math.max(n, 1) - barW) / 2;
+        var y0 = py(chart.vals[b2]);
+        parts.push('<rect x="' + x0 + '" y="' + y0 + '" width="' + barW +
+          '" height="' + Math.max(0, padT + ih - y0) + '" fill="' +
+          palette[b2 % palette.length] + '"/>');
+      }
+    } else {
+      var path = '';
+      for (var p = 0; p < n; p++) {
+        path += (p ? 'L' : 'M') + px(p) + ',' + py(chart.vals[p]);
+      }
+      parts.push('<path d="' + path + '" fill="none" stroke="' + chart.color +
+        '" stroke-width="1.5"/>');
+      for (var q = 0; q < n; q++) {
+        parts.push('<circle cx="' + px(q) + '" cy="' + py(chart.vals[q]) +
+          '" r="2.5" fill="' + chart.color + '"/>');
+      }
+    }
+  }
+  if (legend) {
+    var lx = width - padR + 8;
+    for (var e = 0; e < n; e++) {
+      var ly = padT + 10 + e * 16;
+      if (ly > height - 10) break;
+      parts.push('<rect x="' + lx + '" y="' + (ly - 5) + '" width="7" height="7" fill="' +
+        palette[e % palette.length] + '"/>');
+      parts.push('<text x="' + (lx + 11) + '" y="' + ly + '" font-size="7">' +
+        escapeHtml(chart.cats[e] || '') + '</text>');
     }
   }
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' +
@@ -808,7 +849,26 @@ function fitToPage(scale, fit) {
   }
 }
 
-function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit) {
+/* A landscape sheet printed on a portrait page: rotate it a quarter, the way
+   Excel exports it as a landscape page. */
+function rotateSheet(box) {
+  var xls = box.querySelector('.xls');
+  if (!xls) return;
+  var width = xls.offsetWidth;
+  var height = xls.offsetHeight;
+  if (!width || !height) return;
+  box.style.padding = '0';
+  var wrap = document.createElement('div');
+  wrap.style.cssText = 'position:relative;width:' + height + 'px;height:' + width + 'px;';
+  var rot = document.createElement('div');
+  rot.style.cssText = 'position:absolute;left:0;top:0;width:' + width + 'px;height:' +
+    height + 'px;transform:translateY(' + width + 'px) rotate(-90deg);' +
+    'transform-origin:top left;';
+  xls.parentNode.insertBefore(wrap, xls);
+  rot.appendChild(xls);
+  wrap.appendChild(rot);
+}
+function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit, orientations) {
   reset();
   setPageMargins(landscape, ml, mr, mt, mb);
   try {
@@ -823,12 +883,12 @@ function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit) {
     }
     if (kind === 'xlsx') {
       readXlsxStyles(bytes, book).then(function (info) {
-        buildSheets(book, kind, info, false, scale, fit);
+        buildSheets(book, kind, info, false, scale, fit, orientations);
       }).catch(function () {
-        buildSheets(book, kind, null, false, scale, fit);
+        buildSheets(book, kind, null, false, scale, fit, orientations);
       });
     } else {
-      buildSheets(book, kind, null, false, scale, fit);
+      buildSheets(book, kind, null, false, scale, fit, orientations);
     }
     return 'started';
   } catch (e) {
@@ -837,7 +897,7 @@ function convertSheet(b64, kind, landscape, ml, mr, mt, mb, scale, fit) {
   }
 }
 
-function buildSheets(book, kind, info, gridLines, scale, fit) {
+function buildSheets(book, kind, info, gridLines, scale, fit, orientations) {
   try {
     var titled = kind !== 'csv' && kind !== 'tsv';
     var made = 0;
@@ -891,18 +951,44 @@ function readXlsxStyles(bytes, book) {
     var styles = zip.file('xl/styles.xml');
     var workbook = zip.file('xl/workbook.xml');
     var rels = zip.file('xl/_rels/workbook.xml.rels');
+    var themeFile = zip.file('xl/theme/theme1.xml');
     if (!styles || !workbook || !rels) return null;
     return Promise.all([
       styles.async('string'),
       workbook.async('string'),
-      rels.async('string')
+      rels.async('string'),
+      themeFile ? themeFile.async('string') : Promise.resolve('')
     ]).then(function (parts) {
-      return parseXlsxStyles(zip, parts[0], parts[1], parts[2], book);
+      var theme = parseTheme(parts[3]);
+      return parseXlsxStyles(zip, parts[0], parts[1], parts[2], book, theme);
     });
   });
 }
 
-function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book) {
+/** Theme colours: the order in clrScheme differs from the indexes Excel uses. */
+function parseTheme(xml) {
+  if (!xml) return [];
+  var doc = new DOMParser().parseFromString(xml, 'application/xml');
+  var scheme = doc.getElementsByTagName('clrScheme')[0];
+  if (!scheme) return [];
+  var out = [];
+  for (var i = 0; i < scheme.children.length; i++) {
+    var el = scheme.children[i];
+    var srgb = el.getElementsByTagName('srgbClr')[0];
+    var sys = el.getElementsByTagName('sysClr')[0];
+    var value = srgb ? srgb.getAttribute('val') : (sys ? sys.getAttribute('lastClr') : null);
+    out.push(value);
+  }
+  return out;
+}
+
+function themeColor(theme, index) {
+  var map = [1, 0, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11];
+  var value = theme[map[index]];
+  return value ? '#' + value.slice(0, 6) : null;
+}
+
+function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book, theme) {
   var parser = new DOMParser();
   var st = parser.parseFromString(stylesXml, 'application/xml');
   var wb = parser.parseFromString(workbookXml, 'application/xml');
@@ -925,6 +1011,25 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book) {
     });
   }
 
+  var fills = [];
+  var fillsEl = st.getElementsByTagName('fills')[0];
+  if (fillsEl) {
+    Array.prototype.forEach.call(fillsEl.children, function (fill) {
+      var pattern = fill.getElementsByTagName('patternFill')[0];
+      var color = null;
+      if (pattern && pattern.getAttribute('patternType') === 'solid') {
+        var fg = pattern.getElementsByTagName('fgColor')[0];
+        if (fg) {
+          if (fg.getAttribute('rgb')) color = '#' + fg.getAttribute('rgb').slice(-6);
+          else if (fg.getAttribute('theme') !== null) {
+            color = themeColor(theme, parseInt(fg.getAttribute('theme'), 10));
+          }
+        }
+      }
+      fills.push(color);
+    });
+  }
+
   var fonts = [];
   var fontsEl = st.getElementsByTagName('fonts')[0];
   if (fontsEl) {
@@ -934,12 +1039,19 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book) {
       var underline = font.getElementsByTagName('u')[0];
       var size = font.getElementsByTagName('sz')[0];
       var color = font.getElementsByTagName('color')[0];
+      var rgb = null;
+      if (color) {
+        if (color.getAttribute('rgb')) rgb = '#' + color.getAttribute('rgb').slice(-6);
+        else if (color.getAttribute('theme') !== null) {
+          rgb = themeColor(theme, parseInt(color.getAttribute('theme'), 10));
+        }
+      }
       fonts.push({
         bold: !!bold && bold.getAttribute('val') !== '0',
         italic: !!italic && italic.getAttribute('val') !== '0',
         underline: !!underline && underline.getAttribute('val') !== '0',
         size: size ? parseFloat(size.getAttribute('val') || '0') : 0,
-        color: color ? color.getAttribute('rgb') : null
+        color: rgb
       });
     });
   }
@@ -952,6 +1064,7 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book) {
       xfs.push({
         borderId: parseInt(xf.getAttribute('borderId') || '0', 10),
         fontId: parseInt(xf.getAttribute('fontId') || '0', 10),
+        fillId: parseInt(xf.getAttribute('fillId') || '0', 10),
         wrap: !!alignment && alignment.getAttribute('wrapText') === '1',
         align: alignment ? alignment.getAttribute('horizontal') : null,
         valign: alignment ? alignment.getAttribute('vertical') : null
@@ -981,7 +1094,7 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book) {
       var doc = parser.parseFromString(xml, 'application/xml');
       var out = {
         borders: {}, bold: {}, cols: [], wrap: {}, align: {}, size: {},
-        valign: {}, italic: {}, underline: {}, color: {}
+        valign: {}, italic: {}, underline: {}, color: {}, fill: {}
       };
       var colsEl = doc.getElementsByTagName('cols')[0];
       if (colsEl) {
@@ -1013,6 +1126,7 @@ function parseXlsxStyles(zip, stylesXml, workbookXml, relsXml, book) {
         if (xf.wrap) out.wrap[mapKey] = true;
         if (xf.align) out.align[mapKey] = xf.align;
         out.valign[mapKey] = xf.valign || 'bottom';
+        if (fills[xf.fillId]) out.fill[mapKey] = fills[xf.fillId];
       });
       return loadSheetCharts(zip, target, xml, book).then(function (charts) {
         out.charts = charts;
