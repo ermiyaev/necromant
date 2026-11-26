@@ -8,6 +8,23 @@ object Core {
 
     external fun nativeHello(): String
 
+    /** True when a CAPT printer answers through the router. */
+    external fun nativePresent(host: String, port: Int): Boolean
+
+    /**
+     * Send one page at 600 dpi: [gray] is the printable window row by row,
+     * 0 = black, 255 = white. Returns "" when the sheet went out, otherwise
+     * a message for the person.
+     */
+    external fun nativePrint(
+        host: String,
+        port: Int,
+        gray: ByteArray,
+        width: Int,
+        height: Int,
+        quality: String,
+    ): String
+
     /** One line per model: `name|protocol|ready` or `name|protocol|planned`. */
     external fun nativeModels(): String
 }

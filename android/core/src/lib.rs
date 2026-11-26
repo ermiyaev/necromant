@@ -5,8 +5,10 @@
 //! writes it to the print server. Kept in Rust so both the Windows program and
 //! the phone use one implementation instead of two drifting copies.
 
-use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+mod capt;
+
+use jni::objects::{JByteArray, JClass, JString};
+use jni::sys::{jboolean, jint, jstring};
 use jni::JNIEnv;
 
 /// A first hand-shake: proves the library is linked and callable from Kotlin.
@@ -22,14 +24,66 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativeHello<'local>(
     }
 }
 
-/// Kept for the next step: the page will be sent from here.
+/// Whether a CAPT printer answers through the router.
 #[no_mangle]
-pub extern "system" fn Java_ru_necromant_print_Core_nativeVersion<'local>(
+pub extern "system" fn Java_ru_necromant_print_Core_nativePresent<'local>(
     mut env: JNIEnv<'local>,
     _class: JClass<'local>,
-    _host: JString<'local>,
+    host: JString<'local>,
+    port: jint,
+) -> jboolean {
+    let host: String = match env.get_string(&host) {
+        Ok(value) => value.into(),
+        Err(_) => return 0,
+    };
+    if capt::present(&host, port.clamp(1, 65535) as u16) {
+        1
+    } else {
+        0
+    }
+}
+
+/// Send one rendered page to the printer. Empty answer means the sheet went
+/// out; anything else is a message for the person instead.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativePrint<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    host: JString<'local>,
+    port: jint,
+    gray: JByteArray<'local>,
+    width: jint,
+    height: jint,
+    quality: JString<'local>,
 ) -> jstring {
-    let text = "encoders ready";
+    let host: String = match env.get_string(&host) {
+        Ok(value) => value.into(),
+        Err(_) => return answer(&mut env, "адрес принтера не читается"),
+    };
+    let quality: String = match env.get_string(&quality) {
+        Ok(value) => value.into(),
+        Err(_) => "text".to_string(),
+    };
+    let pixels = match env.convert_byte_array(&gray) {
+        Ok(value) => value,
+        Err(_) => return answer(&mut env, "страница не отрисована"),
+    };
+    let port = port.clamp(1, 65535) as u16;
+    let result = capt::print_page(
+        &host,
+        port,
+        &pixels,
+        width.max(1) as u32,
+        height.max(1) as u32,
+        capt::Quality::from_name(&quality),
+    );
+    match result {
+        Ok(()) => answer(&mut env, ""),
+        Err(text) => answer(&mut env, &text),
+    }
+}
+
+fn answer(env: &mut JNIEnv<'_>, text: &str) -> jstring {
     match env.new_string(text) {
         Ok(value) => value.into_raw(),
         Err(_) => std::ptr::null_mut(),

@@ -46,20 +46,7 @@ class NecromantPrintService : PrintService() {
         val name = info.label ?: "Документ"
         val target = target(info.printerId?.localId ?: "")
         val localId = info.printerId?.localId ?: ""
-        if (Prefs.mode(this) == "direct" && !localId.startsWith("ipp://")) {
-            // The phone cannot speak CAPT yet; sending an IPP job to a router's
-            // raw port would only reach whatever printer is there. Refuse until
-            // the direct path is real.
-            if (runCatching { printJob.start() }.getOrDefault(false)) {
-                runCatching {
-                    printJob.fail(
-                        "Прямая печать с телефона пока не поддерживается: включите " +
-                            "компьютер с «Некромантом» или выберите «Через компьютер».",
-                    )
-                }
-            }
-            return
-        }
+        val direct = Prefs.mode(this) == "direct" && !localId.startsWith("ipp://")
         val options = Ipp.Options(
             copies = info.copies.coerceAtLeast(1),
             pages = pages(info.pages),
@@ -90,7 +77,20 @@ class NecromantPrintService : PrintService() {
                 val pdf = input.readBytes()
                 ui { runCatching { printJob.setProgress(0.6f) } }
                 if (pdf.isEmpty()) failure = "документ пуст"
-                else if (target.port == 9100) {
+                else if (direct) {
+                    // Straight to the printer in the router's USB port: the
+                    // same CAPT core the print screen uses, no computer.
+                    val host = Prefs.routerHost(this)
+                    if (host.isBlank()) {
+                        failure = "Укажите адрес роутера с принтером в настройках."
+                    } else {
+                        val answer = CaptPrint.printPdf(this, pdf, host, options.pages, "text") { n, total ->
+                            val progress = 0.1f + 0.8f * n / total.coerceAtLeast(1)
+                            ui { runCatching { printJob.setProgress(progress) } }
+                        }
+                        failure = answer.ifEmpty { null }
+                    }
+                } else if (target.port == 9100) {
                     failure = "9100 — это порт принтера, а не компьютера. " +
                         "Для компьютера оставьте 6310."
                 } else if (!Ipp.identity(target.host, target.port)) {
@@ -132,7 +132,7 @@ class NecromantPrintService : PrintService() {
         if (!localId.startsWith("ipp://")) {
             val direct = Prefs.mode(this) == "direct"
             val host = if (direct) Prefs.routerHost(this) else Prefs.host(this)
-            return Addr(host, Prefs.port(this))
+            return Addr(host, if (direct) 9100 else Prefs.port(this))
         }
         val uri = runCatching { URI(localId) }.getOrNull()
         val host = uri?.host.orEmpty()
@@ -164,10 +164,10 @@ class NecromantPrintService : PrintService() {
 
     private fun ownInfo(): PrinterInfo {
         val target = target("")
-        val label = if (target.host.isBlank()) {
-            "Necromant · укажите адрес в приложении"
-        } else {
-            "Necromant · ${target.host}"
+        val label = when {
+            target.host.isBlank() -> "Necromant · укажите адрес в приложении"
+            Prefs.mode(this) == "direct" -> "Necromant · роутер ${target.host}"
+            else -> "Necromant · ${target.host}"
         }
         return info(ownId, label)
     }
@@ -179,6 +179,9 @@ class NecromantPrintService : PrintService() {
             val own = ownInfo()
             known[own.id.localId] = own
             runCatching { addPrinters(listOf(own)) }
+            // Direct mode has one printer: the one behind the router. A capsule
+            // on some computer is not a target then.
+            if (Prefs.mode(this@NecromantPrintService) == "direct") return
 
             val found = discovery ?: Discovery(this@NecromantPrintService).also { discovery = it }
             found.start { peer ->

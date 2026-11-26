@@ -80,15 +80,15 @@ class SettingsActivity : Activity() {
             Prefs.setMode(this, if (isDirect) "direct" else "host")
             showMode(isDirect)
             if (isDirect) {
-                toast(getString(R.string.direct_unavailable))
+                toast("Проверьте адрес роутера и нажмите «Проверить»: печать пойдёт прямо на принтер.")
             }
         }
 
-        findViewById<Button>(R.id.routerCheckSettings).setOnClickListener {
+        fun checkRouter() {
             val host = routerEdit.text.toString().trim()
             if (host.isBlank()) {
                 routerResult.setText(R.string.check_no_link)
-                return@setOnClickListener
+                return
             }
             Prefs.setRouterHost(this, host)
             routerResult.setText(R.string.check_running)
@@ -105,6 +105,44 @@ class SettingsActivity : Activity() {
                     )
                 }
             }.start()
+        }
+
+        findViewById<Button>(R.id.routerCheckSettings).setOnClickListener { checkRouter() }
+
+        val routerFound = findViewById<LinearLayout>(R.id.routerFoundList)
+        findViewById<Button>(R.id.routerScan).setOnClickListener {
+            routerFound.removeAllViews()
+            routerResult.setText("Ищу принтеры в сети…")
+            LanScan.start(
+                onFound = { found, name ->
+                    runOnUiThread {
+                        val row = TextView(this).apply {
+                            val where = if (name != null) "$name\n$found:9100" else "$found:9100"
+                            text = "$where · принтер отвечает\nНажмите, чтобы выбрать"
+                            textSize = 13f
+                            setTextColor(0xFF57D08D.toInt())
+                            setPadding(0, dp(8), 0, dp(8))
+                            isClickable = true
+                            setOnClickListener {
+                                routerEdit.setText(found)
+                                checkRouter()
+                            }
+                        }
+                        routerFound.addView(row)
+                    }
+                },
+                onDone = {
+                    runOnUiThread {
+                        routerResult.setText(
+                            if (routerFound.childCount == 0) {
+                                "Принтеров не нашлось. Проверьте, что принтер включён и вставлен в USB-порт роутера."
+                            } else {
+                                "Выберите принтер из списка — адрес подставится и проверится."
+                            },
+                        )
+                    }
+                },
+            )
         }
 
         findViewById<Button>(R.id.testPage).setOnClickListener { sendTestPage() }

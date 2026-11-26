@@ -233,6 +233,17 @@
                 android:text="@string/router_check"
                 android:textColor="?attr/accent" />
 
+            <Button
+                android:id="@+id/routerScan"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/pill_outline"
+                android:elevation="0dp"
+                android:stateListAnimator="@null"
+                android:text="@string/router_scan"
+                android:textColor="?attr/accent" />
+
             <TextView
                 android:id="@+id/routerResult"
                 android:layout_width="match_parent"
@@ -240,6 +251,13 @@
                 android:layout_marginTop="10dp"
                 android:textColor="?attr/muted"
                 android:textSize="12.5sp" />
+
+            <LinearLayout
+                android:id="@+id/routerFoundList"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="vertical" />
 
             <TextView
                 android:layout_width="match_parent"

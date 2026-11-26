@@ -1,0 +1,131 @@
+package ru.necromant.print
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import java.io.File
+
+/**
+ * Direct printing: a PDF page is drawn at 600 dpi into the LBP-810 printable
+ * window and handed to the CAPT core, which sends it to the router's print
+ * server. No computer in between.
+ *
+ * The page is rendered in bands: a full A4 sheet at 600 dpi is 128 MB as an
+ * ARGB bitmap, which no phone should allocate, while one band is a few MB.
+ */
+object CaptPrint {
+    /** Printable window of the LBP-810 at 600 dpi, in dots. */
+    private const val W = 4736
+    private const val H = 6778
+    private const val BAND = 256
+
+    /**
+     * Print the chosen pages of `pdf`. An empty answer means the sheets went
+     * out; anything else is the reason they did not.
+     */
+    fun printPdf(
+        context: Context,
+        pdf: ByteArray,
+        host: String,
+        pages: List<IntRange>?,
+        quality: String,
+        onPage: (Int, Int) -> Unit,
+    ): String {
+        if (pdf.isEmpty()) return "документ пуст"
+        val file = File.createTempFile("necro-print", ".pdf", context.cacheDir)
+        return try {
+            file.writeBytes(pdf)
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    val chosen = choosePages(renderer.pageCount, pages)
+                    if (chosen.isEmpty()) return "нет страниц для печати"
+                    val gray = ByteArray(W * H)
+                    for ((step, index) in chosen.withIndex()) {
+                        onPage(step + 1, chosen.size)
+                        val page = renderer.openPage(index)
+                        try {
+                            renderWindow(page, gray)
+                        } finally {
+                            page.close()
+                        }
+                        val answer = Core.nativePrint(host, 9100, gray, W, H, quality)
+                        if (answer.isNotEmpty()) return answer
+                    }
+                }
+            }
+            ""
+        } catch (e: Exception) {
+            e.message ?: "не удалось подготовить страницу"
+        } finally {
+            file.delete()
+        }
+    }
+
+    /** 1-based ranges from the print screen, or every page. */
+    private fun choosePages(count: Int, pages: List<IntRange>?): List<Int> {
+        if (pages.isNullOrEmpty()) return (0 until count).toList()
+        val out = mutableListOf<Int>()
+        for (range in pages) {
+            for (number in range) {
+                val index = number - 1
+                if (index in 0 until count && !out.contains(index)) out.add(index)
+            }
+        }
+        return out
+    }
+
+    /** Grey pixels of the whole printable window, row after row. */
+    private fun renderWindow(page: PdfRenderer.Page, out: ByteArray) {
+        val landscape = page.width > page.height
+        val pageW = (if (landscape) page.height else page.width).toFloat()
+        val pageH = (if (landscape) page.width else page.height).toFloat()
+        val base = 600f / 72f
+        val fit = minOf(1f, W / (pageW * base), H / (pageH * base))
+        val scale = base * fit
+        // Centring the page in the printable window gives exactly the driver's
+        // margins for A4 (112 dots left, 120 top) and keeps smaller paper whole.
+        val padX = (W - pageW * scale) / 2f
+        val padY = (H - pageH * scale) / 2f
+
+        val root = Matrix()
+        if (landscape) {
+            // The printer only feeds portrait: a landscape page is turned the
+            // same way the desktop capsule turns it.
+            root.setRotate(90f)
+            root.postTranslate(page.height.toFloat(), 0f)
+        }
+        root.postScale(scale, scale)
+        root.postTranslate(padX, padY)
+
+        val bitmap = Bitmap.createBitmap(W, BAND, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(W * BAND)
+        try {
+            var top = 0
+            while (top < H) {
+                val rows = minOf(BAND, H - top)
+                bitmap.eraseColor(Color.WHITE)
+                val band = Matrix(root)
+                band.postTranslate(0f, -top.toFloat())
+                page.render(bitmap, null, band, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap.getPixels(pixels, 0, W, 0, 0, W, rows)
+                var at = top * W
+                var p = 0
+                for (row in 0 until rows) {
+                    for (x in 0 until W) {
+                        val c = pixels[p++]
+                        val grey = (((c shr 16) and 0xff) * 77 +
+                            ((c shr 8) and 0xff) * 151 +
+                            (c and 0xff) * 28) shr 8
+                        out[at++] = grey.toByte()
+                    }
+                }
+                top += rows
+            }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+}

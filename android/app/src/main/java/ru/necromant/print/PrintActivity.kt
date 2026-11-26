@@ -1045,12 +1045,7 @@ class PrintActivity : Activity() {
             return
         }
         if (Prefs.mode(this) == "direct") {
-            // The phone can test the router's print server, but it cannot speak
-            // CAPT yet; sending to the saved computer address would only lie.
-            val text = "Прямая печать с телефона пока не поддерживается. " +
-                "Включите компьютер с «Некромантом» и выберите «Через компьютер»."
-            findViewById<TextView>(R.id.result).text = text
-            toast(text)
+            sendDirect()
             return
         }
         if (Prefs.port(this) == 9100) {
@@ -1128,6 +1123,97 @@ class PrintActivity : Activity() {
                 } catch (e: Exception) {
                     failure = "${item.name}: ${e.message ?: "ошибка"}"
                     break
+                }
+            }
+            val answer = failure ?: when {
+                sent > 1 -> "Отправлено файлов: $sent"
+                sent == 1 -> "Отправлено"
+                else -> "Ничего не отправлено"
+            }
+            Prefs.setLastResult(this, answer)
+            runOnUiThread {
+                result.text = answer
+                toast(answer)
+                findViewById<Button>(R.id.printNow).isEnabled = true
+            }
+        }.start()
+    }
+
+    /** A page straight to the printer in the router's USB port, no computer. */
+    private fun sendDirect() {
+        val host = Prefs.routerHost(this)
+        if (host.isBlank()) {
+            val text = "Сначала укажите адрес роутера с принтером в настройках."
+            findViewById<TextView>(R.id.result).text = text
+            toast(text)
+            return
+        }
+        val pages = ranges()
+        if (pages == null) {
+            toast(getString(R.string.print_range_bad))
+            return
+        }
+        if (pages.any { it.last > pageCount } && documentMode) {
+            toast(getString(R.string.print_range_out, pageCount))
+            return
+        }
+        val quality = when (findViewById<RadioGroup>(R.id.qualityGroup).checkedRadioButtonId) {
+            R.id.qualityDraft -> "draft"
+            R.id.qualityText -> "text"
+            else -> "photo"
+        }
+        Prefs.setQuality(this, quality)
+        val result = findViewById<TextView>(R.id.result)
+        result.text = "Проверяю принтер $host:9100…"
+        findViewById<Button>(R.id.printNow).isEnabled = false
+
+        val perItemPages = if (items.size == 1 && (items[0].isPdf || items[0].isOffice)) {
+            pages
+        } else {
+            emptyList()
+        }
+        val collage = if (collageOn) collagePreview.snapshot() else null
+
+        Thread {
+            var sent = 0
+            var failure: String? = null
+            if (!Core.nativePresent(host, 9100)) {
+                failure = "По адресу $host:9100 не отвечает принтер. Проверьте, что он включён " +
+                    "и что принт-сервер на роутере работает."
+            } else {
+                try {
+                    if (collage != null) {
+                        if (collage.photos.isEmpty()) {
+                            failure = "Ничего не отправлено"
+                        } else {
+                            val pdf = composeCollage(collage)
+                            val answer = CaptPrint.printPdf(this, pdf, host, emptyList(), quality) { n, total ->
+                                runOnUiThread { result.text = "Печатаю коллаж: страница $n из $total…" }
+                            }
+                            if (answer.isNotEmpty()) failure = answer else sent = 1
+                        }
+                    } else for ((index, item) in items.withIndex()) {
+                        val pdf = when {
+                            item.isOffice -> item.converted?.readBytes()
+                                ?: throw IllegalStateException("файл не сконвертирован")
+                            item.isPdf -> raw(item.uri)
+                                ?: throw IllegalStateException("файл не читается")
+                            item.isImage -> composeSheet(index)
+                            else -> throw IllegalStateException("этот формат пока не печатается")
+                        }
+                        val answer = CaptPrint.printPdf(this, pdf, host, perItemPages, quality) { n, total ->
+                            runOnUiThread {
+                                result.text = "Печатаю «${item.name}»: страница $n из $total…"
+                            }
+                        }
+                        if (answer.isNotEmpty()) {
+                            failure = "${item.name}: $answer"
+                            break
+                        }
+                        sent++
+                    }
+                } catch (e: Exception) {
+                    failure = e.message ?: "ошибка"
                 }
             }
             val answer = failure ?: when {

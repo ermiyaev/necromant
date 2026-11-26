@@ -1,0 +1,746 @@
+//! CAPT v1 for the Canon LBP-810, network side only.
+//!
+//! This is the same protocol the desktop capsule uses (`app/src/capt.rs`):
+//! reserve the unit, clear leftovers, go online, send the 34-byte page
+//! parameters and the SCoA raster in the block size the printer reports,
+//! waiting on `IM_DATA_BUSY` before every block. The encoder is copied here
+//! because the desktop module also carries Win32 USB code and the desktop
+//! renderer, neither of which exists on Android. Keep the two in step when
+//! the protocol changes.
+
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+const STATUS_TIMEOUT_MS: u64 = 2_000;
+const STATUS_ATTEMPTS: usize = 3;
+
+const NOP: u8 = 0x40;
+const EOL: u8 = 0x41;
+const EOP: u8 = 0x42;
+
+pub const SCOA_BLOCK_MAX: usize = 0x7AE0;
+
+pub const A4_LINE_BYTES: usize = 592;
+pub const A4_ROWS: usize = 6778;
+pub const A4_LEFT_PX: u16 = 112;
+pub const A4_TOP_PX: u16 = 120;
+pub const A4_PAGE_W_PX: u16 = 4960;
+pub const A4_PAGE_H_PX: u16 = 7015;
+pub const PAGE_PARAM_BYTES: usize = 34;
+const PAGE_MODEL: u16 = 0x01A4;
+const PAGE_PAPER_SLOT_A4: u8 = 0x02;
+
+const CANCELLED: &str = "Печать отменена.";
+const BUFFER_STUCK: &str =
+    "Принтер держит буфер кадра: в нём остался растр прошлого задания. Выключите принтер и включите снова.";
+const ONLINE_REFUSED: &str =
+    "Принтер не вышел в онлайн. Выключите и включите его, затем повторите печать.";
+const NO_PICKUP: &str =
+    "Принтер не взял лист из лотка. Разрыхлите колоду бумаги и протрите ролик захвата.";
+const PAGE_REJECTED: &str =
+    "Принтер отклонил страницу: проверьте, что в лотке A4 и что нет замятия.";
+
+impl Status {
+    fn from_reply(payload: &[u8]) -> Status {
+        let at = |i: usize| payload.get(i).copied().unwrap_or(0);
+        let word = |i: usize| u16::from_le_bytes([at(i), at(i + 1)]);
+        Status {
+            basic: at(0),
+            changed: at(1),
+            aux: at(2),
+            controller: at(3),
+            paper_bits: at(4),
+            engine: word(6),
+            start: word(8),
+            printing: word(10),
+            printed: word(14),
+        }
+    }
+
+    fn error(&self) -> bool {
+        self.basic & 0x80 != 0
+    }
+    fn image_busy(&self) -> bool {
+        self.basic & 0x08 != 0
+    }
+    fn online(&self) -> bool {
+        self.basic & 0x10 == 0
+    }
+    fn unit_reserved(&self) -> bool {
+        self.basic & 0x40 == 0
+    }
+    fn rejected(&self) -> bool {
+        self.controller & 0x40 != 0
+    }
+    fn sheet_moving(&self) -> bool {
+        self.aux & 0x06 != 0
+    }
+    fn paper_loaded(&self) -> bool {
+        self.paper_bits & 0x80 != 0
+    }
+    fn video_fault(&self) -> Option<&'static str> {
+        if self.controller & 0x01 != 0 {
+            Some("переполнение буфера кадра: данные шли быстрее, чем принтер их разбирал")
+        } else if self.controller & 0x02 != 0 {
+            Some("нехватка данных: контроллер не успевал получать строки")
+        } else if self.controller & 0x04 != 0 {
+            Some("в потоке не нашлось конца страницы")
+        } else if self.controller & 0x08 != 0 {
+            Some("контроллер счёл данные страницы неверными")
+        } else {
+            None
+        }
+    }
+    fn engine_fault(&self) -> Option<&'static str> {
+        if self.engine & 0x4000 != 0 {
+            Some("открыта крышка")
+        } else if self.engine & 0x2000 != 0 {
+            Some("нет картриджа")
+        } else if self.engine & 0x0100 != 0 {
+            Some("замятие бумаги")
+        } else if self.engine & 0x0200 != 0 {
+            Some("нет бумаги")
+        } else if self.engine & 0x0002 != 0 {
+            Some("нужно сервисное обслуживание")
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Status {
+    basic: u8,
+    changed: u8,
+    aux: u8,
+    controller: u8,
+    paper_bits: u8,
+    engine: u16,
+    start: u16,
+    printing: u16,
+    printed: u16,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PrinterInfo {
+    pub device_id: u8,
+    pub version_major: u8,
+    pub version_minor: u8,
+    pub block_size: u16,
+    pub buffers: u16,
+}
+
+/// How many bytes of the stream go into the next `0xC0A0` packet.
+pub fn transport_take(offset: usize, remaining: usize, printer_block: usize) -> usize {
+    let block = printer_block.clamp(1024, SCOA_BLOCK_MAX);
+    let room = SCOA_BLOCK_MAX - offset % SCOA_BLOCK_MAX;
+    remaining.min(block).min(room)
+}
+
+fn push_repeat(out: &mut Vec<u8>, mut count: usize, byte: u8) {
+    while count > 0 {
+        let take = count.min(255);
+        if take < 2 {
+            out.push(((take & 7) << 3) as u8);
+            out.push(byte);
+        } else if take < 8 {
+            out.push(0x40 | ((take & 7) << 3) as u8);
+            out.push(byte);
+        } else {
+            out.push(0xa0 | ((take >> 3) & 0x1f) as u8);
+            out.push(0x80 | ((take & 7) << 3) as u8);
+            out.push(byte);
+        }
+        count -= take;
+    }
+}
+
+fn push_raw(out: &mut Vec<u8>, data: &[u8]) {
+    let mut i = 0;
+    while i < data.len() {
+        let take = (data.len() - i).min(255);
+        let chunk = &data[i..i + take];
+        if take < 8 {
+            out.push(((take & 7) << 3) as u8);
+            out.extend_from_slice(chunk);
+        } else {
+            out.push(0xa0 | ((take >> 3) & 0x1f) as u8);
+            out.push(0xc0 | ((take & 7) << 3) as u8);
+            out.extend_from_slice(chunk);
+        }
+        i += take;
+    }
+}
+
+fn encode_prefix(out: &mut Vec<u8>, line: &[u8], length: usize) {
+    let mut i = 0;
+    while i < length {
+        let byte = line[i];
+        let mut j = i + 1;
+        while j < length && line[j] == byte {
+            j += 1;
+        }
+        if j - i >= 2 {
+            push_repeat(out, j - i, byte);
+            i = j;
+        } else {
+            let mut k = i + 1;
+            while k < length && k - i < 255 {
+                if k + 1 < length && line[k] == line[k + 1] {
+                    break;
+                }
+                k += 1;
+            }
+            push_raw(out, &line[i..k]);
+            i = k;
+        }
+    }
+}
+
+/// Full page raster -> SCoA video stream, bands of 104 rows, EOP at the end.
+pub fn encode_page(lines: &[Vec<u8>], line_size: usize) -> Vec<u8> {
+    const BAND_ROWS: usize = 104;
+    let mut out = Vec::with_capacity(16 * 1024);
+    let prev = vec![0u8; line_size];
+    let mut prev_line: &[u8] = &prev;
+    let mut first = true;
+    let mut i = 0;
+    while i < lines.len() {
+        let band = &lines[i..(i + BAND_ROWS).min(lines.len())];
+        out.push(NOP);
+        for line in band {
+            let mut diff = 0;
+            if first {
+                diff = line_size;
+                first = false;
+            } else {
+                for x in (0..line_size).rev() {
+                    if line[x] != prev_line[x] {
+                        diff = x + 1;
+                        break;
+                    }
+                }
+            }
+            if diff > 0 {
+                encode_prefix(&mut out, line, diff);
+            }
+            if diff < line_size {
+                out.push(EOL);
+            }
+            prev_line = line;
+        }
+        out.push(NOP);
+        i += BAND_ROWS;
+    }
+    out.push(EOP);
+    out
+}
+
+/// The 34-byte page-parameter block of the LBP-810 driver (0xD0A0).
+pub fn page_params(line_size: usize, rows: usize) -> Vec<u8> {
+    let mut p = Vec::with_capacity(PAGE_PARAM_BYTES);
+    p.extend_from_slice(&[0x00, 0x00]);
+    p.extend_from_slice(&PAGE_MODEL.to_le_bytes());
+    p.push(PAGE_PAPER_SLOT_A4);
+    p.extend_from_slice(&[0x01, 0x00, 0x00]);
+    p.extend_from_slice(&[0x1f, 0x1f, 0x1f, 0x1f]);
+    p.extend_from_slice(&[0x00, 0x11, 0x03, 0x01, 0x01, 0x01, 0x02, 0x00, 0x00, 0x00]);
+    p.extend_from_slice(&A4_LEFT_PX.to_le_bytes());
+    p.extend_from_slice(&A4_TOP_PX.to_le_bytes());
+    p.extend_from_slice(&(line_size as u16).to_le_bytes());
+    p.extend_from_slice(&(rows as u16).to_le_bytes());
+    p.extend_from_slice(&A4_PAGE_W_PX.to_le_bytes());
+    p.extend_from_slice(&A4_PAGE_H_PX.to_le_bytes());
+    p
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Text,
+    Photo,
+    Draft,
+}
+
+impl Quality {
+    pub fn from_name(name: &str) -> Quality {
+        match name {
+            "photo" => Quality::Photo,
+            "draft" => Quality::Draft,
+            _ => Quality::Text,
+        }
+    }
+}
+
+/// 8-bit grey (0 = black) in the printable window -> 1-bit rows, 1 = black.
+fn rows_from_gray(w: u32, h: u32, src: &[u8], quality: Quality) -> Vec<Vec<u8>> {
+    let window_w = A4_LINE_BYTES as u32 * 8;
+    let window_h = A4_ROWS as u32;
+    let fit = (window_w as f32 / w as f32).min(window_h as f32 / h as f32);
+    let scale = if fit < 1.0 { fit } else { 1.0 };
+    let mut rows = Vec::with_capacity(window_h as usize);
+
+    if quality == Quality::Photo {
+        let mut err_cur = vec![0i32; window_w as usize + 2];
+        let mut err_next = vec![0i32; window_w as usize + 2];
+        for y in 0..window_h {
+            let mut row = vec![0u8; A4_LINE_BYTES];
+            let sy = (y as f32 / scale).floor();
+            let sy = (sy >= 0.0 && sy < h as f32).then_some(sy as u32);
+            for x in 0..window_w {
+                let sx = (x as f32 / scale).floor();
+                let value = match (sy, sx >= 0.0 && sx < w as f32) {
+                    (Some(sy), true) => src[(sy * w) as usize + sx as u32 as usize] as i32,
+                    _ => 255,
+                };
+                let pixel = (value + err_cur[x as usize]).clamp(0, 255);
+                let black = pixel < 128;
+                if black {
+                    row[(x / 8) as usize] |= 0x80 >> (x % 8);
+                }
+                let spread = pixel - if black { 0 } else { 255 };
+                let xi = x as usize + 1;
+                err_cur[xi + 1] += spread * 7 / 16;
+                err_next[xi - 1] += spread * 3 / 16;
+                err_next[xi] += spread * 5 / 16;
+                err_next[xi + 1] += spread / 16;
+            }
+            rows.push(row);
+            std::mem::swap(&mut err_cur, &mut err_next);
+            for v in err_next.iter_mut() {
+                *v = 0;
+            }
+        }
+        return rows;
+    }
+
+    let threshold: u8 = if quality == Quality::Draft { 110 } else { 160 };
+    for y in 0..window_h {
+        let mut row = vec![0u8; A4_LINE_BYTES];
+        let sy = (y as f32 / scale).floor();
+        if sy >= 0.0 && sy < h as f32 {
+            let base = (sy as u32 * w) as usize;
+            for x in 0..window_w {
+                let sx = (x as f32 / scale).floor();
+                if sx < 0.0 || sx >= w as f32 {
+                    continue;
+                }
+                if src[base + sx as u32 as usize] < threshold {
+                    row[(x / 8) as usize] |= 0x80 >> (x % 8);
+                }
+            }
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+pub struct Printer {
+    stream: TcpStream,
+    pending: Vec<u8>,
+}
+
+impl Printer {
+    pub fn open_net(host: &str, port: u16) -> Result<Printer, String> {
+        if host.trim().is_empty() {
+            return Err("Не указан адрес роутера с принтером.".into());
+        }
+        let addr: SocketAddr = format!("{}:{}", host.trim(), port)
+            .parse()
+            .map_err(|e| format!("Адрес принтера не читается: {e}"))?;
+        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(4))
+            .map_err(|e| format!("Нет связи с принт-сервером {addr}: {e}"))?;
+        stream.set_nodelay(true).ok();
+        stream.set_write_timeout(Some(Duration::from_secs(20))).ok();
+        stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
+        let mut printer = Printer {
+            stream,
+            pending: Vec::new(),
+        };
+        printer.drain(250);
+        // Only a CAPT printer answers the status request: never pour a page
+        // into an ordinary printer that happens to listen on 9100.
+        if printer.status().is_err() {
+            return Err(format!(
+                "По адресу {}:{} отвечает не принтер CAPT — печать отменена.",
+                host.trim(),
+                port
+            ));
+        }
+        Ok(printer)
+    }
+
+    fn write(&mut self, data: &[u8]) -> Result<(), String> {
+        self.stream
+            .write_all(data)
+            .map_err(|e| format!("Принт-сервер не принял данные: {e}"))
+    }
+
+    fn read_some(&mut self, ms: u64) -> Option<Vec<u8>> {
+        self.stream.set_read_timeout(Some(Duration::from_millis(ms))).ok();
+        let mut buf = vec![0u8; 1024];
+        match self.stream.read(&mut buf) {
+            Ok(0) => Some(Vec::new()),
+            Ok(n) => {
+                buf.truncate(n);
+                Some(buf)
+            }
+            Err(e)
+                if e.kind() == std::io::ErrorKind::WouldBlock
+                    || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                Some(Vec::new())
+            }
+            Err(_) => None,
+        }
+    }
+
+    fn drain(&mut self, idle_ms: u64) {
+        self.pending.clear();
+        while let Some(chunk) = self.read_some(idle_ms) {
+            if chunk.is_empty() {
+                break;
+            }
+            self.pending.extend_from_slice(&chunk);
+        }
+        self.pending.clear();
+    }
+
+    fn read_packet(&mut self, timeout: Duration) -> Result<Vec<u8>, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if self.pending.len() >= 4 {
+                let size = (self.pending[2] as usize) | ((self.pending[3] as usize) << 8);
+                if size >= 4 && self.pending.len() >= size {
+                    let packet = self.pending[..size].to_vec();
+                    self.pending.drain(..size);
+                    return Ok(packet);
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err("Принтер не ответил.".into());
+            }
+            match self.read_some(150) {
+                Some(chunk) if !chunk.is_empty() => self.pending.extend_from_slice(&chunk),
+                Some(_) => {}
+                None => return Err("Принтер отключился во время обмена.".into()),
+            }
+        }
+    }
+
+    fn cmd(&mut self, op: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
+        let mut packet = Vec::with_capacity(4 + payload.len());
+        packet.push((op & 0xff) as u8);
+        packet.push((op >> 8) as u8);
+        let size = (payload.len() + 4) as u16;
+        packet.push((size & 0xff) as u8);
+        packet.push((size >> 8) as u8);
+        packet.extend_from_slice(payload);
+        self.write(&packet)?;
+        match self.read_packet(Duration::from_millis(800)) {
+            Ok(packet) => Ok(packet),
+            Err(_) => {
+                self.pending.clear();
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn packet(&mut self, op: u16, payload: &[u8]) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::with_capacity(4 + payload.len());
+        bytes.push((op & 0xff) as u8);
+        bytes.push((op >> 8) as u8);
+        let size = (payload.len() + 4) as u16;
+        bytes.push((size & 0xff) as u8);
+        bytes.push((size >> 8) as u8);
+        bytes.extend_from_slice(payload);
+        self.write(&bytes)?;
+        for _ in 0..STATUS_ATTEMPTS {
+            let packet = self.read_packet(Duration::from_millis(STATUS_TIMEOUT_MS))?;
+            if packet.len() >= 2
+                && packet[0] == (op & 0xff) as u8
+                && packet[1] == (op >> 8) as u8
+            {
+                return Ok(packet[4..].to_vec());
+            }
+        }
+        Err(format!("Принтер ответил не на {op:#06x}."))
+    }
+
+    pub fn status(&mut self) -> Result<Status, String> {
+        let payload = self.packet(0xA0A0, &[])?;
+        Ok(Status::from_reply(&payload))
+    }
+
+    pub fn info(&mut self) -> Result<PrinterInfo, String> {
+        let payload = self.packet(0xA1A1, &[])?;
+        if payload.len() < 8 {
+            return Err("Принтер не рассказал о себе.".into());
+        }
+        Ok(PrinterInfo {
+            device_id: payload[2],
+            version_major: payload[4],
+            version_minor: payload[5],
+            block_size: u16::from_le_bytes([payload[6], payload[7]]),
+            buffers: if payload.len() >= 10 {
+                u16::from_le_bytes([payload[8], payload[9]])
+            } else {
+                0
+            },
+        })
+    }
+
+    fn status_paper(&mut self) -> Result<Status, String> {
+        let mut st = self.status()?;
+        if let Ok(payload) = self.packet(0xA0A1, &[]) {
+            if payload.get(12).copied() == Some(0xfd) {
+                st.paper_bits |= 0x80;
+            }
+        }
+        Ok(st)
+    }
+
+    fn basic_status(&mut self) -> Result<u8, String> {
+        let payload = self.packet(0xE0A0, &[])?;
+        Ok(payload.first().copied().unwrap_or(0))
+    }
+
+    fn wait_for_room(&mut self, secs: u64) -> Result<(), String> {
+        let start = Instant::now();
+        loop {
+            let basic = self.basic_status()?;
+            if basic & 0x02 != 0 {
+                return Err("Принтер не готов принимать данные.".into());
+            }
+            if basic & 0x08 == 0 {
+                return Ok(());
+            }
+            if start.elapsed() > Duration::from_secs(secs) {
+                return Err(BUFFER_STUCK.into());
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+
+    fn reserve(&mut self) -> Result<Status, String> {
+        let reply = self.packet(0xA2A0, &[])?;
+        if reply.first().copied().unwrap_or(0) != 0 {
+            return Err(format!(
+                "Принтер отказался занять устройство (код 0x{:02x}).",
+                reply.first().copied().unwrap_or(0)
+            ));
+        }
+        let st = self.status()?;
+        if !st.unit_reserved() {
+            return Err("Принтер не подтвердил, что занял устройство под задание.".into());
+        }
+        Ok(st)
+    }
+
+    fn clear_previous(&mut self, st: &Status) {
+        let _ = self.packet(0xE0A2, &[]);
+        let _ = self.packet(0xE0A4, &[]);
+        if st.engine & 0x00c0 != 0 {
+            let _ = self.packet(0xE0A3, &[]);
+        }
+        if st.controller & 0x10 != 0 {
+            let _ = self.packet(0xE0A1, &[]);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+
+    pub fn send_page(
+        &mut self,
+        lines: &[Vec<u8>],
+        line_size: usize,
+        rows: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Status, String> {
+        let result = self.send_page_inner(lines, line_size, rows, cancel);
+        let _ = self.packet(0xE0A9, &[]);
+        result
+    }
+
+    fn send_page_inner(
+        &mut self,
+        lines: &[Vec<u8>],
+        line_size: usize,
+        rows: usize,
+        cancel: &AtomicBool,
+    ) -> Result<Status, String> {
+        let info = self.info()?;
+        let block = (info.block_size as usize).clamp(1024, 32767).min(8192);
+        let before = self.status_paper()?;
+        if before.error() {
+            return Err(format!(
+                "Принтер сообщает об ошибке контроллера (basic {:#04x}). Выключите и включите его.",
+                before.basic
+            ));
+        }
+        if let Some(fault) = before.engine_fault() {
+            return Err(format!("Печать невозможна: {fault}."));
+        }
+
+        let reserved = self.reserve()?;
+        self.clear_previous(&reserved);
+        let _ = self.wait_for_room(3);
+
+        let page = reserved.printed.wrapping_add(1);
+        let online = [
+            0xee,
+            0xdb,
+            0xea,
+            0xad,
+            (page & 0xff) as u8,
+            (page >> 8) as u8,
+            0,
+            0,
+        ];
+        self.packet(0xE0A5, &online)?;
+        let start = Instant::now();
+        let mut st = self.status()?;
+        while !st.online() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(300));
+            st = self.status()?;
+        }
+        if !st.online() {
+            return Err(ONLINE_REFUSED.into());
+        }
+        if let Some(fault) = st.engine_fault() {
+            return Err(format!("Печать невозможна: {fault}."));
+        }
+
+        let params = page_params(line_size, rows);
+        self.cmd(0xD0A0, &params)?;
+        self.cmd(0xD0A1, &[])?;
+
+        let stream = encode_page(lines, line_size);
+        let mut offset = 0;
+        let mut grace = true;
+        while offset < stream.len() {
+            if cancel.load(Ordering::Relaxed) {
+                self.clear_previous(&st);
+                return Err(CANCELLED.into());
+            }
+            let wait = if grace { 2 } else { 30 };
+            match self.wait_for_room(wait) {
+                Ok(()) => {}
+                Err(e) if grace && e == BUFFER_STUCK => {}
+                Err(e) => return Err(e),
+            }
+            grace = false;
+            let take = if offset == 0 {
+                stream.len().min(2048)
+            } else {
+                transport_take(offset, stream.len() - offset, block)
+            };
+            let mut chunk = stream[offset..offset + take].to_vec();
+            let last = offset + take == stream.len();
+            if last && chunk.len() % 2 == 1 {
+                chunk.push(NOP);
+            }
+            let mut packet = Vec::with_capacity(chunk.len() + 4);
+            packet.push(0xa0);
+            packet.push(0xc0);
+            let size = (chunk.len() + 4) as u16;
+            packet.push((size & 0xff) as u8);
+            packet.push((size >> 8) as u8);
+            packet.extend_from_slice(&chunk);
+            self.write(&packet)?;
+            // A raw TCP pump has no flow control of its own; give the router
+            // time to hand the block to the cable.
+            std::thread::sleep(Duration::from_millis(4));
+            offset += take;
+        }
+
+        self.cmd(0xD0A2, &[])?;
+        let (last, delivered) = self.wait_print_end(cancel)?;
+        if let Some(fault) = last.video_fault() {
+            return Err(format!("Страница не прошла: {fault}."));
+        }
+        if last.rejected() {
+            return Err(PAGE_REJECTED.into());
+        }
+        if last.error() {
+            return Err(format!(
+                "Принтер сообщил об ошибке после страницы (basic {:#04x}).",
+                last.basic
+            ));
+        }
+        if !delivered {
+            if let Some(fault) = last.engine_fault() {
+                return Err(format!("Принтер остановился: {fault}."));
+            }
+            if before.paper_loaded() && last.paper_loaded() {
+                return Err(NO_PICKUP.into());
+            }
+        }
+        Ok(last)
+    }
+
+    fn wait_print_end(&mut self, cancel: &AtomicBool) -> Result<(Status, bool), String> {
+        let start = Instant::now();
+        let deadline = start + Duration::from_secs(90);
+        let mut delivered = false;
+        let mut last = self.status()?;
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            if cancel.load(Ordering::Relaxed) {
+                self.clear_previous(&last);
+                return Err(CANCELLED.into());
+            }
+            last = self.status()?;
+            if last.aux & 0x04 != 0 {
+                delivered = true;
+            }
+            if last.error() || last.video_fault().is_some() || last.rejected() {
+                return Ok((last, delivered));
+            }
+            let moving = last.image_busy() || last.sheet_moving() || last.printing != last.start;
+            if !moving && start.elapsed() > Duration::from_secs(2) {
+                return Ok((last, delivered));
+            }
+            if Instant::now() > deadline {
+                return Ok((last, delivered));
+            }
+        }
+    }
+}
+
+/// Ask the printer behind the router whether it speaks CAPT. Only a real
+/// CAPT printer answers `A0 A0`; a plain 9100 listener stays silent.
+pub fn present(host: &str, port: u16) -> bool {
+    let Ok(addr) = format!("{}:{}", host.trim(), port).parse::<SocketAddr>() else {
+        return false;
+    };
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(1200)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+    if stream.write_all(&[0xA0, 0xA0, 0x04, 0x00]).is_err() {
+        return false;
+    }
+    let mut head = [0u8; 2];
+    matches!(stream.read_exact(&mut head), Ok(())) && head == [0xA0, 0xA0]
+}
+
+/// Send one printable window (grey, 0 = black) as one sheet.
+pub fn print_page(
+    host: &str,
+    port: u16,
+    gray: &[u8],
+    width: u32,
+    height: u32,
+    quality: Quality,
+) -> Result<(), String> {
+    if width == 0 || height == 0 || gray.len() < width as usize * height as usize {
+        return Err("Страница не отрисована.".into());
+    }
+    let rows = rows_from_gray(width, height, gray, quality);
+    let mut printer = Printer::open_net(host, port)?;
+    let cancel = AtomicBool::new(false);
+    printer
+        .send_page(&rows, A4_LINE_BYTES, A4_ROWS, &cancel)
+        .map(|_| ())
+}
