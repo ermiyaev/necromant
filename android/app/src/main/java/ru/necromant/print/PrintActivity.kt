@@ -42,6 +42,10 @@ class PrintActivity : Activity() {
         val isOffice: Boolean
             get() = Office.isOffice(mime, name)
         var converted: java.io.File? = null
+        /** The conversion with its per-sheet parts; lets one page change paper. */
+        var meta: Office.Converted? = null
+        /** Which sheet each printed page came from; -1 when unknown. */
+        var pageSheet: IntArray = IntArray(0)
     }
 
     private lateinit var items: List<Item>
@@ -63,6 +67,8 @@ class PrintActivity : Activity() {
     private val sheet: SheetState get() = sheets[current]
     private var fullView: SheetPreviewView? = null
     private var syncing = false
+    /** A sheet is being laid out again; nothing may be sent meanwhile. */
+    private var busy = false
 
     /** A PDF or a converted office file: its pages are the document's pages. */
     private val documentMode: Boolean
@@ -108,6 +114,7 @@ class PrintActivity : Activity() {
         findViewById<ImageView>(R.id.lock).setOnClickListener {
             setUnlocked(!unlocked)
         }
+        findViewById<TextView>(R.id.pageOrient).setOnClickListener { turnPage() }
 
         scaleBar = findViewById(R.id.scaleBar)
         scaleBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -212,6 +219,13 @@ class PrintActivity : Activity() {
         preview.invalidate()
         fullView?.state = sheet
         fullView?.invalidate()
+        // A document keeps each page's own paper: a landscape page of the PDF
+        // must lie on a landscape sheet, not be squeezed into a portrait one.
+        val doc = documentMode
+        findViewById<View>(R.id.orientationLabel).visibility =
+            if (doc) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.orientationGroup).visibility =
+            if (doc) View.GONE else View.VISIBLE
         applyLock()
         findViewById<TextView>(R.id.fileName).text =
             if (items.size > 1) "${item.name}  (${current + 1} из ${items.size})" else item.name
@@ -274,10 +288,12 @@ class PrintActivity : Activity() {
         val multi = pageCount > 1
         findViewById<View>(R.id.prevPage).visibility = if (multi) View.VISIBLE else View.GONE
         findViewById<View>(R.id.nextPage).visibility = if (multi) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.pageOrient).visibility =
+            if (sheetOfPage() >= 0) View.VISIBLE else View.GONE
         val label = findViewById<TextView>(R.id.pageIndex)
-        // Even an empty label keeps the lock on the right.
+        // The label stays even for one page: it keeps the buttons in place.
         label.visibility = View.VISIBLE
-        label.text = if (multi) getString(R.string.print_page_short, page + 1, pageCount) else ""
+        label.text = getString(R.string.print_page_short, page + 1, pageCount)
         findViewById<View>(R.id.prevPage).alpha = if (page > 0) 1f else 0.35f
         findViewById<View>(R.id.nextPage).alpha = if (page < pageCount - 1) 1f else 0.35f
     }
@@ -339,7 +355,13 @@ class PrintActivity : Activity() {
                     return@runOnUiThread
                 }
                 counts[index] = picture.first
-                picture.second?.let { sheets[index].bitmap = it }
+                picture.second?.let {
+                    sheets[index].bitmap = it
+                    if (documentMode) {
+                        sheets[index].landscape = it.width > it.height
+                        sheets[index].rotation = 0
+                    }
+                }
                 pageCount = picture.first
                 preview.invalidate()
                 fullView?.invalidate()
@@ -353,18 +375,20 @@ class PrintActivity : Activity() {
         val item = items[index]
         findViewById<TextView>(R.id.pageCountText).text =
             "Конвертирую ${item.name}…"
-        Office.convert(this, item.uri, item.name) { file, error ->
-            if (file == null) {
+        Office.convert(this, item.uri, item.name) { converted, error ->
+            if (converted == null) {
                 if (index == current) {
                     findViewById<TextView>(R.id.pageCountText).text =
                         error ?: "Не удалось конвертировать"
                 }
                 return@convert
             }
-            item.converted = file
+            item.converted = converted.file
+            item.meta = converted
             Thread {
-                val (count, picture) = Office.preview(file, 0)
+                val (count, picture) = Office.preview(converted.file, 0)
                 runOnUiThread {
+                    item.pageSheet = pageMap(converted, count.coerceAtLeast(1))
                     sheets[index].bitmap = picture
                     counts[index] = count.coerceAtLeast(1)
                     pageOf[index] = 0
@@ -373,8 +397,8 @@ class PrintActivity : Activity() {
                     page = 0
                     // The sheet follows the document's own page, not the last choice.
                     val portrait = picture == null || picture.width <= picture.height
-                    val group = findViewById<RadioGroup>(R.id.orientationGroup)
-                    group.check(if (portrait) R.id.orientationPortrait else R.id.orientationLandscape)
+                    sheets[index].landscape = !portrait
+                    sheets[index].rotation = 0
                     pageCount = counts[index]
                     showCount(pageCount)
                     applyLock()
@@ -384,6 +408,55 @@ class PrintActivity : Activity() {
                     fullView?.invalidate()
                 }
             }.start()
+        }
+    }
+
+    /** Which printed page belongs to which sheet of the workbook. */
+    private fun pageMap(converted: Office.Converted, count: Int): IntArray {
+        val map = IntArray(count) { -1 }
+        var page = 0
+        converted.pages.forEachIndexed { sheet, pages ->
+            repeat(pages) { if (page < count) map[page++] = sheet }
+        }
+        return if (page == count) map else IntArray(count) { -1 }
+    }
+
+    private fun sheetOfPage(): Int =
+        if (items[current].meta?.perSheet == true) {
+            items[current].pageSheet.getOrNull(page) ?: -1
+        } else {
+            -1
+        }
+
+    /** This one page gets the other paper; the rest of the book stays as it is. */
+    private fun turnPage() {
+        if (busy) return
+        val item = items[current]
+        val converted = item.meta ?: return
+        val sheet = sheetOfPage()
+        if (sheet < 0 || sheet >= converted.landscape.size) return
+        val landscape = !converted.landscape[sheet]
+        busy = true
+        findViewById<TextView>(R.id.pageCountText).text = getString(R.string.print_repaging)
+        Office.reorient(this, item.uri, item.name, converted, sheet, landscape) { fresh, error ->
+            busy = false
+            if (fresh == null) {
+                toast(error ?: getString(R.string.print_no_size))
+                showCount(counts[current])
+                return@reorient
+            }
+            item.meta = fresh
+            item.converted = fresh.file
+            val count = Office.preview(fresh.file, 0).first.coerceAtLeast(1)
+            counts[current] = count
+            pageCount = count
+            item.pageSheet = pageMap(fresh, count)
+            page = page.coerceIn(0, count - 1)
+            pageOf[current] = page
+            showCount(count)
+            updatePageRow()
+            loadPage(current, page)
+            toast(getString(if (landscape) R.string.print_page_landscape else R.string.print_page_portrait))
         }
     }
 
@@ -541,7 +614,7 @@ class PrintActivity : Activity() {
             prevPage.visibility = if (multi) View.VISIBLE else View.GONE
             nextPage.visibility = if (multi) View.VISIBLE else View.GONE
             pageIndex.text =
-                if (multi) getString(R.string.print_page_short, page + 1, pageCount) else ""
+                if (documentMode) getString(R.string.print_page_short, page + 1, pageCount) else ""
             prevPage.alpha = if (page > 0) 1f else 0.35f
             nextPage.alpha = if (page < pageCount - 1) 1f else 0.35f
             lock.setImageResource(if (unlocked) R.drawable.ic_lock_open else R.drawable.ic_lock)
@@ -654,7 +727,7 @@ class PrintActivity : Activity() {
     }
 
     private fun send() {
-        if (!ready) {
+        if (!ready || busy) {
             toast(getString(R.string.print_preparing))
             return
         }
@@ -682,7 +755,10 @@ class PrintActivity : Activity() {
         val options = Ipp.Options(
             copies = copies,
             pages = pages,
-            landscape = sheet.landscape,
+            // A document's pages already carry their own size: the computer
+            // turns every landscape page by itself. A global «landscape» here
+            // would turn the portrait pages of a mixed document as well.
+            landscape = !documentMode && sheet.landscape,
             quality = quality,
         )
 

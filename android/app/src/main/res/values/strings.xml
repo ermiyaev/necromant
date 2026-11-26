@@ -35,6 +35,10 @@
     <string name="print_fullscreen_hint_doc">Стрелки — страницы · замок разрешает двигать</string>
     <string name="print_fullscreen_done">Готово</string>
     <string name="print_page_short">стр. %1$d / %2$d</string>
+    <string name="print_page_orientation">Ориентация страницы</string>
+    <string name="print_page_landscape">Страница теперь альбомная</string>
+    <string name="print_page_portrait">Страница теперь книжная</string>
+    <string name="print_repaging">Перестраиваю страницу…</string>
     <string name="print_lock">Заблокировать макет</string>
     <string name="print_unlock">Разрешить двигать макет</string>
     <string name="print_preparing">Готовлю предпросмотр…</string>

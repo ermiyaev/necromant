@@ -127,8 +127,43 @@ object Office {
         )
     }
 
+    /**
+     * A converted document: the merged PDF and the per-sheet PDFs it was built
+     * from. The parts are kept so one sheet can be turned to the other paper
+     * and merged again without converting the whole book.
+     */
+    data class Converted(
+        val file: File,
+        val parts: List<File>,
+        /** How many pages each part has. */
+        val pages: List<Int>,
+        /** The paper each part lies on. */
+        val landscape: List<Boolean>,
+        /** The worksheet each part was made from. */
+        val sheets: List<Int>,
+        /** Whether a part can be laid out again on the other paper. */
+        val perSheet: Boolean,
+    )
+
+    private fun pagesOf(file: File): Int = try {
+        val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val renderer = PdfRenderer(fd)
+        val count = renderer.pageCount
+        renderer.close()
+        fd.close()
+        count
+    } catch (e: Exception) {
+        Log.w(TAG, "pagesOf: ${e.message}")
+        1
+    }
+
     /** Convert `uri` into an A4 PDF in the cache folder. Callback comes on the UI thread. */
-    fun convert(activity: Activity, uri: Uri, name: String, done: (File?, String?) -> Unit) {
+    fun convert(
+        activity: Activity,
+        uri: Uri,
+        name: String,
+        done: (Converted?, String?) -> Unit,
+    ) {
         val lower = name.lowercase()
         val kind = when {
             lower.endsWith(".docx") -> "docx"
@@ -153,12 +188,31 @@ object Office {
             SheetMeta(false, 12.7f, 12.7f, 10f, 10f, 1f, false, "")
         }
         val flags = meta.orientations.split(',').filter { it.isNotEmpty() }
-        if (kind == "xlsx" && flags.size > 1 && flags.any { it == "L" }) {
-            // Mixed portrait and landscape sheets cannot share one page size:
-            // print each sheet alone and merge the PDFs back into one file.
+        if (kind == "xlsx" && flags.size > 1) {
+            // Every sheet keeps its own paper, so a portrait and a landscape
+            // sheet can live in one printed document.
             renderSheets(activity, uri, kind, meta, flags, done)
         } else {
-            renderOne(activity, uri, kind, meta, -1, meta.landscape, done)
+            val landscape = flags.firstOrNull() == "L"
+            renderOne(activity, uri, kind, meta, -1, landscape) { file, error ->
+                if (file == null) {
+                    done(null, error)
+                } else {
+                    done(
+                        Converted(
+                            file = file,
+                            parts = listOf(file),
+                            pages = listOf(pagesOf(file)),
+                            landscape = listOf(landscape),
+                            sheets = listOf(0),
+                            // Only a workbook knows how to lay one sheet out
+                            // again; Word, RTF and text keep their one layout.
+                            perSheet = kind == "xlsx",
+                        ),
+                        null,
+                    )
+                }
+            }
         }
     }
 
@@ -168,28 +222,90 @@ object Office {
         kind: String,
         meta: SheetMeta,
         flags: List<String>,
-        done: (File?, String?) -> Unit,
+        done: (Converted?, String?) -> Unit,
     ) {
-        val files = mutableListOf<File>()
+        val parts = mutableListOf<File>()
+        val counts = mutableListOf<Int>()
+        val lands = mutableListOf<Boolean>()
+        val indexes = mutableListOf<Int>()
+        fun fail(error: String?) {
+            parts.forEach { it.delete() }
+            done(null, error)
+        }
         fun next(index: Int) {
             if (index >= flags.size) {
-                merge(activity, files, done)
+                merge(activity, parts, counts, lands, indexes, true, done)
                 return
             }
-            renderOne(activity, uri, kind, meta, index, flags[index] == "L") { file, error ->
-                if (file == null) {
-                    files.forEach { it.delete() }
-                    done(null, error)
-                    return@renderOne
+            val landscape = flags[index] == "L"
+            renderOne(activity, uri, kind, meta, index, landscape) { file, error ->
+                when {
+                    // A chart sheet or an empty one has nothing to print.
+                    file == null && error?.contains("нет данных") == true -> next(index + 1)
+                    file == null -> fail(error)
+                    else -> {
+                        parts.add(file)
+                        counts.add(pagesOf(file))
+                        lands.add(landscape)
+                        indexes.add(index)
+                        next(index + 1)
+                    }
                 }
-                files.add(file)
-                next(index + 1)
             }
         }
         next(0)
     }
 
-    private fun merge(activity: Activity, files: List<File>, done: (File?, String?) -> Unit) {
+    /** Lay one sheet on the other paper and merge the document again. */
+    fun reorient(
+        activity: Activity,
+        uri: Uri,
+        name: String,
+        current: Converted,
+        sheet: Int,
+        landscape: Boolean,
+        done: (Converted?, String?) -> Unit,
+    ) {
+        if (sheet !in current.parts.indices) {
+            done(null, "Лист не найден")
+            return
+        }
+        if (!current.perSheet) {
+            done(null, "Этот формат не умеет менять лист")
+            return
+        }
+        val kind = if (name.endsWith(".xlsx", true)) "xlsx" else "xls"
+        val meta = sheetMeta(activity, uri)
+        val worksheet = current.sheets.getOrElse(sheet) { sheet }
+        renderOne(activity, uri, kind, meta, worksheet, landscape) { file, error ->
+            if (file == null) {
+                done(null, error)
+                return@renderOne
+            }
+            val parts = current.parts.toMutableList().also { it[sheet] = file }
+            val counts = current.pages.toMutableList().also { it[sheet] = pagesOf(file) }
+            val lands = current.landscape.toMutableList().also { it[sheet] = landscape }
+            merge(activity, parts, counts, lands, current.sheets, true) { merged, mergeError ->
+                if (merged != null) {
+                    // The turned sheet and the previous merge are not needed any
+                    // more; the other sheets are shared with the new document.
+                    current.parts[sheet].delete()
+                    if (current.file != current.parts[sheet]) current.file.delete()
+                }
+                done(merged, mergeError)
+            }
+        }
+    }
+
+    private fun merge(
+        activity: Activity,
+        files: List<File>,
+        pages: List<Int>,
+        landscape: List<Boolean>,
+        sheets: List<Int>,
+        perSheet: Boolean,
+        done: (Converted?, String?) -> Unit,
+    ) {
         Thread {
             val handler = Handler(Looper.getMainLooper())
             try {
@@ -198,8 +314,19 @@ object Office {
                 files.forEach { merger.addSource(it) }
                 merger.destinationFileName = out.absolutePath
                 merger.mergeDocuments(MemoryUsageSetting.setupMainMemoryOnly())
-                files.forEach { it.delete() }
-                handler.post { done(out, null) }
+                handler.post {
+                    done(
+                        Converted(
+                            file = out,
+                            parts = files.toList(),
+                            pages = pages.toList(),
+                            landscape = landscape.toList(),
+                            sheets = sheets.toList(),
+                            perSheet = perSheet,
+                        ),
+                        null,
+                    )
+                }
             } catch (e: Exception) {
                 handler.post { done(null, "Склейка PDF не удалась: ${e.message}") }
             }
