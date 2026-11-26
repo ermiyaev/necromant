@@ -4720,7 +4720,7 @@ impl eframe::App for App {
         self.poll_inbox();
         // Задания из папки приёма печатает отдельный поток (start_inbox_worker):
         // скрытое в трей окно не рисует кадры, и опрос из интерфейса замирал.
-        if self.mon_rx.is_none() && self.mon_at.elapsed() > Duration::from_secs(4) {
+        if self.mon_rx.is_none() && self.mon_at.elapsed() > Duration::from_secs(10) {
             self.start_monitor();
         }
         let dropped: Vec<PathBuf> = ctx.input(|i| {
