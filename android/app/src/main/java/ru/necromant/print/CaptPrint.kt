@@ -18,6 +18,22 @@ import java.io.File
  * ARGB bitmap, which no phone should allocate, while one band is a few MB.
  */
 object CaptPrint {
+    /**
+     * Print contrast is a gamma curve, not a scale around mid grey: white has
+     * to stay white while a pale pencil line gets darker. 70 lightens, 140
+     * darkens; the printer's threshold then decides what survives.
+     */
+    fun gammaOf(contrast: Int): Double = 1.0 + (contrast.coerceIn(40, 200) - 100) / 160.0
+
+    fun gammaByte(grey: Int, contrast: Int): Int {
+        val v = grey.coerceIn(0, 255) / 255.0
+        return (255.0 * Math.pow(v, gammaOf(contrast))).toInt().coerceIn(0, 255)
+    }
+
+    private val LUT_100 = (40..200 step 5).associateWith { level ->
+        IntArray(256) { gammaByte(it, level) }
+    }
+
     /** Printable window of the LBP-810 at 600 dpi, in dots. */
     private const val W = 4736
     private const val H = 6778
@@ -136,8 +152,7 @@ object CaptPrint {
                         // The same contrast the preview shows is applied here,
                         // around mid grey, before the dither sees the page.
                         if (contrast != 100) {
-                            val k = contrast / 100f
-                            grey = ((grey - 128) * k + 128).toInt().coerceIn(0, 255)
+                            grey = LUT_100[contrast]?.get(grey) ?: gammaByte(grey, contrast)
                         }
                         out[at++] = grey.toByte()
                     }

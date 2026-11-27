@@ -318,6 +318,22 @@
                 android:text="100%"
                 android:textColor="?attr/accent"
                 android:textSize="12.5sp" />
+
+            <TextView
+                android:id="@+id/printTest"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:text="@string/print_test"
+                android:textColor="?attr/accent"
+                android:textSize="12sp" />
+
         </LinearLayout>
 
         <LinearLayout
@@ -534,6 +550,7 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/saveRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
@@ -550,20 +567,6 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:text="@string/print_save_gallery"
-                android:textColor="?attr/accent"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/printTest"
-                android:layout_width="0dp"
-                android:layout_height="44dp"
-                android:layout_marginEnd="8dp"
-                android:layout_weight="1"
-                android:background="@drawable/pill_outline"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center"
-                android:text="@string/print_test"
                 android:textColor="?attr/accent"
                 android:textSize="13sp" />
 

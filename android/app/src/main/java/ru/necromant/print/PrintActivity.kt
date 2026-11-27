@@ -717,18 +717,13 @@ class PrintActivity : Activity() {
     }
 
     /**
-     * A test print: the first page five times, each at another contrast, with
-     * the level written above it. Print it once, pick the strip where the
-     * handwriting is readable and the paper is not speckled, and set that
-     * number with the slider.
+     * A test sheet drawn for the purpose: five bands, the same content at five
+     * print contrasts, big enough to judge on paper. Each band carries printed
+     * text, a pale pencil line, hairlines, symbols and a short gradient, so it
+     * is obvious where the faint strokes survive and where the paper starts to
+     * speckle.
      */
     private fun printContrastTest() {
-        val base = sections().firstOrNull()
-        val picture = base?.bitmap
-        if (picture == null) {
-            toast(getString(R.string.print_preparing))
-            return
-        }
         if (Prefs.mode(this) != "direct") {
             toast(getString(R.string.print_test_direct))
             return
@@ -738,26 +733,84 @@ class PrintActivity : Activity() {
             toast(getString(R.string.print_test_no_router))
             return
         }
-        val levels = intArrayOf(70, 85, 100, 120, 140)
+        if (busy) return
+        busy = true
         toast(getString(R.string.print_test_preparing))
+        val levels = intArrayOf(70, 85, 100, 120, 140)
         Thread {
             val document = PdfDocument()
             val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-            page.canvas.drawColor(Color.WHITE)
-            val strip = 842f / levels.size
-            val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.BLACK
-                textSize = 15f
-            }
+            val canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+            val band = 842f / levels.size
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
             levels.forEachIndexed { i, level ->
-                val state = SheetState().apply {
-                    bitmap = picture
-                    landscape = false
-                    contrast = level
+                val top = i * band
+                fun shade(base: Int): Int = CaptPrint.gammaByte(base, level)
+                fun grey(base: Int): Int {
+                    val g = shade(base)
+                    return Color.rgb(g, g, g)
                 }
-                val rect = RectF(16f, i * strip + 22f, 579f, (i + 1) * strip - 6f)
-                SheetRenderer.draw(page.canvas, rect, state)
-                page.canvas.drawText("Контраст $level", 18f, i * strip + 16f, label)
+
+                // Header stays black: the level has to be readable on paper.
+                paint.color = Color.BLACK
+                paint.textSize = 15f
+                paint.style = Paint.Style.FILL
+                canvas.drawText("Контраст $level", 22f, top + 20f, paint)
+
+                // Printed text: dark enough to survive every level.
+                paint.color = grey(120)
+                paint.textSize = 13f
+                canvas.drawText(
+                    "Набрать мастеру! Сервис в готовность 12-34 № 5",
+                    22f,
+                    top + 40f,
+                    paint,
+                )
+
+                // A pale pencil line and pale small print: these are what
+                // disappear first on this printer.
+                paint.color = grey(205)
+                canvas.drawText("бледная ручка: Сервис в готовность, 8-800-555-35-35", 22f, top + 58f, paint)
+                paint.textSize = 9f
+                canvas.drawText("мелкий бледный текст 0123456789 ABCDEFG abcdefg", 22f, top + 74f, paint)
+
+                // Hairlines of three thicknesses.
+                paint.style = Paint.Style.STROKE
+                paint.color = grey(185)
+                for ((k, width) in floatArrayOf(0.3f, 0.6f, 1.1f, 2f).withIndex()) {
+                    paint.strokeWidth = width
+                    val y = top + 88f + k * 8f
+                    canvas.drawLine(22f, y, 570f, y, paint)
+                }
+                paint.style = Paint.Style.FILL
+
+                // A short gradient: shows banding and speckle.
+                paint.color = grey(150)
+                var x = 22f
+                while (x < 570f) {
+                    val v = (150 + (x - 22f) / 548f * 100f).toInt()
+                    val g = shade(v)
+                    paint.color = Color.rgb(g, g, g)
+                    canvas.drawRect(x, top + 128f, x + 12f, top + 140f, paint)
+                    x += 12f
+                }
+
+                // Symbols and a small photo-like patch.
+                paint.color = grey(170)
+                paint.textSize = 16f
+                canvas.drawText("▲ ● ■ ✓ ¶ § № ± × ÷", 22f, top + 158f, paint)
+                paint.color = grey(195)
+                canvas.drawCircle(360f, top + 150f, 9f, paint)
+                canvas.drawRect(390f, top + 140f, 470f, top + 160f, paint)
+                paint.color = grey(220)
+                canvas.drawRect(486f, top + 140f, 566f, top + 160f, paint)
+
+                if (i < levels.size - 1) {
+                    paint.color = Color.rgb(200, 200, 200)
+                    paint.strokeWidth = 0.5f
+                    canvas.drawLine(18f, top + band - 4f, 577f, top + band - 4f, paint)
+                }
             }
             document.finishPage(page)
             val out = ByteArrayOutputStream()
@@ -772,6 +825,7 @@ class PrintActivity : Activity() {
                 100,
             ) { _, _ -> }
             runOnUiThread {
+                busy = false
                 toast(
                     if (answer.isEmpty()) {
                         getString(R.string.print_test_sent)
@@ -970,6 +1024,10 @@ class PrintActivity : Activity() {
             )
             modeRow.visibility = if (on) View.VISIBLE else View.GONE
             styleModes(gridButton, freeButton, collageView.grid)
+            // In collage mode the scan's own save row would only confuse: the
+            // collage has its own «В галерею» and «PDF» a line above.
+            findViewById<View>(R.id.saveRow).visibility =
+                if (on) View.GONE else View.VISIBLE
             nav.visibility = if (!on && (items.size > 1 || items[current].isImage)) {
                 View.VISIBLE
             } else {

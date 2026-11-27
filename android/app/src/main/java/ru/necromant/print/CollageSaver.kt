@@ -20,12 +20,18 @@ import java.io.FileOutputStream
  */
 object CollageSaver {
     /** Blocking: call from a worker thread. */
-    fun gallery(activity: Activity, layer: CollageView.Layer, name: String): Boolean =
+    fun gallery(activity: Activity, layer: CollageView.Layer, name: String): Boolean = try {
         saveImage(activity, CollageView.render(layer, 1654), name)
+    } catch (e: Exception) {
+        false
+    }
 
     /** One scan page as it was cropped: no sheet, no margins. */
-    fun page(activity: Activity, bitmap: Bitmap, name: String): Boolean =
+    fun page(activity: Activity, bitmap: Bitmap, name: String): Boolean = try {
         saveImage(activity, bitmap, name)
+    } catch (e: Exception) {
+        false
+    }
 
     private fun saveImage(activity: Activity, bitmap: Bitmap, name: String): Boolean = try {
         if (Build.VERSION.SDK_INT >= 29) {
