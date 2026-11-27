@@ -537,9 +537,27 @@ pub fn transport() -> Transport {
     }
 }
 
+/// What the printer itself says is wrong right now, if anything. The home page
+/// asks this every few seconds: a jam or an open cover has to be visible before
+/// a job is sent, not only as an error after a wasted sheet.
+pub fn current_fault() -> Option<String> {
+    let mut printer = Printer::open().ok()?;
+    let status = printer.status().ok()?;
+    if let Some(fault) = status.engine_fault() {
+        return Some(fault.to_string());
+    }
+    if let Some(fault) = status.video_fault() {
+        return Some(fault.to_string());
+    }
+    if !status.online() {
+        return Some("принтер не готов".to_string());
+    }
+    None
+}
+
 impl Printer {
     /// Open the printer: the USB interface, or the router's print server.
-    pub fn open() -> Result<Printer, String> {
+pub fn open() -> Result<Printer, String> {
         match transport() {
             Transport::Net(host, port) => Printer::open_net(&host, port),
             Transport::Usb => Printer::open_usb(),

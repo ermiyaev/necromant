@@ -295,6 +295,8 @@ pub struct Monitor {
     pub events: Vec<Message>,
     pub error: Option<String>,
     pub at: Option<String>,
+    /// The printer's own complaint (jam, cover, no toner), in plain words.
+    pub printer_fault: Option<String>,
 }
 
 const MON_SCRIPT: &str = r#"
@@ -344,13 +346,19 @@ fn stamp() -> String {
 /// One poll of the printer: queue state, active jobs, consumables and the
 /// latest messages the print service wrote to its own log.
 pub fn monitor(queue_hint: &str) -> Monitor {
+    let fault = crate::capt::current_fault();
     let hint = queue_hint.replace('\'', "''");
     let script = MON_SCRIPT.replace("__HINT__", &hint);
     match crate::sys::run_ps(&script, std::time::Duration::from_secs(25)) {
-        Ok(text) => parse_monitor(&text),
+        Ok(text) => {
+            let mut m = parse_monitor(&text);
+            m.printer_fault = fault;
+            m
+        }
         Err(e) => Monitor {
             error: Some(e),
             at: Some(stamp()),
+            printer_fault: fault,
             ..Default::default()
         },
     }

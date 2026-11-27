@@ -184,6 +184,7 @@ struct App {
 
     /// The journal window: open or not, which entry is chosen, and the page
     /// drawn on the right.
+    printer_fault: Option<String>,
     journal_sel: Option<usize>,
     journal_image: Option<egui::TextureHandle>,
     journal_page: usize,
@@ -441,7 +442,8 @@ impl App {
                 Some(Instant::now())
             },
             intro_at: None,
-                journal_sel: None,
+                printer_fault: None,
+            journal_sel: None,
             journal_image: None,
             journal_page: 0,
             journal_pages: 0,
@@ -986,6 +988,15 @@ impl App {
     }
 
     fn apply_monitor(&mut self, m: diag::Monitor) {
+        // A jam or an open cover is the printer's own message: show it at once
+        // and say it once, instead of letting the person find it in the tray.
+        let fault = m.printer_fault.clone();
+        if fault != self.printer_fault {
+            if let Some(text) = &fault {
+                self.note(Level::Bad, format!("Принтер: {text}."));
+            }
+            self.printer_fault = fault;
+        }
         if let Some(q) = &m.queue {
             self.note(
                 Level::Info,
@@ -3057,6 +3068,13 @@ impl App {
                                     .color(if self.port_moved().is_some() { AMBER } else { DIM }),
                             );
                         }
+                    }
+                    // The printer's own complaint, always visible: a jam that
+                    // only shows up as an error after a wasted sheet is useless.
+                    if let Some(fault) = &self.printer_fault {
+                        ui.add_space(6.0);
+                        ui.set_max_width(560.0);
+                        notice(ui, Level::Bad, &format!("Принтер: {fault}."));
                     }
                 }
             }
