@@ -139,6 +139,7 @@ class PrintActivity : Activity() {
         preview.onTap = { openFullPreview() }
 
         collagePreview = findViewById(R.id.collagePreview)
+    collagePreview.onTap = { openFullPreview() }
         findViewById<TextView>(R.id.collageToggle).setOnClickListener { toggleCollage() }
         findViewById<TextView>(R.id.collageGrid).setOnClickListener { setCollageMode(true) }
         findViewById<TextView>(R.id.collageFree).setOnClickListener { setCollageMode(false) }
@@ -174,7 +175,12 @@ class PrintActivity : Activity() {
             override fun onStartTrackingTouch(bar: SeekBar?) = Unit
             override fun onStopTrackingTouch(bar: SeekBar?) = Unit
         })
-        findViewById<TextView>(R.id.printTest).setOnClickListener { printContrastTest() }
+        findViewById<TextView>(R.id.printTest).setOnClickListener { askContrast() }
+        val settingsCard = findViewById<View>(R.id.settingsCard)
+        findViewById<TextView>(R.id.settingsToggle).setOnClickListener {
+            settingsCard.visibility =
+                if (settingsCard.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
 
         scaleBar = findViewById(R.id.scaleBar)
         scaleBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -766,6 +772,18 @@ class PrintActivity : Activity() {
      * is obvious where the faint strokes survive and where the paper starts to
      * speckle.
      */
+    /** Explains the calibration before a sheet of paper is spent on it. */
+    private fun askContrast() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.contrast_calibration_title)
+            .setMessage(R.string.contrast_calibration_text)
+            .setPositiveButton(R.string.contrast_calibration_send) { _, _ ->
+                printContrastTest()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     private fun printContrastTest() {
         if (Prefs.mode(this) != "direct") {
             toast(getString(R.string.print_test_direct))

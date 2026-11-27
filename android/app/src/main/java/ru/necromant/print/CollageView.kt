@@ -61,7 +61,11 @@ class CollageView @JvmOverloads constructor(
 
     /** Called when a photo is added or removed, so the screen can update its hint. */
     var onChanged: (() -> Unit)? = null
+
+    /** A tap without a drag: the screen uses it to open the full view. */
+    var onTap: (() -> Unit)? = null
     var emptyText: String = ""
+    private var dragDistance = 0f
 
     private val paper = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -250,7 +254,11 @@ class CollageView @JvmOverloads constructor(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         longPress.onTouchEvent(event)
-        if (grid) return true
+        if (grid) {
+            // A grid is not draggable, but it must still answer a tap.
+            if (event.actionMasked == MotionEvent.ACTION_UP) onTap?.invoke()
+            return true
+        }
         val page = pageRect()
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -263,6 +271,7 @@ class CollageView @JvmOverloads constructor(
                 lastX = event.x
                 lastY = event.y
                 pinchSpan = 0f
+                dragDistance = 0f
             }
 
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -275,6 +284,7 @@ class CollageView @JvmOverloads constructor(
 
             MotionEvent.ACTION_MOVE -> {
                 val photo = active ?: return true
+                dragDistance += kotlin.math.abs(event.x - lastX) + kotlin.math.abs(event.y - lastY)
                 photo.moved = true
                 if (event.pointerCount >= 2) {
                     val current = span(event)
@@ -300,8 +310,11 @@ class CollageView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val tapped = event.actionMasked == MotionEvent.ACTION_UP &&
+                    dragDistance < 12f * resources.displayMetrics.density
                 active = null
                 pinchSpan = 0f
+                if (tapped) onTap?.invoke()
             }
         }
         return true

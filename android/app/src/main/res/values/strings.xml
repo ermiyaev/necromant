@@ -43,6 +43,13 @@
     <string name="settings_test_title">Тестовая печать</string>
     <string name="settings_test_hint">Проверка принтера без сканирования: обычный текст или лист с пятью уровнями контраста.</string>
     <string name="settings_test_contrast">Тест контраста</string>
+    <string name="contrast_calibration_title">Калибровка контраста</string>
+    <string name="contrast_calibration_text">Принтер может печатать слишком светло или слишком темно: это зависит от модели, тонера и того, сколько его осталось.\n\nБудет напечатан один лист с десятью клетками. Найдите клетку, где видно больше всего элементов — светлые квадраты, бледный текст, волосяные линии и точки, — и поставьте её процент на ползунке «Контраст».\n\nПечать займёт один лист бумаги.</string>
+    <string name="contrast_calibration_send">Напечатать тест</string>
+    <string name="cancel">Отмена</string>
+    <string name="scan_save_image">Галерея</string>
+    <string name="scan_save_pdf">PDF</string>
+    <string name="print_settings_toggle">Настройки печати</string>
     <string name="print_contrast">Контраст</string>
     <string name="print_test_preparing">Готовлю тестовый лист…</string>
     <string name="print_test">Тест</string>

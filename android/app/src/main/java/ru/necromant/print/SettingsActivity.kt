@@ -38,24 +38,7 @@ class SettingsActivity : Activity() {
             override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
             override fun onStopTrackingTouch(bar: android.widget.SeekBar?) = Unit
         })
-        findViewById<Button>(R.id.testContrast).setOnClickListener {
-            if (Prefs.mode(this) != "direct") {
-                Toast.makeText(this, R.string.print_test_direct, Toast.LENGTH_LONG).show()
-                return@setOnClickListener
-            }
-            val host = Prefs.routerHost(this)
-            if (host.isBlank()) {
-                Toast.makeText(this, R.string.print_test_no_router, Toast.LENGTH_LONG).show()
-                return@setOnClickListener
-            }
-            ContrastTest.start(
-                this,
-                host,
-                R.string.print_test_preparing,
-                R.string.print_test_sent,
-                R.string.print_test_failed,
-            )
-        }
+        findViewById<Button>(R.id.testContrast).setOnClickListener { askContrast() }
 
         val coreInfo = findViewById<TextView>(R.id.coreInfo)
         coreInfo.text = try {
@@ -256,6 +239,33 @@ class SettingsActivity : Activity() {
             )
             recreate()
         }
+    }
+
+    /** The same calibration story as in the print screen. */
+    private fun askContrast() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.contrast_calibration_title)
+            .setMessage(R.string.contrast_calibration_text)
+            .setPositiveButton(R.string.contrast_calibration_send) { _, _ ->
+                if (Prefs.mode(this) != "direct") {
+                    Toast.makeText(this, R.string.print_test_direct, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val host = Prefs.routerHost(this)
+                if (host.isBlank()) {
+                    Toast.makeText(this, R.string.print_test_no_router, Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                ContrastTest.start(
+                    this,
+                    host,
+                    R.string.print_test_preparing,
+                    R.string.print_test_sent,
+                    R.string.print_test_failed,
+                )
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     override fun onDestroy() {
