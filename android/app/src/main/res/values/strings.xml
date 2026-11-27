@@ -50,6 +50,7 @@
     <string name="scan_save_image">Галерея</string>
     <string name="scan_save_pdf">PDF</string>
     <string name="print_settings_toggle">Настройки печати</string>
+    <string name="print_failed_title">Принтер не напечатал</string>
     <string name="print_contrast">Контраст</string>
     <string name="print_test_preparing">Готовлю тестовый лист…</string>
     <string name="print_test">Тест</string>

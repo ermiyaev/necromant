@@ -1391,10 +1391,24 @@ class PrintActivity : Activity() {
             Prefs.setLastResult(this, answer)
             runOnUiThread {
                 result.text = answer
-                toast(answer)
+                if (failure != null) showFailure(answer) else toast(answer)
                 findViewById<Button>(R.id.printNow).isEnabled = true
             }
         }.start()
+    }
+
+    /**
+     * A jam or an open cover is the printer's own message, and it has to be
+     * impossible to miss: a toast slides away and the person is left thinking
+     * the page went out.
+     */
+    private fun showFailure(text: String) {
+        if (isFinishing || isDestroyed) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.print_failed_title)
+            .setMessage(text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     /** A page straight to the printer in the router's USB port, no computer. */
