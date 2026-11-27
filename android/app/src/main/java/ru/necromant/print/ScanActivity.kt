@@ -18,6 +18,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.media.ExifInterface
 import android.media.ImageReader
+import android.media.SoundPool
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -75,6 +76,10 @@ class ScanActivity : Activity() {
     private var requestedId: String? = null
     private var taking = false
     private var detectToken = 0
+    /** Degrees to turn the captured JPEG; set at the moment of the shot. */
+    private var captureTurn = 0
+    private var shutterPool: SoundPool? = null
+    private var shutterId = 0
     private var background: HandlerThread? = null
     private var handler: Handler? = null
 
@@ -96,6 +101,10 @@ class ScanActivity : Activity() {
         background = HandlerThread("scan-camera").also { it.start() }
         handler = Handler(background!!.looper)
         manager = getSystemService(CameraManager::class.java)
+        // A soft two-note chime after a page is saved: the screen may be busy
+        // with the next aim, and the shutter click is the only confirmation.
+        shutterPool = SoundPool.Builder().setMaxStreams(2).build()
+        shutterId = shutterPool?.load(this, R.raw.shutter, 1) ?: 0
 
         findViewById<TextView>(R.id.scanBack).setOnClickListener { finish() }
         findViewById<TextView>(R.id.scanGallery).setOnClickListener { pickFromGallery() }
@@ -165,6 +174,8 @@ class ScanActivity : Activity() {
     }
 
     override fun onDestroy() {
+        shutterPool?.release()
+        shutterPool = null
         background?.quitSafely()
         super.onDestroy()
     }
@@ -328,12 +339,16 @@ class ScanActivity : Activity() {
         val session = session ?: return
         if (taking) return
         taking = true
+        captureTurn = jpegOrientation()
         try {
             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader?.surface ?: return)
                 applyFlash(this)
                 focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
-                set(CaptureRequest.JPEG_ORIENTATION, jpegOrientation())
+                // Turn the bitmap ourselves: some phones both rotate the JPEG
+                // and write the same angle into EXIF, which turned the page a
+                // second time. Zero here, one exact turn in onJpeg.
+                set(CaptureRequest.JPEG_ORIENTATION, 0)
             }
             session.capture(request.build(), null, handler)
         } catch (e: Exception) {
@@ -354,11 +369,14 @@ class ScanActivity : Activity() {
             buffer.get(bytes)
             val raw = File(cacheDir, "scan-raw-${System.currentTimeMillis()}.jpg")
             raw.writeBytes(bytes)
-            val page = normalizeFile(raw)
+            val page = normalizeFile(raw, captureTurn)
             raw.delete()
             runOnUiThread {
                 taking = false
-                if (page != null) addPage(page)
+                if (page != null) {
+                    addPage(page)
+                    shutterPool?.play(shutterId, 0.8f, 0.8f, 1, 0, 1f)
+                }
             }
         } catch (e: Exception) {
             runOnUiThread { taking = false }
@@ -777,13 +795,13 @@ class ScanActivity : Activity() {
         null
     }
 
-    private fun normalizeFile(file: File): File? = try {
+    private fun normalizeFile(file: File, turn: Int? = null): File? = try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         val sample = sampleFor(bounds.outWidth, bounds.outHeight, 2000)
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
-        val rotation = exifRotation(file)
+        val rotation = turn ?: exifRotation(file)
         saveNormalized(bitmap, rotation)
     } catch (e: Exception) {
         null

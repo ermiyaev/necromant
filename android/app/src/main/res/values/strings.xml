@@ -9,6 +9,14 @@
 
     <string name="status_ready">Готов к печати</string>
     <string name="status_hint_ready">Служба включена — печатайте из любого приложения</string>
+    <string name="status_checking">Проверяю принтер…</string>
+    <string name="status_hint_checking">Пара секунд — смотрю, отвечает ли он.</string>
+    <string name="status_waiting">В ожидании принтера</string>
+    <string name="status_hint_waiting">Принтер не отвечает. Нажмите, чтобы проверить связь.</string>
+    <string name="status_no_address">Принтер не настроен</string>
+    <string name="status_hint_no_address">Укажите компьютер или роутер. Нажмите, чтобы настроить.</string>
+    <string name="status_service_off">Служба печати выключена</string>
+    <string name="status_hint_service_off">Включите её, чтобы печатать из других приложений.</string>
     <string name="share_hint">Поделиться</string>
     <string name="service_not_enabled">Служба печати не включена</string>
     <string name="service_not_enabled_hint">Без неё «Некромант» не появится в диалоге печати. Включите один раз.</string>

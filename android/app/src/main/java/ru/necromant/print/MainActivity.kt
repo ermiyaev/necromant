@@ -8,9 +8,12 @@ import android.graphics.drawable.AnimatedImageDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.print.PrintManager
 import android.provider.Settings
+import android.util.TypedValue
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.RadioGroup
@@ -28,6 +31,15 @@ class MainActivity : Activity() {
     /** Ten quick pokes on the printer light the skull; a slow one does not. */
     private var heroTaps = 0
     private var heroTapAt = 0L
+    private val readyHandler = Handler(Looper.getMainLooper())
+    private var readyToken = 0
+    private var lastStatus = -1
+    private val readyPoll = object : Runnable {
+        override fun run() {
+            checkReadiness()
+            readyHandler.postDelayed(this, 15_000)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -40,6 +52,11 @@ class MainActivity : Activity() {
 
         val serviceBanner = findViewById<android.view.View>(R.id.serviceBanner)
         serviceBanner.visibility = if (printServiceEnabled()) android.view.View.GONE else android.view.View.VISIBLE
+
+        findViewById<android.view.View>(R.id.statusCard).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        applyStatus(4)
 
         findViewById<Button>(R.id.enableService).setOnClickListener {
             startActivity(Intent(Settings.ACTION_PRINT_SETTINGS))
@@ -212,7 +229,95 @@ class MainActivity : Activity() {
         super.onResume()
         val banner = findViewById<android.view.View>(R.id.serviceBanner)
         banner.visibility = if (printServiceEnabled()) android.view.View.GONE else android.view.View.VISIBLE
+        readyHandler.removeCallbacks(readyPoll)
+        readyPoll.run()
         showLast()
+    }
+
+    override fun onPause() {
+        readyHandler.removeCallbacks(readyPoll)
+        super.onPause()
+    }
+
+    /**
+     * A database of installed services is not proof that a printer is there.
+     * Ask the configured computer or router, and only then call it ready.
+     */
+    private fun checkReadiness() {
+        if (!printServiceEnabled()) {
+            lastStatus = 3
+            applyStatus(3)
+            return
+        }
+        // A slow probe must not flash «Проверяю» every fifteen seconds; it is
+        // shown only until the first answer.
+        if (lastStatus < 0) applyStatus(4)
+        val token = ++readyToken
+        val direct = Prefs.mode(this) == "direct"
+        val host = if (direct) Prefs.routerHost(this) else Prefs.host(this)
+        val port = Prefs.port(this)
+        Thread {
+            val state = when {
+                host.isBlank() -> 2
+                direct -> if (RouterCheck.run(host) == RouterCheck.Result.READY) 0 else 1
+                else -> if (Ipp.identity(host, port)) 0 else 1
+            }
+            runOnUiThread {
+                if (token == readyToken && !isFinishing) {
+                    lastStatus = state
+                    applyStatus(state)
+                }
+            }
+        }.start()
+    }
+
+    /** 0 ready, 1 waiting, 2 no address, 3 service off, 4 checking. */
+    private fun applyStatus(state: Int) {
+        if (isFinishing) return
+        val text = findViewById<TextView>(R.id.statusText)
+        val hint = findViewById<TextView>(R.id.statusHint)
+        val icon = findViewById<ImageView>(R.id.statusIcon)
+        val accent = attrColor(R.attr.accent)
+        val muted = attrColor(R.attr.muted)
+        text.setTextColor(if (state == 0) accent else muted)
+        when (state) {
+            0 -> {
+                text.setText(R.string.status_ready)
+                hint.setText(R.string.status_hint_ready)
+                icon.setImageResource(R.drawable.ic_check)
+                icon.setColorFilter(accent)
+            }
+            1 -> {
+                text.setText(R.string.status_waiting)
+                hint.setText(R.string.status_hint_waiting)
+                icon.setImageResource(R.drawable.ic_printer)
+                icon.setColorFilter(muted)
+            }
+            2 -> {
+                text.setText(R.string.status_no_address)
+                hint.setText(R.string.status_hint_no_address)
+                icon.setImageResource(R.drawable.ic_settings)
+                icon.setColorFilter(muted)
+            }
+            3 -> {
+                text.setText(R.string.status_service_off)
+                hint.setText(R.string.status_hint_service_off)
+                icon.setImageResource(R.drawable.ic_settings)
+                icon.setColorFilter(muted)
+            }
+            else -> {
+                text.setText(R.string.status_checking)
+                hint.setText(R.string.status_hint_checking)
+                icon.setImageResource(R.drawable.ic_printer)
+                icon.setColorFilter(muted)
+            }
+        }
+    }
+
+    private fun attrColor(id: Int): Int {
+        val value = TypedValue()
+        theme.resolveAttribute(id, value, true)
+        return value.data
     }
 
     /** The «last print» card stays out of the way until something was printed. */

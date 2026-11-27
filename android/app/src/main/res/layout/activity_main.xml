@@ -70,14 +70,19 @@
             android:textSize="12.5sp" />
 
         <LinearLayout
+            android:id="@+id/statusCard"
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?android:attr/selectableItemBackground"
             android:orientation="horizontal"
             android:gravity="center_vertical">
 
             <ImageView
+                android:id="@+id/statusIcon"
                 android:layout_width="46dp"
                 android:layout_height="46dp"
                 android:background="@drawable/icon_badge"
@@ -283,6 +288,7 @@
             <ImageView
                 android:layout_width="46dp"
                 android:layout_height="46dp"
+                android:layout_marginStart="14dp"
                 android:background="@drawable/icon_badge"
                 android:contentDescription="@string/scan_title"
                 android:padding="12dp"
