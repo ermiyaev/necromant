@@ -8,15 +8,16 @@ import android.widget.Toast
 import java.io.ByteArrayOutputStream
 
 /**
- * The contrast test sheet: five wide bands, the same content at five print
- * contrasts, drawn for the purpose instead of shrinking someone's scan. Each
- * band has a pangram, pale pencil, hairlines, a gradient, a pixel grid and
- * isolated dots, so it is obvious where faint strokes survive and where the
- * paper starts to speckle.
+ * The universal contrast sheet: ten identical cells in two columns, different
+ * only in gamma (60-400 %). A person prints it once, finds the cell where every
+ * element survives — pale patches, faint text, hairlines, single dots — while
+ * the field stays clean, and puts that percentage on the contrast slider. No
+ * helper is needed, and it works on any printer, not just this one.
  */
 object ContrastTest {
 
-    val LEVELS = intArrayOf(150, 225, 300, 375)
+    val LEVELS = intArrayOf(60, 90, 120, 160, 200, 240, 280, 320, 360, 400)
+    private val WEDGE = intArrayOf(185, 200, 215, 225, 235, 245)
 
     /** Blocking: call from a worker thread. Returns "" when the job went out. */
     fun print(context: Context, host: String): String {
@@ -24,75 +25,44 @@ object ContrastTest {
         val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
         val canvas = page.canvas
         canvas.drawColor(Color.WHITE)
-        val band = 842f / LEVELS.size
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        paint.color = Color.BLACK
+        paint.textSize = 14f
+        paint.style = Paint.Style.FILL
+        canvas.drawText("Тест контраста · Necromant", 20f, 26f, paint)
+        paint.textSize = 8.2f
+        canvas.drawText(
+            "Клетки одинаковые, отличается только гамма. Найдите ту, где видны все элементы:",
+            20f,
+            38f,
+            paint,
+        )
+        canvas.drawText(
+            "светлые квадраты, бледный текст, волосяные линии и одиночные точки, а поле остаётся чистым.",
+            20f,
+            48f,
+            paint,
+        )
+        canvas.drawText(
+            "Поставьте этот процент на ползунке «Контраст». Если таких клеток две — берите меньшую.",
+            20f,
+            58f,
+            paint,
+        )
+
+        val top = 842f - 68f
+        val bottom = 24f
+        val cellW = (595f - 40f - 10f) / 2f
+        val cellH = (top - bottom - 6f * 4f) / 5f
         LEVELS.forEachIndexed { i, level ->
-            val top = i * band
-            fun grey(base: Int): Int {
-                val g = CaptPrint.gammaByte(base, level)
-                return Color.rgb(g, g, g)
-            }
-
-            paint.style = Paint.Style.FILL
-            paint.color = Color.BLACK
-            paint.textSize = 15f
-            canvas.drawText("Контраст $level%", 22f, top + 20f, paint)
-
-            // The classic Russian pangram: every letter, ordinary text.
-            paint.color = grey(120)
-            paint.textSize = 13f
-            canvas.drawText("Съешь ещё этих мягких французских булок, да выпей чаю.", 22f, top + 40f, paint)
-            paint.textSize = 10f
-            canvas.drawText("В чащах юга жил бы цитрус? Да, но фальшивый экземпляр!", 22f, top + 55f, paint)
-
-            // Pale pencil, the first thing to vanish on a laser printer.
-            paint.color = grey(205)
-            paint.textSize = 12f
-            canvas.drawText("бледная ручка: Широкая электрификация южных губерний", 22f, top + 72f, paint)
-
-            // Hairlines of four thicknesses.
-            paint.style = Paint.Style.STROKE
-            paint.color = grey(185)
-            for ((k, width) in floatArrayOf(0.3f, 0.6f, 1.1f, 2f).withIndex()) {
-                paint.strokeWidth = width
-                canvas.drawLine(22f, top + 86f + k * 7f, 570f, top + 86f + k * 7f, paint)
-            }
-
-            // A short gradient: shows banding.
-            paint.style = Paint.Style.FILL
-            var x = 22f
-            while (x < 400f) {
-                val v = (150 + (x - 22f) / 378f * 100f).toInt()
-                paint.color = grey(v)
-                canvas.drawRect(x, top + 118f, x + 10f, top + 132f, paint)
-                x += 10f
-            }
-
-            // A pixel grid: single dots and thin lines must survive too.
-            paint.color = grey(170)
-            for (row in 0 until 4) {
-                for (col in 0 until 20) {
-                    val px = 22f + col * 9f
-                    val py = top + 140f + row * 9f
-                    canvas.drawRect(px, py, px + 1.5f, py + 1.5f, paint)
-                }
-            }
-            // Isolated dots of 2, 3 and 4 dots at 600 dpi, far apart.
-            paint.color = grey(160)
-            for ((k, size) in floatArrayOf(0.5f, 0.8f, 1.2f, 1.8f).withIndex()) {
-                val px = 230f + k * 26f
-                canvas.drawRect(px, top + 142f, px + size, top + 142f + size, paint)
-            }
-            paint.textSize = 9f
-            paint.color = grey(200)
-            canvas.drawText("сетка 1.5 pt · точки 0.5–1.8 pt", 230f, top + 172f, paint)
-
-            if (i < LEVELS.size - 1) {
-                paint.color = Color.rgb(200, 200, 200)
-                paint.strokeWidth = 0.5f
-                canvas.drawLine(18f, top + band - 4f, 577f, top + band - 4f, paint)
-            }
+            val col = i / 5
+            val row = i % 5
+            val x = 20f + col * (cellW + 10f)
+            val y = top - (row + 1) * cellH - row * 6f
+            cell(canvas, paint, x, y, cellW, cellH, i + 1, level)
         }
+
         document.finishPage(page)
         val out = ByteArrayOutputStream()
         document.writeTo(out)
@@ -105,6 +75,93 @@ object ContrastTest {
             "text",
             100,
         ) { _, _ -> }
+    }
+
+    private fun shade(base: Int, percent: Int, paint: Paint) {
+        val v = (base / 255.0).coerceIn(0.0, 1.0)
+        val g = (255.0 * Math.pow(v, percent / 100.0)).toInt().coerceIn(0, 255)
+        paint.color = Color.rgb(g, g, g)
+    }
+
+    private fun cell(
+        canvas: android.graphics.Canvas,
+        paint: Paint,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        n: Int,
+        level: Int,
+    ) {
+        paint.style = Paint.Style.FILL
+        paint.color = Color.BLACK
+        paint.textSize = 11f
+        canvas.drawText("$n.  $level %", x, y + h - 14f, paint)
+
+        // Tone ladder: how pale a patch still reaches the paper.
+        paint.textSize = 5.5f
+        WEDGE.forEachIndexed { i, base ->
+            val px = x + i * 40f
+            shade(base, level, paint)
+            canvas.drawRect(px, y + h - 40f, px + 36f, y + h - 24f, paint)
+            paint.style = Paint.Style.STROKE
+            paint.color = Color.rgb(217, 217, 217)
+            paint.strokeWidth = 0.2f
+            canvas.drawRect(px, y + h - 40f, px + 36f, y + h - 24f, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(64, 64, 64)
+            canvas.drawText(base.toString(), px + 12f, y + h - 17f, paint)
+        }
+
+        // Pale text at two levels.
+        paint.textSize = 8f
+        shade(215, level, paint)
+        canvas.drawText("Съешь ещё этих мягких булок", x, y + h - 52f, paint)
+        shade(228, level, paint)
+        canvas.drawText("бледная ручка: цитрус? экземпляр!", x, y + h - 62f, paint)
+
+        // Hairlines.
+        paint.style = Paint.Style.STROKE
+        for ((k, width) in floatArrayOf(0.25f, 0.5f, 0.9f).withIndex()) {
+            shade(210, level, paint)
+            paint.strokeWidth = width
+            val yy = y + h - 72f - k * 5f
+            canvas.drawLine(x, yy, x + w - 8f, yy, paint)
+        }
+
+        // Pixel row and three isolated dots.
+        paint.style = Paint.Style.FILL
+        shade(220, level, paint)
+        for (i in 0 until 24) {
+            canvas.drawRect(x + i * 7f, y + h - 90f, x + i * 7f + 1f, y + h - 89f, paint)
+        }
+        for ((k, size) in floatArrayOf(0.5f, 0.9f, 1.5f).withIndex()) {
+            canvas.drawCircle(x + 190f + k * 16f, y + h - 90f, size / 2f, paint)
+        }
+
+        // Gradient and a near-white patch: the first speckle in the paper.
+        val gw = w - 16f
+        for (i in 0 until 50) {
+            shade((165 + i / 50f * 80).toInt(), level, paint)
+            canvas.drawRect(
+                x + i * gw / 50f,
+                y + h - 118f,
+                x + i * gw / 50f + gw / 50f + 0.4f,
+                y + h - 106f,
+                paint,
+            )
+        }
+        shade(238, level, paint)
+        canvas.drawRect(x, y + h - 132f, x + 60f, y + h - 122f, paint)
+        paint.color = Color.rgb(64, 64, 64)
+        paint.textSize = 5.5f
+        canvas.drawText("почти белое", x + 66f, y + h - 123f, paint)
+
+        paint.style = Paint.Style.STROKE
+        paint.color = Color.rgb(204, 204, 204)
+        paint.strokeWidth = 0.3f
+        canvas.drawRect(x - 4f, y - 2f, x + w - 4f, y + h - 6f, paint)
+        paint.style = Paint.Style.FILL
     }
 
     /** Runs the sheet in the background and reports through a toast. */
