@@ -464,20 +464,20 @@ class ScanActivity : Activity() {
         size: Size,
         relative: Int,
     ) {
-        // The buffer is 4:3 landscape; when the page is shown in portrait the
-        // rectangle it occupies is the same buffer turned a quarter. Using the
-        // unswapped size here stretched the picture vertically.
-        val quarter = relative == 90 || relative == 270
-        val bufW = if (quarter) size.height.toFloat() else size.width.toFloat()
-        val bufH = if (quarter) size.width.toFloat() else size.height.toFloat()
+        // Camera2 preview recipe: map the window onto the buffer, then scale
+        // uniformly and turn. FILL here means "cover", so the picture reaches
+        // every edge of the 3:4 window instead of leaving black bands.
         val cx = viewWidth / 2f
         val cy = viewHeight / 2f
         val matrix = Matrix()
         val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
-        val bufferRect = RectF(0f, 0f, bufW, bufH)
+        val bufferRect = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
         bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
         matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-        val scale = max(viewWidth.toFloat() / bufW, viewHeight.toFloat() / bufH)
+        val scale = max(
+            viewHeight.toFloat() / size.height,
+            viewWidth.toFloat() / size.width,
+        )
         matrix.postScale(scale, scale, cx, cy)
         matrix.postRotate(relative.toFloat(), cx, cy)
         preview.setTransform(matrix)
