@@ -51,21 +51,15 @@ object LanScan {
         return null
     }
 
+    /**
+     * Only a TCP connection is made: not a byte is written. Sending the CAPT
+     * status request to every address woke other printers in the network (a
+     * Samsung in the same flat) and made them print a page of junk.
+     */
     private fun speaksCapt(host: String): Boolean = try {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(host, 9100), 260)
-            socket.soTimeout = 800
-            val out = socket.getOutputStream()
-            out.write(byteArrayOf(0xA0.toByte(), 0xA0.toByte(), 4, 0))
-            out.flush()
-            val head = ByteArray(2)
-            var got = 0
-            while (got < 2) {
-                val n = socket.getInputStream().read(head, got, 2 - got)
-                if (n <= 0) break
-                got += n
-            }
-            got == 2 && head[0] == 0xA0.toByte() && head[1] == 0xA0.toByte()
+            true
         }
     } catch (e: Exception) {
         false

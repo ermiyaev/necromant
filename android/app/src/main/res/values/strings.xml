@@ -35,6 +35,14 @@
     <string name="print_saving">Сохраняю…</string>
     <string name="print_saved">Сохранено</string>
     <string name="print_save_failed">Не удалось сохранить</string>
+    <string name="print_saved_image_path">Сохранено: Pictures/Necromant</string>
+    <string name="print_saved_pdf_path">Сохранено: Download/Necromant</string>
+    <string name="collage_saved_path">Коллаж сохранён: Pictures/Necromant</string>
+    <string name="collage_saved_pdf_path">PDF сохранён: Download/Necromant</string>
+    <string name="print_test_failed">Не удалось отправить тест</string>
+    <string name="settings_test_title">Тестовая печать</string>
+    <string name="settings_test_hint">Проверка принтера без сканирования: обычный текст или лист с пятью уровнями контраста.</string>
+    <string name="settings_test_contrast">Тест контраста</string>
     <string name="print_contrast">Контраст</string>
     <string name="print_test_preparing">Готовлю тестовый лист…</string>
     <string name="print_test">Тест</string>

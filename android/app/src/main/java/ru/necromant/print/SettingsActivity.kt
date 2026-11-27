@@ -22,6 +22,41 @@ class SettingsActivity : Activity() {
 
         findViewById<Button>(R.id.back).setOnClickListener { finish() }
 
+        // Contrast and its test sheet live here too: a person who wants to
+        // check the printer should not have to walk through the scanner.
+        val contrastBar = findViewById<android.widget.SeekBar>(R.id.settingsContrast)
+        val contrastValue = findViewById<TextView>(R.id.settingsContrastValue)
+        contrastBar.progress = Prefs.contrast(this) - 40
+        contrastValue.text = "${Prefs.contrast(this)}%"
+        contrastBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                val value = 40 + progress
+                contrastValue.text = "$value%"
+                if (fromUser) Prefs.setContrast(this@SettingsActivity, value)
+            }
+
+            override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
+            override fun onStopTrackingTouch(bar: android.widget.SeekBar?) = Unit
+        })
+        findViewById<Button>(R.id.testContrast).setOnClickListener {
+            if (Prefs.mode(this) != "direct") {
+                Toast.makeText(this, R.string.print_test_direct, Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            val host = Prefs.routerHost(this)
+            if (host.isBlank()) {
+                Toast.makeText(this, R.string.print_test_no_router, Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            ContrastTest.start(
+                this,
+                host,
+                R.string.print_test_preparing,
+                R.string.print_test_sent,
+                R.string.print_test_failed,
+            )
+        }
+
         val coreInfo = findViewById<TextView>(R.id.coreInfo)
         coreInfo.text = try {
             val rows = Core.nativeModels()

@@ -424,9 +424,10 @@ const RAW_PORTS: [u16; 1] = [9100];
 static SCAN: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static SCAN_RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// Look for print servers on the local network: every address of this /24 is
-/// asked whether the RAW port is open. The router that shares the printer is
-/// usually the first answer.
+/// Look for print servers on the local network. Only a TCP connection is made:
+/// not a single byte is written. Writing the CAPT status request to every
+/// address made other printers in the network (a Samsung in the same flat)
+/// wake up and print a page of junk.
 pub fn start_scan() {
     if SCAN_RUNNING.swap(true, Ordering::Relaxed) {
         return;
@@ -464,12 +465,10 @@ pub fn start_scan() {
                             ) else {
                                 continue;
                             };
-                            // Only a printer that answers CAPT belongs in the
-                            // list: an ordinary network printer on 9100 (the
-                            // Samsung in the same flat) must never be offered.
-                            if !capt_answers(stream) {
-                                continue;
-                            }
+                            // The socket is dropped without a single byte:
+                            // opening a port must stay silent for every other
+                            // printer in the network.
+                            drop(stream);
                             if let Ok(mut list) = found.lock() {
                                 if !list.contains(&host) {
                                     list.push(host.clone());
@@ -505,8 +504,17 @@ pub fn scan_results() -> Option<Vec<String>> {
 
 /// Ask the printer behind a print server for its status. Only a CAPT printer
 /// answers `A0 A0`; a plain PCL/PostScript printer stays silent or closes.
-fn capt_answers(mut stream: std::net::TcpStream) -> bool {
+/// Ask a print server whether it speaks CAPT. Called only for an address the
+/// person picked, never during the network scan.
+pub fn capt_answers(host: &str, port: u16) -> bool {
     use std::io::{Read, Write};
+    let Ok(addr) = format!("{host}:{port}").parse() else {
+        return false;
+    };
+    let Ok(mut stream) = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(600))
+    else {
+        return false;
+    };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(900)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(900)));
     if stream.write_all(&[0xA0, 0xA0, 0x04, 0x00]).is_err() {

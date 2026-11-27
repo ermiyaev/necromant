@@ -3796,32 +3796,37 @@ impl App {
                             RichText::new(lang::tr("ничего не нашлось")).size(11.0).color(AMBER),
                         );
                     }
-                    // One printer on the LAN is the whole answer: take it and
-                    // turn network mode on, no addresses to type and no way to
-                    // leave USB mode silently in place.
-                    if !self.scan_applied && list.len() == 1 {
-                        self.scan_applied = true;
-                        let host = list[0].clone();
-                        self.net_printer_host = host.clone();
-                        self.net_printer_port = "9100".into();
-                        sys::write_setting("net_printer_host", &host);
-                        sys::write_setting("net_printer_port", "9100");
-                        sys::write_setting("transport", "net");
-                        self.note(
-                            Level::Info,
-                            format!("Найден принтер на {host}:9100 — включена печать по сети"),
-                        );
-                    }
+                    // Nothing is picked automatically: an address is only a
+                    // port that answered, and a foreign printer may well be
+                    // the one that answered. The person chooses; the CAPT
+                    // handshake runs on that single address and says whether
+                    // this is a print server this app can drive.
                     self.scan_applied = true;
                     ui.horizontal_wrapped(|ui| {
                         for host in list {
                             if ui.button(format!("{host}:9100")).clicked() {
-                                self.net_printer_host = host.clone();
+                                let address = host.clone();
+                                let port: u16 = self.net_printer_port.parse().unwrap_or(9100);
+                                let speaks = net::capt_answers(&address, port);
+                                self.net_printer_host = address.clone();
                                 self.net_printer_port = "9100".into();
-                                sys::write_setting("net_printer_host", &host);
+                                sys::write_setting("net_printer_host", &address);
                                 sys::write_setting("net_printer_port", "9100");
                                 sys::write_setting("transport", "net");
-                                self.note(Level::Info, lang::tr("Адрес принт-сервера выбран"));
+                                if speaks {
+                                    self.note(
+                                        Level::Info,
+                                        format!("{address}:9100 отвечает как принт-сервер — выбран"),
+                                    );
+                                } else {
+                                    self.note(
+                                        Level::Warn,
+                                        format!(
+                                            "{address}:9100 не ответил как принт-сервер. \
+                                             Возможно, это другой принтер. Адрес сохранён, но проверьте печать."
+                                        ),
+                                    );
+                                }
                             }
                         }
                     });
