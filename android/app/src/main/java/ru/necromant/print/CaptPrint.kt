@@ -33,6 +33,7 @@ object CaptPrint {
         host: String,
         pages: List<IntRange>?,
         quality: String,
+        contrast: Int = 100,
         onPage: (Int, Int) -> Unit,
     ): String {
         if (pdf.isEmpty()) return "документ пуст"
@@ -57,7 +58,7 @@ object CaptPrint {
                         onPage(step + 1, chosen.size)
                         val page = renderer.openPage(index)
                         try {
-                            renderWindow(page, gray)
+                            renderWindow(page, gray, contrast)
                         } finally {
                             page.close()
                         }
@@ -89,7 +90,7 @@ object CaptPrint {
     }
 
     /** Grey pixels of the whole printable window, row after row. */
-    private fun renderWindow(page: PdfRenderer.Page, out: ByteArray) {
+    private fun renderWindow(page: PdfRenderer.Page, out: ByteArray, contrast: Int = 100) {
         val landscape = page.width > page.height
         val pageW = (if (landscape) page.height else page.width).toFloat()
         val pageH = (if (landscape) page.width else page.height).toFloat()
@@ -127,9 +128,17 @@ object CaptPrint {
                 for (row in 0 until rows) {
                     for (x in 0 until W) {
                         val c = pixels[p++]
-                        val grey = (((c shr 16) and 0xff) * 77 +
+                        var grey = (((c shr 16) and 0xff) * 77 +
                             ((c shr 8) and 0xff) * 151 +
                             (c and 0xff) * 28) shr 8
+                        // The printer is strictly black or white, so a pale
+                        // pencil line can fall under its threshold and vanish.
+                        // The same contrast the preview shows is applied here,
+                        // around mid grey, before the dither sees the page.
+                        if (contrast != 100) {
+                            val k = contrast / 100f
+                            grey = ((grey - 128) * k + 128).toInt().coerceIn(0, 255)
+                        }
                         out[at++] = grey.toByte()
                     }
                 }

@@ -54,4 +54,10 @@ object Prefs {
     fun setCameraTurn(c: Context, id: String, turn: Int) {
         p(c).edit().putInt("turn_$id", turn).apply()
     }
+
+    /** 100 — as scanned; below lightens, above darkens the ink for printing. */
+    fun contrast(c: Context): Int = p(c).getInt("contrast", 100)
+    fun setContrast(c: Context, value: Int) {
+        p(c).edit().putInt("contrast", value.coerceIn(40, 200)).apply()
+    }
 }

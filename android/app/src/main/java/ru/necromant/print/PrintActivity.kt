@@ -154,6 +154,32 @@ class PrintActivity : Activity() {
         }
         findViewById<TextView>(R.id.pageOrient).setOnClickListener { turnPage() }
 
+        // Contrast for printing: the scan itself stays untouched, only the
+        // page that goes to the printer is darkened or lightened. Remembered
+        // for every next print.
+        val contrastBar = findViewById<SeekBar>(R.id.contrastBar)
+        val contrastValue = findViewById<TextView>(R.id.contrastValue)
+        contrastBar.progress = Prefs.contrast(this) - 40
+        contrastValue.text = "${Prefs.contrast(this)}%"
+        contrastBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                val value = 40 + progress
+                contrastValue.text = "$value%"
+                if (!fromUser) return
+                Prefs.setContrast(this@PrintActivity, value)
+                sheets.forEach {
+                    it.contrast = value
+                    it.touch()
+                }
+                preview.invalidate()
+                fullView?.invalidate()
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+        })
+        findViewById<TextView>(R.id.printTest).setOnClickListener { printContrastTest() }
+
         scaleBar = findViewById(R.id.scaleBar)
         scaleBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
@@ -263,6 +289,7 @@ class PrintActivity : Activity() {
     /** Show one file of the queue: its own sheet, its own picture and count. */
     private fun showItem(index: Int) {
         current = index.coerceIn(0, items.lastIndex)
+        sheets.forEach { it.contrast = Prefs.contrast(this) }
         val item = items[current]
         isPdf = item.isPdf
         page = pageOf[current]
@@ -685,6 +712,73 @@ class PrintActivity : Activity() {
             }
             runOnUiThread {
                 toast(getString(if (ok) R.string.print_saved else R.string.print_save_failed))
+            }
+        }.start()
+    }
+
+    /**
+     * A test print: the first page five times, each at another contrast, with
+     * the level written above it. Print it once, pick the strip where the
+     * handwriting is readable and the paper is not speckled, and set that
+     * number with the slider.
+     */
+    private fun printContrastTest() {
+        val base = sections().firstOrNull()
+        val picture = base?.bitmap
+        if (picture == null) {
+            toast(getString(R.string.print_preparing))
+            return
+        }
+        if (Prefs.mode(this) != "direct") {
+            toast(getString(R.string.print_test_direct))
+            return
+        }
+        val host = Prefs.routerHost(this)
+        if (host.isBlank()) {
+            toast(getString(R.string.print_test_no_router))
+            return
+        }
+        val levels = intArrayOf(70, 85, 100, 120, 140)
+        toast(getString(R.string.print_saving))
+        Thread {
+            val document = PdfDocument()
+            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+            page.canvas.drawColor(Color.WHITE)
+            val strip = 842f / levels.size
+            val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                textSize = 15f
+            }
+            levels.forEachIndexed { i, level ->
+                val state = SheetState().apply {
+                    bitmap = picture
+                    landscape = false
+                    contrast = level
+                }
+                val rect = RectF(16f, i * strip + 22f, 579f, (i + 1) * strip - 6f)
+                SheetRenderer.draw(page.canvas, rect, state)
+                page.canvas.drawText("Контраст $level", 18f, i * strip + 16f, label)
+            }
+            document.finishPage(page)
+            val out = ByteArrayOutputStream()
+            document.writeTo(out)
+            document.close()
+            val answer = CaptPrint.printPdf(
+                this,
+                out.toByteArray(),
+                host,
+                listOf(0..0),
+                "text",
+                100,
+            ) { _, _ -> }
+            runOnUiThread {
+                toast(
+                    if (answer.isEmpty()) {
+                        getString(R.string.print_test_sent)
+                    } else {
+                        answer
+                    },
+                )
             }
         }.start()
     }
@@ -1281,6 +1375,7 @@ class PrintActivity : Activity() {
 
     /** A page straight to the printer in the router's USB port, no computer. */
     private fun sendDirect() {
+        val cv = Prefs.contrast(this)
         val host = Prefs.routerHost(this)
         if (host.isBlank()) {
             val text = "Сначала укажите адрес роутера с принтером в настройках."
@@ -1327,7 +1422,7 @@ class PrintActivity : Activity() {
                             failure = "Ничего не отправлено"
                         } else {
                             val pdf = composeCollage(collage)
-                            val answer = CaptPrint.printPdf(this, pdf, host, emptyList(), quality) { n, total ->
+                            val answer = CaptPrint.printPdf(this, pdf, host, emptyList(), quality, cv) { n, total ->
                                 runOnUiThread { result.text = "Печатаю коллаж: страница $n из $total…" }
                             }
                             if (answer.isNotEmpty()) failure = answer else sent = 1
@@ -1341,7 +1436,7 @@ class PrintActivity : Activity() {
                             item.isImage -> composeSheet(index)
                             else -> throw IllegalStateException("этот формат пока не печатается")
                         }
-                        val answer = CaptPrint.printPdf(this, pdf, host, perItemPages, quality) { n, total ->
+                        val answer = CaptPrint.printPdf(this, pdf, host, perItemPages, quality, cv) { n, total ->
                             runOnUiThread {
                                 result.text = "Печатаю «${item.name}»: страница $n из $total…"
                             }

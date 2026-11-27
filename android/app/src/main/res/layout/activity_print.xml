@@ -289,6 +289,38 @@
         </LinearLayout>
 
         <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/print_contrast"
+                android:textColor="?attr/muted"
+                android:textSize="12.5sp" />
+
+            <SeekBar
+                android:id="@+id/contrastBar"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:max="160"
+                android:progress="60" />
+
+            <TextView
+                android:id="@+id/contrastValue"
+                android:layout_width="48dp"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:text="100%"
+                android:textColor="?attr/accent"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/navRow"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -518,6 +550,20 @@
                 android:focusable="true"
                 android:gravity="center"
                 android:text="@string/print_save_gallery"
+                android:textColor="?attr/accent"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/printTest"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="@string/print_test"
                 android:textColor="?attr/accent"
                 android:textSize="13sp" />
 

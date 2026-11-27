@@ -35,6 +35,11 @@
     <string name="print_saving">Сохраняю…</string>
     <string name="print_saved">Сохранено</string>
     <string name="print_save_failed">Не удалось сохранить</string>
+    <string name="print_contrast">Контраст</string>
+    <string name="print_test">Тест</string>
+    <string name="print_test_sent">Тест отправлен на печать</string>
+    <string name="print_test_direct">Тест печатается только напрямую через роутер</string>
+    <string name="print_test_no_router">Сначала укажите роутер в настройках</string>
     <string name="print_title">Печать</string>
     <string name="print_pages">Страницы</string>
     <string name="print_pages_hint">Все</string>

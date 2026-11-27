@@ -20,6 +20,8 @@ class SheetState {
     var rotation = 0
     /** Colour by default; the Ч/Б button shows how the printer will see it. */
     var gray = false
+    /** 100 is the scan itself; the print contrast the person chose. */
+    var contrast = 100
     var changed: (() -> Unit)? = null
 
     fun touch() {
