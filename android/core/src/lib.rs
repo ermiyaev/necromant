@@ -6,9 +6,10 @@
 //! the phone use one implementation instead of two drifting copies.
 
 mod capt;
+mod detect;
 
 use jni::objects::{JByteArray, JClass, JString};
-use jni::sys::{jboolean, jint, jstring};
+use jni::sys::{jboolean, jfloatArray, jint, jstring};
 use jni::JNIEnv;
 
 /// A first hand-shake: proves the library is linked and callable from Kotlin.
@@ -59,6 +60,42 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativeInfo<'local>(
     match capt::printer_info(&host, port.clamp(1, 65535) as u16) {
         Ok(text) => answer(&mut env, &text),
         Err(_) => answer(&mut env, ""),
+    }
+}
+
+/// Find the sheet in a greyscale photo: eight floats `x0,y0,…,x3,y3` in picture
+/// fractions, clockwise from the top-left corner; an empty array when nothing
+/// was found.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativeDetectCorners<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    width: jint,
+    height: jint,
+    gray: JByteArray<'local>,
+) -> jfloatArray {
+    let pixels = match env.convert_byte_array(&gray) {
+        Ok(value) => value,
+        Err(_) => return empty_floats(&mut env),
+    };
+    let Some(corners) =
+        detect::detect_document(width.max(1) as u32, height.max(1) as u32, &pixels)
+    else {
+        return empty_floats(&mut env);
+    };
+    match env.new_float_array(8) {
+        Ok(array) => {
+            let _ = env.set_float_array_region(&array, 0, &corners);
+            array.into_raw()
+        }
+        Err(_) => std::ptr::null_mut(),
+    }
+}
+
+fn empty_floats(env: &mut JNIEnv<'_>) -> jfloatArray {
+    match env.new_float_array(0) {
+        Ok(array) => array.into_raw(),
+        Err(_) => std::ptr::null_mut(),
     }
 }
 

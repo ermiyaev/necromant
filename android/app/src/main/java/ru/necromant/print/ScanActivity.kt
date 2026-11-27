@@ -74,6 +74,7 @@ class ScanActivity : Activity() {
     private var backIds: List<String> = emptyList()
     private var requestedId: String? = null
     private var taking = false
+    private var detectToken = 0
     private var background: HandlerThread? = null
     private var handler: Handler? = null
 
@@ -610,10 +611,51 @@ class ScanActivity : Activity() {
         val old = cropView.bitmap
         cropView.bitmap = bitmap
         if (old != null && old !== bitmap) old.recycle()
+        detectEdges(bitmap)
         cameraPane.visibility = View.GONE
         cropPane.visibility = View.VISIBLE
         closeCamera()
         updateCropUi()
+    }
+
+    /**
+     * Ask the Rust detector where the sheet is. The frame follows while the
+     * person has not touched it; a failure simply leaves the inset frame.
+     */
+    private fun detectEdges(bitmap: Bitmap) {
+        val token = ++detectToken
+        Thread {
+            val corners = try {
+                val longest = max(bitmap.width, bitmap.height)
+                val scale = 640f / longest
+                val w = if (scale < 1f) (bitmap.width * scale).toInt().coerceAtLeast(1) else bitmap.width
+                val h = if (scale < 1f) (bitmap.height * scale).toInt().coerceAtLeast(1) else bitmap.height
+                val small = if (w != bitmap.width || h != bitmap.height) {
+                    Bitmap.createScaledBitmap(bitmap, w, h, true)
+                } else {
+                    bitmap
+                }
+                val pixels = IntArray(w * h)
+                small.getPixels(pixels, 0, w, 0, 0, w, h)
+                if (small !== bitmap) small.recycle()
+                val gray = ByteArray(w * h)
+                for (i in pixels.indices) {
+                    val c = pixels[i]
+                    gray[i] = ((((c shr 16) and 0xff) * 77 +
+                        ((c shr 8) and 0xff) * 151 +
+                        (c and 0xff) * 28) shr 8).toByte()
+                }
+                Core.nativeDetectCorners(w, h, gray)
+            } catch (e: Throwable) {
+                FloatArray(0)
+            }
+            if (corners.size != 8) return@Thread
+            runOnUiThread {
+                if (token == detectToken && !cropView.userTouched && cropView.bitmap === bitmap) {
+                    cropView.setQuad(corners)
+                }
+            }
+        }.start()
     }
 
     private fun showCamera() {

@@ -15,6 +15,12 @@ object Core {
     external fun nativeInfo(host: String, port: Int): String
 
     /**
+     * Sheet corners in picture fractions, clockwise from the top-left:
+     * `x0,y0,…,x3,y3`, or an empty array when no sheet is found.
+     */
+    external fun nativeDetectCorners(width: Int, height: Int, gray: ByteArray): FloatArray
+
+    /**
      * Send one page at 600 dpi: [gray] is the printable window row by row,
      * 0 = black, 255 = white. Returns "" when the sheet went out, otherwise
      * a message for the person.

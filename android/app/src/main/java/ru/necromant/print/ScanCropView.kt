@@ -85,6 +85,10 @@ class ScanCropView @JvmOverloads constructor(
     /** Called when the frame changes, e.g. to enable the next button. */
     var onChanged: (() -> Unit)? = null
 
+    /** True once the person has moved the frame; auto-detection then leaves it. */
+    var userTouched = false
+        private set
+
     private val density = resources.displayMetrics.density
     private val cornerRadius = 26f * density
     private val sideRadius = 20f * density
@@ -131,6 +135,17 @@ class ScanCropView @JvmOverloads constructor(
         p.copyInto(quad)
         active = -1
         showLoupe = false
+        userTouched = false
+        invalidate()
+    }
+
+    /** Corners from the detector, in bitmap fractions, clockwise from top-left. */
+    fun setQuad(corners: FloatArray) {
+        if (corners.size != 8) return
+        corners.copyInto(quad)
+        active = -1
+        showLoupe = false
+        userTouched = false
         invalidate()
     }
 
@@ -277,6 +292,7 @@ class ScanCropView @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 active = hit(event.x, event.y)
                 if (active < 0) return false
+                userTouched = true
                 downX = event.x
                 downY = event.y
                 curX = event.x
