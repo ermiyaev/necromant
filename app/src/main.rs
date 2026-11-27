@@ -2663,8 +2663,13 @@ impl App {
                     self.preview_journal(ctx, &first);
                 }
                 ui.horizontal_top(|ui| {
-                    ui.allocate_ui(Vec2::new(300.0, 500.0), |ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(300.0, 500.0),
+                        egui::Layout::top_down(egui::Align::LEFT),
+                        |ui| {
+                        ui.set_max_width(300.0);
                         egui::ScrollArea::vertical()
+                            .max_width(300.0)
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 if entries.is_empty() {
@@ -2674,16 +2679,28 @@ impl App {
                                 }
                                 for (i, e) in entries.iter().enumerate() {
                                     let mark = if e.ok { "" } else { "✕ " };
+                                    // A file name can be a whole sentence; the list is
+                                    // one fixed column, so it is shortened and the full
+                                    // name stays in the tooltip.
+                                    let name: String = if e.name.chars().count() > 40 {
+                                        format!(
+                                            "{}…",
+                                            e.name.chars().take(40).collect::<String>()
+                                        )
+                                    } else {
+                                        e.name.clone()
+                                    };
                                     let text = format!(
                                         "{}{}\n{} · {} {}",
                                         mark,
-                                        e.name,
+                                        name,
                                         age_text(e.at),
                                         e.pages,
                                         lang::tr("стр.")
                                     );
                                     if ui
                                         .selectable_label(self.journal_sel == Some(i), text)
+                                        .on_hover_text(&e.name)
                                         .clicked()
                                     {
                                         self.journal_sel = Some(i);
