@@ -51,6 +51,7 @@ class ScanActivity : Activity() {
     private val maxPages = 30
 
     private lateinit var preview: TextureView
+    private lateinit var previewBox: FrameLayout
     private lateinit var cameraPane: View
     private lateinit var cropPane: View
     private lateinit var cropView: ScanCropView
@@ -97,6 +98,7 @@ class ScanActivity : Activity() {
         setContentView(R.layout.activity_scan)
 
         preview = findViewById(R.id.cameraPreview)
+        previewBox = findViewById(R.id.previewBox)
         cameraPane = findViewById(R.id.cameraPane)
         cropPane = findViewById(R.id.cropPane)
         cropView = findViewById(R.id.cropView)
@@ -427,60 +429,65 @@ class ScanActivity : Activity() {
 
     private fun configureTransform(viewWidth: Int, viewHeight: Int) {
         val size = previewSize ?: return
-        val relative = netTurn()
+        val parent = previewBox.parent as? View ?: return
+        val pw = if (parent.width > 0) parent.width else viewWidth
+        val ph = if (parent.height > 0) parent.height else viewHeight
+        if (pw <= 0 || ph <= 0) return
 
-        // The preview window keeps the paper shape of the screen: 3:4 in
-        // portrait, 4:3 in landscape. The camera stream is 4:3; the transform
-        // below centre-crops it, so a portrait scan is upright and fills the
-        // height instead of becoming a thin strip.
-        val parent = preview.parent as? View
-        if (parent != null && parent.width > 0 && parent.height > 0) {
-            val portrait = parent.height >= parent.width
-            val aspect = if (portrait) 3f / 4f else 4f / 3f
-            var w = parent.width
-            var h = (w / aspect).toInt()
-            if (h > parent.height) {
-                h = parent.height
-                w = (h * aspect).toInt()
-            }
-            val lp = preview.layoutParams as? FrameLayout.LayoutParams
-            if (lp != null && (lp.width != w || lp.height != h)) {
-                lp.width = w
-                lp.height = h
-                lp.gravity = Gravity.CENTER
-                preview.layoutParams = lp
-                preview.post { configureTransform(w, h) }
-                return
-            }
-            transform(w, h, size, relative)
+        // 1. The visible window takes the shape of the screen: 3:4 in
+        // portrait, 4:3 in landscape.
+        val portrait = ph >= pw
+        val boxAspect = if (portrait) 3f / 4f else 4f / 3f
+        var bw = pw
+        var bh = (bw / boxAspect).toInt()
+        if (bh > ph) {
+            bh = ph
+            bw = (bh * boxAspect).toInt()
+        }
+        val boxLp = previewBox.layoutParams as? FrameLayout.LayoutParams
+        if (boxLp != null && (boxLp.width != bw || boxLp.height != bh)) {
+            boxLp.width = bw
+            boxLp.height = bh
+            boxLp.gravity = Gravity.CENTER
+            previewBox.layoutParams = boxLp
+            previewBox.post { configureTransform(bw, bh) }
             return
         }
-        transform(viewWidth, viewHeight, size, relative)
-    }
 
-    private fun transform(
-        viewWidth: Int,
-        viewHeight: Int,
-        size: Size,
-        relative: Int,
-    ) {
-        // Camera2 preview recipe: map the window onto the buffer, then scale
-        // uniformly and turn. FILL here means "cover", so the picture reaches
-        // every edge of the 3:4 window instead of leaving black bands.
-        val cx = viewWidth / 2f
-        val cy = viewHeight / 2f
-        val matrix = Matrix()
-        val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
-        val bufferRect = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
-        bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
-        matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-        val scale = max(
-            viewHeight.toFloat() / size.height,
-            viewWidth.toFloat() / size.width,
-        )
-        matrix.postScale(scale, scale, cx, cy)
-        matrix.postRotate(relative.toFloat(), cx, cy)
-        preview.setTransform(matrix)
+        // 2. The texture has the shape of the camera stream itself, so the
+        // default TextureView scaling is uniform. It is made large enough to
+        // cover the window after the turn; the window clips the excess. No
+        // matrix is involved, so the picture cannot be stretched.
+        val turn = netTurn()
+        val quarter = turn == 90 || turn == 270
+        val camAspect = size.width.toFloat() / size.height.toFloat()
+        val preW = if (quarter) bh else bw
+        val preH = if (quarter) bw else bh
+        val tw: Int
+        val th: Int
+        if (preW.toFloat() / preH >= camAspect) {
+            tw = preW
+            th = (preW / camAspect).toInt()
+        } else {
+            th = preH
+            tw = (preH * camAspect).toInt()
+        }
+        val tvLp = preview.layoutParams as? FrameLayout.LayoutParams
+        if (tvLp != null && (tvLp.width != tw || tvLp.height != th)) {
+            tvLp.width = tw
+            tvLp.height = th
+            tvLp.gravity = Gravity.CENTER
+            preview.layoutParams = tvLp
+            preview.post { configureTransform(bw, bh) }
+            return
+        }
+        preview.setTransform(Matrix())
+        preview.rotation = when (turn) {
+            90 -> -90f
+            270 -> 90f
+            180 -> 180f
+            else -> 0f
+        }
     }
 
     private fun closeCamera() {
