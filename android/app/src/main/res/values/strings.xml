@@ -85,6 +85,7 @@
     <string name="scan_done">Готово</string>
     <string name="scan_page">Стр. %1$d / %2$d</string>
     <string name="scan_delete">Удалить</string>
+    <string name="scan_auto">Авто</string>
     <string name="scan_color">Цвет</string>
     <string name="scan_gray">Документ</string>
     <string name="scan_bw">Текст</string>

@@ -23,7 +23,33 @@ pub fn detect_document(width: u32, height: u32, gray: &[u8]) -> Option<[f32; 8]>
     let smooth = blur3(&px, w, h);
     let mag = sobel(&smooth, w, h);
     let edges = edge_points(&mag, w, h);
-    let quad = hough_quad(&edges, w, h).or_else(|| bright_quad(&smooth, w, h))?;
+    let hough = hough_quad(&edges, w, h);
+    let bright = bright_quad(&smooth, w, h);
+    if std::env::var_os("DETECT_DEBUG").is_some() {
+        eprintln!("hough={hough:?}");
+        if let Some(a) = &hough {
+            eprintln!("  hough score {}", quad_score(a, &smooth, w, h));
+        }
+        eprintln!("bright={bright:?}");
+        if let Some(b) = &bright {
+            eprintln!("  bright score {}", quad_score(b, &smooth, w, h));
+        }
+    }
+    // Hough happily finds the cutting mat or the desk; the paper is brighter
+    // than its surroundings, so a brightness score picks the sheet instead of
+    // the largest frame in the picture.
+    let quad = match (hough, bright) {
+        (Some(a), Some(b)) => {
+            if quad_score(&b, &smooth, w, h) >= quad_score(&a, &smooth, w, h) {
+                b
+            } else {
+                a
+            }
+        }
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
     let mut out = [0f32; 8];
     for (i, (x, y)) in quad.iter().enumerate() {
         out[i * 2] = (x / w as f32).clamp(0.0, 1.0);
@@ -371,6 +397,63 @@ fn quad_area(q: &[(f32, f32); 4]) -> f32 {
     sum.abs() * 0.5
 }
 
+fn point_in_quad(q: &[(f32, f32); 4], p: (f32, f32)) -> bool {
+    let mut sign = 0.0f32;
+    for i in 0..4 {
+        let a = q[i];
+        let b = q[(i + 1) % 4];
+        let cross = (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+        if cross.abs() < 1e-3 {
+            continue;
+        }
+        if sign == 0.0 {
+            sign = cross.signum();
+        } else if cross.signum() != sign {
+            return false;
+        }
+    }
+    true
+}
+
+/// How much a candidate looks like a sheet of paper: brighter inside than
+/// outside, a sensible size, and not glued to every edge of the frame.
+fn quad_score(q: &[(f32, f32); 4], gray: &[u8], w: usize, h: usize) -> f32 {
+    let mut inside = 0u64;
+    let mut inside_n = 0u64;
+    let mut outside = 0u64;
+    let mut outside_n = 0u64;
+    let step = 3;
+    let mut y = 0;
+    while y < h {
+        let mut x = 0;
+        while x < w {
+            let v = gray[y * w + x] as u64;
+            if point_in_quad(q, (x as f32, y as f32)) {
+                inside += v;
+                inside_n += 1;
+            } else {
+                outside += v;
+                outside_n += 1;
+            }
+            x += step;
+        }
+        y += step;
+    }
+    if inside_n == 0 || outside_n == 0 {
+        return -1e9;
+    }
+    let inside_mean = inside as f32 / inside_n as f32;
+    let outside_mean = outside as f32 / outside_n as f32;
+    let contrast = (inside_mean - outside_mean).max(0.0);
+    let area = quad_area(q) / (w * h) as f32;
+    let mut margin = f32::MAX;
+    for (x, y) in q {
+        margin = margin.min(x.min(w as f32 - x).min(y.min(h as f32 - y)));
+    }
+    let margin = (margin.max(0.0) / w.min(h) as f32).min(1.0);
+    contrast * 2.0 + area * 60.0 + margin * 20.0
+}
+
 /// A clean sheet on a plain table, when no four lines were trusted: the largest
 /// bright region, with the four extreme points of its outline.
 fn bright_quad(src: &[u8], w: usize, h: usize) -> Option<[(f32, f32); 4]> {
@@ -396,7 +479,7 @@ fn bright_quad(src: &[u8], w: usize, h: usize) -> Option<[(f32, f32); 4]> {
     let cut = (mean as f32 + 0.25 * sigma).clamp(0.0, 255.0) as u8;
 
     let mut seen = vec![false; w * h];
-    let mut best: Option<Vec<(i32, i32)>> = None;
+    let mut best: Option<(f32, [(f32, f32); 4])> = None;
     let mut stack: Vec<usize> = Vec::new();
     for start in 0..w * h {
         if seen[start] || src[start] < cut {
@@ -422,7 +505,8 @@ fn bright_quad(src: &[u8], w: usize, h: usize) -> Option<[(f32, f32); 4]> {
                 }
             }
         }
-        if points.len() < w * h / 12 || points.len() > w * h * 9 / 10 {
+        // A sheet may be small in the frame; it just has to be a real region.
+        if points.len() < w * h / 25 || points.len() > w * h * 85 / 100 {
             continue;
         }
         // A region that touches every border is the background, not a sheet.
@@ -436,32 +520,42 @@ fn bright_quad(src: &[u8], w: usize, h: usize) -> Option<[(f32, f32); 4]> {
         if l && r && t && b {
             continue;
         }
-        if best.as_ref().map(|p| points.len() > p.len()).unwrap_or(true) {
-            best = Some(points);
+        let count = points.len() as f32;
+        let hull = convex_hull(points);
+        if hull.len() < 4 {
+            continue;
+        }
+        let pick = |score: &dyn Fn(&(f32, f32)) -> f32| -> (f32, f32) {
+            *hull
+                .iter()
+                .max_by(|a, b| score(a).partial_cmp(&score(b)).unwrap())
+                .unwrap()
+        };
+        let tl = *hull
+            .iter()
+            .min_by(|a, b| (a.0 + a.1).partial_cmp(&(b.0 + b.1)).unwrap())
+            .unwrap();
+        let br = pick(&|p| p.0 + p.1);
+        let tr = pick(&|p| p.0 - p.1);
+        let bl = pick(&|p| p.1 - p.0);
+        let q = order_quad([tl, tr, br, bl]);
+        let Some(q) = check_quad(q, w, h, 0.08 * w.min(h) as f32) else {
+            continue;
+        };
+        let area = quad_area(&q);
+        if area < 0.04 * (w * h) as f32 {
+            continue;
+        }
+        // A page fills its own quad; a bright wall or a pile of papers does
+        // not. That, plus brightness contrast, is what separates paper from
+        // the desk it lies on.
+        let fill = (count / area).min(1.5);
+        let score = quad_score(&q, src, w, h) + fill * 80.0;
+        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best = Some((score, q));
         }
     }
-    let points = best?;
-    let hull = convex_hull(points);
-    if hull.len() < 4 {
-        return None;
-    }
-    let pick = |score: &dyn Fn(&(f32, f32)) -> f32| -> (f32, f32) {
-        *hull
-            .iter()
-            .max_by(|a, b| score(a).partial_cmp(&score(b)).unwrap())
-            .unwrap()
-    };
-    let tl = *hull
-        .iter()
-        .min_by(|a, b| (a.0 + a.1).partial_cmp(&(b.0 + b.1)).unwrap())
-        .unwrap();
-    let br = pick(&|p| p.0 + p.1);
-    let tr = pick(&|p| p.0 - p.1);
-    let bl = pick(&|p| p.1 - p.0);
-    let q = order_quad([tl, tr, br, bl]);
-    let min_side = 0.10 * w.min(h) as f32;
-    let q = check_quad(q, w, h, min_side)?;
-    (quad_area(&q) >= 0.12 * (w * h) as f32).then_some(q)
+    best.map(|(_, q)| q)
 }
 
 fn convex_hull(mut points: Vec<(i32, i32)>) -> Vec<(f32, f32)> {
@@ -591,5 +685,18 @@ mod tests {
     fn a_tiny_frame_is_refused() {
         let img = vec![200u8; 12 * 8];
         assert!(detect_document(12, 8, &img).is_none());
+    }
+}
+
+#[cfg(test)]
+mod file_probe {
+    #[test]
+    #[ignore = "reads DETECT_RAW, DETECT_W and DETECT_H"]
+    fn reads_a_photo_from_the_environment() {
+        let path = std::env::var("DETECT_RAW").expect("DETECT_RAW");
+        let w: u32 = std::env::var("DETECT_W").expect("DETECT_W").parse().unwrap();
+        let h: u32 = std::env::var("DETECT_H").expect("DETECT_H").parse().unwrap();
+        let gray = std::fs::read(path).expect("raw file");
+        println!("{:?}", super::detect_document(w, h, &gray));
     }
 }

@@ -20,6 +20,11 @@
                 android:id="@+id/cameraPreview"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
+
+            <ru.necromant.print.ScanOverlayView
+                android:id="@+id/scanOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
         </FrameLayout>
 
         <LinearLayout
@@ -246,6 +251,22 @@
             android:paddingStart="16dp"
             android:paddingTop="10dp"
             android:paddingEnd="16dp">
+
+            <TextView
+                android:id="@+id/autoCrop"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:text="@string/scan_auto"
+                android:textColor="?attr/accent"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/filterColor"

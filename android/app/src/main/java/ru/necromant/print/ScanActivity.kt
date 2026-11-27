@@ -25,6 +25,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Size
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -37,6 +38,8 @@ import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -52,6 +55,7 @@ class ScanActivity : Activity() {
 
     private lateinit var preview: TextureView
     private lateinit var previewBox: FrameLayout
+    private lateinit var overlay: ScanOverlayView
     private lateinit var cameraPane: View
     private lateinit var cropPane: View
     private lateinit var cropView: ScanCropView
@@ -86,6 +90,15 @@ class ScanActivity : Activity() {
     private var turnOffset = 0
     private var shutterPool: SoundPool? = null
     private var shutterId = 0
+    private var analysisReader: ImageReader? = null
+    private var analysisThread: ExecutorService? = null
+    @Volatile private var analysisBusy = false
+    private var lastAnalysisAt = 0L
+    private var smoothQuad: FloatArray? = null
+    private var stableFrames = 0
+    private var lastFoundAt = 0L
+    private var analysisFrames = 0
+    private var foundFrames = 0
     private var background: HandlerThread? = null
     private var handler: Handler? = null
 
@@ -99,6 +112,13 @@ class ScanActivity : Activity() {
 
         preview = findViewById(R.id.cameraPreview)
         previewBox = findViewById(R.id.previewBox)
+        overlay = findViewById(R.id.scanOverlay)
+        if (intent?.getBooleanExtra("test_overlay", false) == true) {
+            overlay.setQuad(
+                floatArrayOf(0.10f, 0.10f, 0.90f, 0.12f, 0.88f, 0.90f, 0.12f, 0.88f),
+                false,
+            )
+        }
         cameraPane = findViewById(R.id.cameraPane)
         cropPane = findViewById(R.id.cropPane)
         cropView = findViewById(R.id.cropView)
@@ -111,6 +131,7 @@ class ScanActivity : Activity() {
         background = HandlerThread("scan-camera").also { it.start() }
         handler = Handler(background!!.looper)
         manager = getSystemService(CameraManager::class.java)
+        analysisThread = Executors.newSingleThreadExecutor()
         // A soft two-note chime after a page is saved: the screen may be busy
         // with the next aim, and the shutter click is the only confirmation.
         shutterPool = SoundPool.Builder().setMaxStreams(2).build()
@@ -135,6 +156,9 @@ class ScanActivity : Activity() {
         findViewById<TextView>(R.id.filterColor).setOnClickListener { setFilter(0) }
         findViewById<TextView>(R.id.filterGray).setOnClickListener { setFilter(1) }
         findViewById<TextView>(R.id.filterBw).setOnClickListener { setFilter(2) }
+        findViewById<TextView>(R.id.autoCrop).setOnClickListener {
+            cropView.bitmap?.let { detectEdges(it, force = true) }
+        }
 
         preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                 openCamera(width, height)
@@ -187,6 +211,10 @@ class ScanActivity : Activity() {
     override fun onDestroy() {
         shutterPool?.release()
         shutterPool = null
+        analysisThread?.shutdownNow()
+        analysisThread = null
+        analysisReader?.close()
+        analysisReader = null
         background?.quitSafely()
         super.onDestroy()
     }
@@ -275,6 +303,22 @@ class ScanActivity : Activity() {
             reader = ImageReader.newInstance(still.width, still.height, ImageFormat.JPEG, 2).apply {
                 setOnImageAvailableListener({ source -> onJpeg(source) }, handler)
             }
+            val analysisSize = chooseAnalysis(
+                map.getOutputSizes(ImageFormat.YUV_420_888) ?: arrayOf(),
+                preview,
+            )
+            analysisReader?.close()
+            analysisReader = analysisSize?.let { chosen ->
+                android.util.Log.i("Scan", "analysis=${chosen.width}x${chosen.height}")
+                ImageReader.newInstance(
+                    chosen.width,
+                    chosen.height,
+                    ImageFormat.YUV_420_888,
+                    2,
+                ).apply {
+                    setOnImageAvailableListener({ source -> onAnalysis(source) }, handler)
+                }
+            }
             cameraManager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
                     device = camera
@@ -299,9 +343,10 @@ class ScanActivity : Activity() {
 
     private fun startSession(camera: CameraDevice, surface: Surface) {
         val still = reader?.surface ?: return
+        val surfaces = listOfNotNull(surface, still, analysisReader?.surface)
         try {
             camera.createCaptureSession(
-                listOf(surface, still),
+                surfaces,
                 object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(configured: CameraCaptureSession) {
                         session = configured
@@ -310,6 +355,7 @@ class ScanActivity : Activity() {
                                 CameraDevice.TEMPLATE_PREVIEW,
                             ).apply {
                                 addTarget(surface)
+                                analysisReader?.surface?.let { addTarget(it) }
                                 applyFlash(this)
                                 focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
                             }
@@ -321,7 +367,15 @@ class ScanActivity : Activity() {
                     }
 
                     override fun onConfigureFailed(configured: CameraCaptureSession) {
-                        runOnUiThread { toast(getString(R.string.scan_camera_failed)) }
+                        // Three streams are not accepted by every camera. Drop
+                        // the analysis stream and keep the viewfinder working.
+                        if (analysisReader != null) {
+                            analysisReader?.close()
+                            analysisReader = null
+                            startSession(camera, surface)
+                        } else {
+                            runOnUiThread { toast(getString(R.string.scan_camera_failed)) }
+                        }
                     }
                 },
                 handler,
@@ -377,8 +431,107 @@ class ScanActivity : Activity() {
         }
     }
 
-    private fun onJpeg(source: ImageReader) {
+    /** A low-resolution YUV frame, every ~120 ms: enough for the live outline. */
+    private fun onAnalysis(reader: ImageReader) {
         val image = try {
+            reader.acquireLatestImage()
+        } catch (e: Exception) {
+            null
+        } ?: return
+        try {
+            val now = SystemClock.elapsedRealtime()
+            if (analysisBusy || now - lastAnalysisAt < 120) return
+            lastAnalysisAt = now
+            analysisBusy = true
+            analysisFrames++
+            if (analysisFrames % 20 == 1) {
+                android.util.Log.i("Scan", "analysis frame $analysisFrames")
+            }
+            val w = image.width
+            val h = image.height
+            if (w <= 0 || h <= 0) {
+                analysisBusy = false
+                return
+            }
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val rowStride = plane.rowStride
+            val pixelStride = plane.pixelStride
+            val gray = ByteArray(w * h)
+            val row = ByteArray(rowStride)
+            var at = 0
+            for (y in 0 until h) {
+                buffer.position(y * rowStride)
+                val n = minOf(buffer.remaining(), rowStride)
+                if (n <= 0) break
+                buffer.get(row, 0, n)
+                var x = 0
+                while (x < w) {
+                    gray[at++] = row[x * pixelStride]
+                    x++
+                }
+            }
+            val thread = analysisThread
+            if (thread == null || thread.isShutdown) {
+                analysisBusy = false
+                return
+            }
+            thread.execute {
+                val corners = try {
+                    Core.nativeDetectCorners(w, h, gray)
+                } catch (e: Throwable) {
+                    FloatArray(0)
+                }
+                analysisBusy = false
+                runOnUiThread { applyDetection(corners) }
+            }
+        } catch (e: Exception) {
+            analysisBusy = false
+        } finally {
+            image.close()
+        }
+    }
+
+    /**
+     * One smooth quad: reject a jump, ease the corners towards the new place,
+     * and call it steady after three frames that barely moved.
+     */
+    private fun applyDetection(found: FloatArray) {
+        if (isFinishing || isDestroyed) return
+        val now = SystemClock.elapsedRealtime()
+        if (found.size != 8) {
+            if (now - lastFoundAt > 700) {
+                smoothQuad = null
+                stableFrames = 0
+                overlay.setQuad(null, false)
+            }
+            return
+        }
+        lastFoundAt = now
+        foundFrames++
+        if (foundFrames % 20 == 1) {
+            android.util.Log.i("Scan", "quad " + found.joinToString(","))
+        }
+        val prev = smoothQuad
+        if (prev == null) {
+            smoothQuad = found.copyOf()
+            stableFrames = 0
+        } else {
+            var moved = 0f
+            for (i in 0 until 8) moved = max(moved, abs(found[i] - prev[i]))
+            if (moved > 0.12f) {
+                found.copyInto(prev)
+                stableFrames = 0
+            } else {
+                val a = 0.35f
+                for (i in 0 until 8) prev[i] = prev[i] * (1 - a) + found[i] * a
+                stableFrames = if (moved < 0.012f) stableFrames + 1 else 0
+            }
+        }
+        overlay.setQuad(smoothQuad, stableFrames >= 3)
+    }
+
+    private fun onJpeg(source: ImageReader) {        val image = try {
             source.acquireLatestImage()
         } catch (e: Exception) {
             null
@@ -481,13 +634,22 @@ class ScanActivity : Activity() {
             preview.post { configureTransform(bw, bh) }
             return
         }
+        val olp = overlay.layoutParams as? FrameLayout.LayoutParams
+        if (olp != null && (olp.width != tw || olp.height != th)) {
+            olp.width = tw
+            olp.height = th
+            olp.gravity = Gravity.CENTER
+            overlay.layoutParams = olp
+        }
         preview.setTransform(Matrix())
-        preview.rotation = when (turn) {
+        val spin = when (turn) {
             90 -> -90f
             270 -> 90f
             180 -> 180f
             else -> 0f
         }
+        preview.rotation = spin
+        overlay.rotation = spin
     }
 
     private fun closeCamera() {
@@ -505,6 +667,8 @@ class ScanActivity : Activity() {
         device = null
         reader?.close()
         reader = null
+        analysisReader?.close()
+        analysisReader = null
         taking = false
     }
 
@@ -571,8 +735,19 @@ class ScanActivity : Activity() {
             ?: sizes.minByOrNull { it.width * it.height }
     }
 
-    private fun chooseStill(sizes: Array<Size>): Size? {
+    /** A small YUV stream for the live outline: same 4:3 shape, 640×480-ish. */
+    private fun chooseAnalysis(sizes: Array<Size>, preview: Size): Size? {
         if (sizes.isEmpty()) return null
+        val target = preview.width.toFloat() / preview.height
+        return sizes
+            .filter { it.width <= 800 && it.height <= 800 }
+            .filter { abs(it.width.toFloat() / it.height - target) < 0.02f }
+            .maxByOrNull { it.width * it.height }
+            ?: sizes.filter { it.width <= 640 && it.height <= 480 }
+                .maxByOrNull { it.width * it.height }
+    }
+
+    private fun chooseStill(sizes: Array<Size>): Size? {        if (sizes.isEmpty()) return null
         return sizes.filter { it.width in 1200..2600 && it.height in 900..2600 }
             .minByOrNull { abs(it.width.toFloat() / it.height - 4f / 3f) }
             ?: sizes.filter { it.width <= 2600 }.maxByOrNull { it.width * it.height }
@@ -668,7 +843,7 @@ class ScanActivity : Activity() {
      * Ask the Rust detector where the sheet is. The frame follows while the
      * person has not touched it; a failure simply leaves the inset frame.
      */
-    private fun detectEdges(bitmap: Bitmap) {
+    private fun detectEdges(bitmap: Bitmap, force: Boolean = false) {
         val token = ++detectToken
         Thread {
             val corners = try {
@@ -697,7 +872,7 @@ class ScanActivity : Activity() {
             }
             if (corners.size != 8) return@Thread
             runOnUiThread {
-                if (token == detectToken && !cropView.userTouched && cropView.bitmap === bitmap) {
+                if (token == detectToken && (force || !cropView.userTouched) && cropView.bitmap === bitmap) {
                     cropView.setQuad(corners)
                 }
             }
