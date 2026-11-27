@@ -89,7 +89,8 @@
     <string name="scan_delete">Удалить</string>
     <string name="scan_auto">Авто</string>
     <string name="scan_turn">↻ 90°</string>
-    <string name="scan_color">Цвет</string>
+    <string name="scan_light">Свет</string>
+    <string name="scan_color">Улучшить</string>
     <string name="scan_gray">Документ</string>
     <string name="scan_bw">Текст</string>
     <string name="scan_next">Далее</string>

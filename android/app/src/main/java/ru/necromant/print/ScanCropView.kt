@@ -39,7 +39,7 @@ class ScanCropView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** 0 colour, 1 grey, 2 black and white. */
+    /** 0 colour, 1 grey, 2 black and white, 3 light-and-shadow cleanup. */
     var filter = 0
         set(value) {
             field = value
@@ -105,6 +105,29 @@ class ScanCropView @JvmOverloads constructor(
     }
 
     private fun filterOf(mode: Int): ColorMatrixColorFilter? = when (mode) {
+        // «Улучшить»: the preview approximates the real pass done on the crop.
+        0 -> ColorMatrixColorFilter(
+            ColorMatrix(
+                floatArrayOf(
+                    1.32f, -0.11f, -0.11f, 0f, -14f,
+                    -0.11f, 1.32f, -0.11f, 0f, -14f,
+                    -0.11f, -0.11f, 1.32f, 0f, -14f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
+        // «Свет» is previewed as a brightened page; the real pass runs on the
+        // cropped bitmap, where every pixel is available.
+        3 -> ColorMatrixColorFilter(
+            ColorMatrix(
+                floatArrayOf(
+                    1.12f, 0f, 0f, 0f, 12f,
+                    0f, 1.12f, 0f, 0f, 12f,
+                    0f, 0f, 1.12f, 0f, 12f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
         1 -> ColorMatrixColorFilter(
             ColorMatrix(
                 floatArrayOf(
@@ -264,11 +287,18 @@ class ScanCropView @JvmOverloads constructor(
             }
         }
 
-        if (showLoupe) drawLoupe(canvas, b)
+        if (showLoupe) {
+            // The magnifier follows the corner itself, not the finger: the
+            // finger may be 20-30 dp away from the handle, and aiming at the
+            // cross under it then put the corner somewhere else.
+            val fx = if (active in 0..3) screenX(active) else curX
+            val fy = if (active in 0..3) screenY(active) else curY
+            drawLoupe(canvas, b, fx, fy)
+        }
     }
 
     /** The magnifier sits in the view corner farthest from the finger. */
-    private fun drawLoupe(canvas: Canvas, b: Bitmap) {
+    private fun drawLoupe(canvas: Canvas, b: Bitmap, curX: Float, curY: Float) {
         val margin = loupeRadius + 18f * density
         val spots = arrayOf(
             floatArrayOf(margin, margin),
@@ -353,6 +383,17 @@ class ScanCropView @JvmOverloads constructor(
                 active = hit(event.x, event.y)
                 if (active < 0) return false
                 userTouched = true
+                // A corner jumps under the finger: from then on it moves 1:1,
+                // so the cross in the magnifier is exactly the new corner.
+                if (active < 4) {
+                    val r = imageRect()
+                    if (r.width() > 0f && r.height() > 0f) {
+                        quad[active * 2] =
+                            ((event.x - r.left) / r.width()).coerceIn(0f, 1f)
+                        quad[active * 2 + 1] =
+                            ((event.y - r.top) / r.height()).coerceIn(0f, 1f)
+                    }
+                }
                 downX = event.x
                 downY = event.y
                 curX = event.x
@@ -436,8 +477,15 @@ class ScanCropView @JvmOverloads constructor(
         val bottom = hypot(src[6] - src[4], src[7] - src[5])
         val left = hypot(src[6] - src[0], src[7] - src[1])
         val right = hypot(src[4] - src[2], src[5] - src[3])
-        val outW = ((top + bottom) / 2f).roundToInt().coerceIn(200, 2200)
-        val outH = ((left + right) / 2f).roundToInt().coerceIn(200, 3000)
+        var outW = ((top + bottom) / 2f).roundToInt().coerceAtLeast(200)
+        var outH = ((left + right) / 2f).roundToInt().coerceAtLeast(200)
+        // One factor for both sides. Clamping them separately squashed a wide
+        // page: 3200 px became 2200 while the height stayed as it was.
+        val limit = 2200f / max(outW, outH).toFloat()
+        if (limit < 1f) {
+            outW = (outW * limit).roundToInt().coerceAtLeast(200)
+            outH = (outH * limit).roundToInt().coerceAtLeast(200)
+        }
         val dst = floatArrayOf(
             0f, 0f,
             outW.toFloat(), 0f,
@@ -453,14 +501,152 @@ class ScanCropView @JvmOverloads constructor(
         val canvas = Canvas(out)
         canvas.drawColor(Color.WHITE)
         canvas.drawBitmap(b, matrix, Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG))
-        if (filter != 0) clean(out, filter == 2)
+        // «Улучшить» sharpens and lifts the colour; the others share clean().
+        when (filter) {
+            0 -> enhance(out)
+            1 -> clean(out, false)
+            2 -> clean(out, true)
+            3 -> lightClean(out)
+        }
         return out
     }
 
     /**
-     * The paper is made white and the ink dark, whatever the lighting was:
-     * the local background is estimated and divided out, then the levels are
-     * stretched. «Текст» also cuts the result into pure black and white.
+     * «Улучшить», the filter CamScanner opens with: a little sharpening, a
+     * little more contrast and colour. Expensive by design: one box blur for
+     * the unsharp mask, then one pass over every pixel.
+     */
+    private fun enhance(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3) return
+        val src = IntArray(w * h)
+        bitmap.getPixels(src, 0, w, 0, 0, w, h)
+        // 3x3 box blur of the luminance, used only as the unsharp reference.
+        val blur = IntArray(w * h)
+        for (y in 0 until h) {
+            val y0 = (y - 1).coerceAtLeast(0)
+            val y1 = (y + 1).coerceAtMost(h - 1)
+            for (x in 0 until w) {
+                val x0 = (x - 1).coerceAtLeast(0)
+                val x1 = (x + 1).coerceAtMost(w - 1)
+                var sum = 0
+                for (yy in y0..y1) {
+                    for (xx in x0..x1) {
+                        val c = src[yy * w + xx]
+                        sum += (299 * ((c shr 16) and 0xff) +
+                            587 * ((c shr 8) and 0xff) +
+                            114 * (c and 0xff)) / 1000
+                    }
+                }
+                blur[y * w + x] = sum / ((x1 - x0 + 1) * (y1 - y0 + 1))
+            }
+        }
+        for (y in 0 until h) {
+            for (x in 0 until w) {
+                val c = src[y * w + x]
+                val r = (c shr 16) and 0xff
+                val g = (c shr 8) and 0xff
+                val b = c and 0xff
+                val lum = (299 * r + 587 * g + 114 * b) / 1000
+                // Unsharp: push every pixel away from its neighbourhood.
+                val edge = (lum - blur[y * w + x]).coerceIn(-40, 40) * 0.9f
+                var nr = r + edge
+                var ng = g + edge
+                var nb = b + edge
+                // Contrast around mid grey, then a mild colour lift.
+                nr = ((nr - 128) * 1.12f + 128)
+                ng = ((ng - 128) * 1.12f + 128)
+                nb = ((nb - 128) * 1.12f + 128)
+                val mean = (nr + ng + nb) / 3f
+                nr = mean + (nr - mean) * 1.18f
+                ng = mean + (ng - mean) * 1.18f
+                nb = mean + (nb - mean) * 1.18f
+                src[y * w + x] = Color.rgb(
+                    nr.toInt().coerceIn(0, 255),
+                    ng.toInt().coerceIn(0, 255),
+                    nb.toInt().coerceIn(0, 255),
+                )
+            }
+        }
+        bitmap.setPixels(src, 0, w, 0, 0, w, h)
+    }
+
+    /**
+     * The expensive pass: three-by-three median to drop sensor noise, then the
+     * same background division done per colour channel, so a page shot under a
+     * lamp comes out even without losing the colour of a stamp or a pen. A
+     * light saturation lift finishes it. This is the «магический свет» idea:
+     * shadows go, colour stays.
+     */
+    /**
+     * The expensive pass, «свет»: a lamp hotspot or a shadow is divided out of
+     * every colour channel at once, so the paper turns white while a stamp or
+     * a blue pen keeps its colour. Levels are then stretched and the colour is
+     * lifted a little. Cheaper than it sounds: two integral images, one pass.
+     */
+    private fun lightClean(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3) return
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val stride = w + 1
+        val sum = LongArray(stride * (h + 1))
+        for (y in 0 until h) {
+            var row = 0L
+            for (x in 0 until w) {
+                val c = pixels[y * w + x]
+                val lum = (299 * ((c shr 16) and 0xff) +
+                    587 * ((c shr 8) and 0xff) +
+                    114 * (c and 0xff)) / 1000
+                row += lum.toLong()
+                sum[(y + 1) * stride + x + 1] = sum[y * stride + x + 1] + row
+            }
+        }
+        // A wide window: illumination changes slowly, the page detail does not.
+        val radius = (min(w, h) / 12).coerceAtLeast(16)
+        for (y in 0 until h) {
+            val y0 = (y - radius).coerceAtLeast(0)
+            val y1 = (y + radius).coerceAtMost(h - 1)
+            for (x in 0 until w) {
+                val x0 = (x - radius).coerceAtLeast(0)
+                val x1 = (x + radius).coerceAtMost(w - 1)
+                val area = (x1 - x0 + 1).toLong() * (y1 - y0 + 1)
+                val s = sum[(y1 + 1) * stride + x1 + 1] -
+                    sum[y0 * stride + x1 + 1] -
+                    sum[(y1 + 1) * stride + x0] +
+                    sum[y0 * stride + x0]
+                val background = (s / area).coerceAtLeast(8)
+                // 232/255 of white is the paper; everything is scaled by the
+                // factor that would bring this patch's background to it.
+                val gain = (232f / background).coerceIn(0.55f, 3.2f)
+                val c = pixels[y * w + x]
+                var r = (((c shr 16) and 0xff) * gain).toInt()
+                var g = (((c shr 8) and 0xff) * gain).toInt()
+                var b = ((c and 0xff) * gain).toInt()
+                val mean = (r + g + b) / 3
+                if (mean < 245) {
+                    r = (mean + (r - mean) * 1.12f).toInt()
+                    g = (mean + (g - mean) * 1.12f).toInt()
+                    b = (mean + (b - mean) * 1.12f).toInt()
+                }
+                pixels[y * w + x] = Color.rgb(
+                    r.coerceIn(0, 255),
+                    g.coerceIn(0, 255),
+                    b.coerceIn(0, 255),
+                )
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    /**
+     * Paper white, ink dark, shadows gone. The local background is estimated
+     * and divided out (this is what removes a shadow or a lamp hotspot), then
+     * the levels are stretched. «Текст» instead binarizes with Sauvola's rule,
+     * which stays readable under uneven light where a global threshold would
+     * eat half the page.
      */
     private fun clean(bitmap: Bitmap, hard: Boolean) {
         val w = bitmap.width
@@ -473,38 +659,59 @@ class ScanCropView @JvmOverloads constructor(
             val c = pixels[i]
             gray[i] = (299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000
         }
-        // Integral image: one subtraction gives the mean of any local window,
-        // which is the paper brightness under that part of the page.
+        // Integral images of the value and of its square: one subtraction each
+        // gives the mean and the deviation of any window.
         val stride = w + 1
-        val integral = IntArray(stride * (h + 1))
+        val sum = LongArray(stride * (h + 1))
+        val sq = LongArray(stride * (h + 1))
         for (y in 0 until h) {
-            var row = 0
+            var rowSum = 0L
+            var rowSq = 0L
             for (x in 0 until w) {
-                row += gray[y * w + x]
-                integral[(y + 1) * stride + x + 1] = integral[y * stride + x + 1] + row
+                val v = gray[y * w + x].toLong()
+                rowSum += v
+                rowSq += v * v
+                sum[(y + 1) * stride + x + 1] = sum[y * stride + x + 1] + rowSum
+                sq[(y + 1) * stride + x + 1] = sq[y * stride + x + 1] + rowSq
             }
         }
-        val radius = (min(w, h) / 32).coerceAtLeast(8)
+        // A window of about 1/16 of the page is large enough to see the paper
+        // behind the text and small enough to follow a shadow.
+        val radius = (min(w, h) / 16).coerceAtLeast(12)
         for (y in 0 until h) {
             val y0 = (y - radius).coerceAtLeast(0)
             val y1 = (y + radius).coerceAtMost(h - 1)
             for (x in 0 until w) {
                 val x0 = (x - radius).coerceAtLeast(0)
                 val x1 = (x + radius).coerceAtMost(w - 1)
-                val sum = integral[(y1 + 1) * stride + x1 + 1] -
-                    integral[y0 * stride + x1 + 1] -
-                    integral[(y1 + 1) * stride + x0] +
-                    integral[y0 * stride + x0]
-                val area = (x1 - x0 + 1) * (y1 - y0 + 1)
-                val background = (sum / area).coerceAtLeast(1)
-                val lifted = (gray[y * w + x] * 220 / background).coerceIn(0, 255)
-                var v = when {
-                    lifted >= 215 -> 255
-                    lifted <= 60 -> 0
-                    else -> (lifted - 60) * 255 / (215 - 60)
+                val area = (x1 - x0 + 1).toLong() * (y1 - y0 + 1)
+                val s = sum[(y1 + 1) * stride + x1 + 1] -
+                    sum[y0 * stride + x1 + 1] -
+                    sum[(y1 + 1) * stride + x0] +
+                    sum[y0 * stride + x0]
+                val mean = (s / area).toInt().coerceAtLeast(1)
+                val v = gray[y * w + x]
+                val out: Int
+                if (hard) {
+                    val q = sq[(y1 + 1) * stride + x1 + 1] -
+                        sq[y0 * stride + x1 + 1] -
+                        sq[(y1 + 1) * stride + x0] +
+                        sq[y0 * stride + x0]
+                    val variance = (q / area - (mean.toLong() * mean)).coerceAtLeast(0)
+                    val deviation = kotlin.math.sqrt(variance.toDouble()).toInt()
+                    // Sauvola: threshold sinks in flat areas and rises on edges.
+                    val threshold = mean * (1.0 + 0.25 * (deviation / 128.0 - 1.0))
+                    out = if (v > threshold) 255 else 0
+                } else {
+                    val lifted = (v * 235 / mean).coerceIn(0, 255)
+                    val stretched = when {
+                        lifted >= 225 -> 255
+                        lifted <= 45 -> 0
+                        else -> (lifted - 45) * 255 / (225 - 45)
+                    }
+                    out = stretched
                 }
-                if (hard) v = if (v > 150) 255 else 0
-                pixels[y * w + x] = Color.rgb(v, v, v)
+                pixels[y * w + x] = Color.rgb(out, out, out)
             }
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
