@@ -41,6 +41,7 @@ import java.io.InputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.atan
 import kotlin.math.max
 
 /**
@@ -75,7 +76,9 @@ class ScanActivity : Activity() {
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
     private var cameraId: String? = null
+    private var mainId: String? = null
     private var sensorOrientation = 0
+    private var cropRegion: android.graphics.Rect? = null
     private var previewSize: Size? = null
     private var flashMode = 0
     private var flashAvailable = false
@@ -113,12 +116,6 @@ class ScanActivity : Activity() {
         preview = findViewById(R.id.cameraPreview)
         previewBox = findViewById(R.id.previewBox)
         overlay = findViewById(R.id.scanOverlay)
-        if (intent?.getBooleanExtra("test_overlay", false) == true) {
-            overlay.setQuad(
-                floatArrayOf(0.10f, 0.10f, 0.90f, 0.12f, 0.88f, 0.90f, 0.12f, 0.88f),
-                false,
-            )
-        }
         cameraPane = findViewById(R.id.cameraPane)
         cropPane = findViewById(R.id.cropPane)
         cropView = findViewById(R.id.cropView)
@@ -232,48 +229,53 @@ class ScanActivity : Activity() {
         }
         val cameraManager = manager ?: return
         try {
-            val ids = cameraManager.cameraIdList
-            fun isBack(candidate: String): Boolean = try {
-                cameraManager.getCameraCharacteristics(candidate)
-                    .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            } catch (e: Exception) {
-                false
+            val lenses = backLenses()
+            if (lenses.isEmpty()) {
+                toast(getString(R.string.scan_camera_failed))
+                return
             }
-            backIds = ids.filter { isBack(it) }
-            // Camera "0" is the primary back camera by Android convention. Picking
-            // the first back-facing id can land on an ultra-wide or a depth
-            // camera on phones with several rear lenses.
-            val id = requestedId?.takeIf { backIds.contains(it) }
-                ?: ids.firstOrNull { it == "0" && isBack(it) }
-                ?: ids.firstOrNull { candidate ->
-                    isBack(candidate) && try {
-                        val caps = cameraManager.getCameraCharacteristics(candidate)
-                            .get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                            ?: intArrayOf()
-                        caps.contains(
-                            CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA,
-                        )
-                    } catch (e: Exception) {
-                        false
-                    }
-                }
-                ?: ids.firstOrNull { isBack(it) }
-                ?: run {
-                    toast(getString(R.string.scan_camera_failed))
-                    return
-                }
+            for (lens in lenses) {
+                android.util.Log.i(
+                    "Scan",
+                    "lens ${lens.id} focal=${lens.focal} fov=${lens.fov} px=${lens.pixels}",
+                )
+            }
+            backIds = lenses.map { it.id }
+            // Phones list the rear lenses as bare numbers and "0" is not always
+            // the main one: on this phone it is an 8.7 mm tele that framed the
+            // sheet far too tightly. A 50-90° field of view is the main lens.
+            val main = lenses.firstOrNull { it.fov in 50f..90f }
+                ?: lenses.firstOrNull { it.focal in 3f..7f }
+                ?: lenses.first()
+            mainId = main.id
+            val id = requestedId?.takeIf { backIds.contains(it) } ?: main.id
             cameraId = id
             turnOffset = Prefs.cameraTurn(this, id)
             val traits = cameraManager.getCameraCharacteristics(id)
             sensorOrientation = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            cropRegion = traits.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
             flashAvailable = traits.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            val focal = traits.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                ?.firstOrNull()
-            findViewById<TextView>(R.id.cameraSwitch).text = if (focal != null) {
-                "Камера $id · " + String.format(java.util.Locale.US, "%.1f", focal) + " мм"
-            } else {
-                "Камера $id"
+            val lens = lenses.firstOrNull { it.id == id }
+            val name = when {
+                lens == null -> "Камера $id"
+                lens.fov >= 95f -> "Широкоугольная"
+                lens.fov > 0f -> if (lens.fov < 46f) "Теле" else "Основная"
+                lens.focal >= 7f -> "Теле"
+                lens.focal in 0.1f..3.2f -> "Широкоугольная"
+                else -> "Основная"
             }
+            val position = if (backIds.size > 1) {
+                " · ${backIds.indexOf(id) + 1}/${backIds.size}"
+            } else {
+                ""
+            }
+            findViewById<TextView>(R.id.cameraSwitch).text =
+                if (lens != null && lens.focal > 0f) {
+                    "$name · " + String.format(java.util.Locale.US, "%.1f", lens.focal) +
+                        " мм$position"
+                } else {
+                    "$name$position"
+                }
             val map = traits.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 ?: return
             val preview = choosePreview(
@@ -333,11 +335,31 @@ class ScanActivity : Activity() {
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
                     device = null
-                    runOnUiThread { toast(getString(R.string.scan_camera_failed)) }
+                    val retry = requestedId != null
+                    requestedId = null
+                    if (retry) {
+                        runOnUiThread {
+                            toast("Этот объектив не открылся, включил основной")
+                            closeCamera()
+                            this@ScanActivity.preview.post { openCamera(viewWidth, viewHeight) }
+                        }
+                    } else {
+                        runOnUiThread { toast(getString(R.string.scan_camera_failed)) }
+                    }
                 }
             }, handler)
         } catch (e: Exception) {
-            toast(getString(R.string.scan_camera_failed))
+            // A physical lens that the system does not let us open: go back to
+            // the main camera instead of leaving the screen black.
+            val retry = requestedId != null
+            requestedId = null
+            if (retry) {
+                toast("Этот объектив не открылся, включил основной")
+                closeCamera()
+                preview.post { openCamera(viewWidth, viewHeight) }
+            } else {
+                toast(getString(R.string.scan_camera_failed))
+            }
         }
     }
 
@@ -357,6 +379,7 @@ class ScanActivity : Activity() {
                                 addTarget(surface)
                                 analysisReader?.surface?.let { addTarget(it) }
                                 applyFlash(this)
+                                applyCrop(this)
                                 focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
                             }
                             configured.setRepeatingRequest(request.build(), null, handler)
@@ -385,8 +408,16 @@ class ScanActivity : Activity() {
         }
     }
 
-    private fun applyFlash(request: CaptureRequest.Builder) {
-        request.set(
+    /**
+     * Show the whole sensor. Some HALs start with a cropped region, which
+     * looks exactly like a longer lens; setting the active array back to its
+     * full size removes that.
+     */
+    private fun applyCrop(request: CaptureRequest.Builder) {
+        cropRegion?.let { request.set(CaptureRequest.SCALER_CROP_REGION, it) }
+    }
+
+    private fun applyFlash(request: CaptureRequest.Builder) {        request.set(
             CaptureRequest.CONTROL_AE_MODE,
             if (flashMode == 1) {
                 CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
@@ -418,6 +449,7 @@ class ScanActivity : Activity() {
             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader?.surface ?: return)
                 applyFlash(this)
+                applyCrop(this)
                 focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
                 // Turn the bitmap ourselves: some phones both rotate the JPEG
                 // and write the same angle into EXIF, which turned the page a
@@ -608,23 +640,29 @@ class ScanActivity : Activity() {
         }
 
         // 2. The texture has the shape of the camera stream itself, so the
-        // default TextureView scaling is uniform. It is made large enough to
-        // cover the window after the turn; the window clips the excess. No
-        // matrix is involved, so the picture cannot be stretched.
+        // default TextureView scaling is uniform. The turned picture is then
+        // fitted *inside* the window: the whole frame stays visible, and any
+        // extra space is black bars instead of a crop. No matrix is involved,
+        // so the picture cannot be stretched.
         val turn = netTurn()
         val quarter = turn == 90 || turn == 270
         val camAspect = size.width.toFloat() / size.height.toFloat()
-        val preW = if (quarter) bh else bw
-        val preH = if (quarter) bw else bh
-        val tw: Int
-        val th: Int
-        if (preW.toFloat() / preH >= camAspect) {
-            tw = preW
-            th = (preW / camAspect).toInt()
+        val shownAspect = if (quarter) 1f / camAspect else camAspect
+        val shownW: Int
+        val shownH: Int
+        if (bw.toFloat() / bh >= shownAspect) {
+            shownH = bh
+            shownW = (bh * shownAspect).toInt()
         } else {
-            th = preH
-            tw = (preH * camAspect).toInt()
+            shownW = bw
+            shownH = (bw / shownAspect).toInt()
         }
+        val tw = if (quarter) shownH else shownW
+        val th = if (quarter) shownW else shownH
+        android.util.Log.i(
+            "Scan",
+            "preview window ${bw}x$bh turn=$turn shown=${shownW}x$shownH texture=${tw}x$th",
+        )
         val tvLp = preview.layoutParams as? FrameLayout.LayoutParams
         if (tvLp != null && (tvLp.width != tw || tvLp.height != th)) {
             tvLp.width = tw
@@ -672,10 +710,76 @@ class ScanActivity : Activity() {
         taking = false
     }
 
+    /** A rear lens with enough data to tell it apart from its neighbours. */
+    private class Lens(
+        val id: String,
+        val focal: Float,
+        val fov: Float,
+        val pixels: Int,
+    )
+
+    /**
+     * Every rear lens, widest sensor first. Phones expose tele, main and
+     * ultra-wide as bare numbers, so the field of view does the naming: a
+     * 50-90° lens is the main one, above 95° is ultra-wide, below 46° is tele.
+     */
+    private fun backLenses(): List<Lens> {
+        val cameraManager = manager ?: return emptyList()
+        // A logical camera can hide several lenses: the physical ids are not in
+        // cameraIdList, but many phones still let the app open them by id.
+        val ids = LinkedHashSet<String>()
+        for (id in cameraManager.cameraIdList) {
+            val traits = safeTraits(id) ?: continue
+            if (traits.get(CameraCharacteristics.LENS_FACING) !=
+                CameraCharacteristics.LENS_FACING_BACK
+            ) {
+                continue
+            }
+            ids += id
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                try {
+                    ids += traits.physicalCameraIds
+                } catch (e: Exception) {
+                    // older Android says nothing about physical lenses
+                }
+            }
+        }
+        val out = ArrayList<Lens>()
+        for (id in ids) {
+            val traits = safeTraits(id) ?: continue
+            if (traits.get(CameraCharacteristics.LENS_FACING) !=
+                CameraCharacteristics.LENS_FACING_BACK
+            ) {
+                continue
+            }
+            val focal = traits.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                ?.minOrNull() ?: 0f
+            val phys = traits.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+            val wide = phys?.width ?: 0f
+            val tall = phys?.height ?: 0f
+            val fov = if (focal > 0f && wide > 0f && tall > 0f) {
+                Math.toDegrees(2.0 * atan((wide / 2f / focal).toDouble())).toFloat()
+            } else {
+                0f
+            }
+            val pixels = traits.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(ImageFormat.JPEG)
+                ?.maxOfOrNull { it.width * it.height } ?: 0
+            out += Lens(id, focal, if (fov > 0f) fov else 0f, pixels)
+        }
+        return out.sortedByDescending { it.pixels }
+    }
+
+    private fun safeTraits(id: String): CameraCharacteristics? = try {
+        manager?.getCameraCharacteristics(id)
+    } catch (e: Exception) {
+        null
+    }
+
     /** Switch between the rear lenses and show which one is open. */
     private fun cycleCamera() {
         if (backIds.size <= 1) {
-            toast("Другая камера не найдена")
+            toast("Система отдаёт только один задний объектив")
             return
         }
         val current = backIds.indexOf(cameraId)
@@ -695,7 +799,8 @@ class ScanActivity : Activity() {
         if (preview.isAvailable) configureTransform(preview.width, preview.height)
     }
 
-    private fun cycleFlash() {        if (!flashAvailable) {
+    private fun cycleFlash() {
+        if (!flashAvailable) {
             toast(getString(R.string.scan_flash_off))
             return
         }
@@ -713,6 +818,7 @@ class ScanActivity : Activity() {
             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(Surface(preview.surfaceTexture))
                 applyFlash(this)
+                applyCrop(this)
                 focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
             }
             session.setRepeatingRequest(request.build(), null, handler)
@@ -724,7 +830,7 @@ class ScanActivity : Activity() {
     private fun choosePreview(sizes: Array<Size>, w: Int, h: Int): Size? {
         if (sizes.isEmpty()) return null
         // The document is the subject: a 4:3 stream has the same shape as the
-        // still capture and the least distortion. The view crops it.
+        // still capture and the least distortion.
         val fourThree = sizes.filter {
             it.width <= 1920 && it.height <= 1920 &&
                 abs(it.width.toFloat() / it.height - 4f / 3f) < 0.06f
@@ -747,7 +853,8 @@ class ScanActivity : Activity() {
                 .maxByOrNull { it.width * it.height }
     }
 
-    private fun chooseStill(sizes: Array<Size>): Size? {        if (sizes.isEmpty()) return null
+    private fun chooseStill(sizes: Array<Size>): Size? {
+        if (sizes.isEmpty()) return null
         return sizes.filter { it.width in 1200..2600 && it.height in 900..2600 }
             .minByOrNull { abs(it.width.toFloat() / it.height - 4f / 3f) }
             ?: sizes.filter { it.width <= 2600 }.maxByOrNull { it.width * it.height }
