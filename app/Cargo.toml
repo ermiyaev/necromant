@@ -1,6 +1,6 @@
-[package]
+﻿[package]
 name = "lbp810-capsule"
-version = "0.13.17"
+version = "0.13.18"
 edition = "2021"
 
 [dependencies]

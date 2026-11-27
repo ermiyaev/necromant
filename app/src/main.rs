@@ -58,6 +58,7 @@ const BLUE: Color32 = Color32::from_rgb(0x74, 0xc0, 0xe8);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Page {
     Home,
+    Journal,
     Settings,
 }
 
@@ -183,7 +184,6 @@ struct App {
 
     /// The journal window: open or not, which entry is chosen, and the page
     /// drawn on the right.
-    journal_open: bool,
     journal_sel: Option<usize>,
     journal_image: Option<egui::TextureHandle>,
     journal_page: usize,
@@ -441,8 +441,7 @@ impl App {
                 Some(Instant::now())
             },
             intro_at: None,
-            journal_open: false,
-            journal_sel: None,
+                journal_sel: None,
             journal_image: None,
             journal_page: 0,
             journal_pages: 0,
@@ -2387,6 +2386,12 @@ impl App {
                     ui.label(RichText::new("·").size(14.0).color(DIM));
                     ui.add_space(2.0);
                     ui.label(RichText::new("LBP810").size(13.0).color(GREEN));
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            .size(10.0)
+                            .color(DIM),
+                    );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         // A real button: dark green, so it cannot be mistaken for
                         // the status lamp next to it.
@@ -2445,7 +2450,7 @@ impl App {
                         .main
                         .clicked()
                         {
-                            self.journal_open = true;
+                            self.page = Page::Journal;
                             self.journal_sel = None;
                             self.journal_image = None;
                             self.journal_files.clear();
@@ -2633,30 +2638,13 @@ impl App {
 
     /// The journal: printed jobs on the left, the chosen page on the right, with
     /// a way to print the same document again.
-    fn journal(&mut self, ctx: &egui::Context) {
-        if !self.journal_open {
-            return;
-        }
-        let mut open = true;
+    fn journal_page(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut repeat: Option<journal::Entry> = None;
         let mut clear = false;
         let mut goto: Option<usize> = None;
-        egui::Window::new(lang::tr("Журнал"))
-            .open(&mut open)
-            .default_width(940.0)
-            .default_height(580.0)
-            .min_width(900.0)
-            .resizable(true)
-            .frame(
-                Frame::none()
-                    .fill(CARD)
-                    .rounding(Rounding::same(12.0))
-                    .stroke(Stroke::new(1.0_f32, BORDER))
-                    .inner_margin(Margin::same(14.0)),
-            )
-            .show(ctx, |ui| {
+        {
+            {
                 let entries = journal::all();
-                ui.set_min_width(900.0);
                 if self.journal_sel.is_none() && !entries.is_empty() {
                     self.journal_sel = Some(0);
                     let first = entries[0].clone();
@@ -2678,7 +2666,7 @@ impl App {
                                     );
                                 }
                                 for (i, e) in entries.iter().enumerate() {
-                                    let mark = if e.ok { "" } else { "✕ " };
+                                    let mark = if e.ok { "" } else { "! " };
                                     // A file name can be a whole sentence; the list is
                                     // one fixed column, so it is shortened and the full
                                     // name stays in the tooltip.
@@ -2763,7 +2751,8 @@ impl App {
                         }
                     });
                 });
-            });
+            }
+        }
         if let Some(page) = goto {
             self.journal_page = page;
             if let Some(path) = self.journal_files.get(page) {
@@ -2779,9 +2768,6 @@ impl App {
         }
         if let Some(e) = repeat {
             self.repeat_journal(&e);
-        }
-        if !open {
-            self.journal_open = false;
         }
     }
 
@@ -4766,7 +4752,6 @@ impl eframe::App for App {
         self.top_bar(ctx);
         self.footer(ctx);
         self.intro(ctx);
-        self.journal(ctx);
         egui::CentralPanel::default()
             .frame(Frame::none().fill(BG).inner_margin(Margin::symmetric(26.0, 10.0)))
             .show(ctx, |ui| match self.page {
@@ -4774,6 +4759,11 @@ impl eframe::App for App {
                     egui::ScrollArea::vertical()
                         .auto_shrink([false, false])
                         .show(ui, |ui| self.home(ui, ctx));
+                }
+                Page::Journal => {
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| self.journal_page(ui, ctx));
                 }
                 Page::Settings => {
                     let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
@@ -5451,6 +5441,7 @@ fn parse_page(name: &str) -> Option<Page> {
     match name.to_ascii_lowercase().as_str() {
         "home" | "главная" | "main" => Some(Page::Home),
         "settings" | "настройки" | "настройка" => Some(Page::Settings),
+        "journal" | "журнал" => Some(Page::Journal),
         _ => None,
     }
 }
@@ -5468,8 +5459,32 @@ fn parse_demo(name: &str) -> Demo {
     }
 }
 
+/// An exclusive lock file: the second process cannot open it and exits.
+fn single_instance() -> Option<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let path = crate::sys::app_dir().join("capsule.lock");
+    let _ = std::fs::create_dir_all(crate::sys::app_dir());
+    std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .share_mode(0)
+        .open(path)
+        .ok()
+}
+
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    // One capsule at a time. A second copy opened by hand while the autostart
+    // one is running used to fight the first for the print queue and the port,
+    // and jobs got stuck between them.
+    if !args.iter().any(|a| a.starts_with("--")) {
+        if let Some(_lock) = single_instance() {
+            // Keep the handle alive for the whole run.
+            std::mem::forget(_lock);
+        } else {
+            return Ok(());
+        }
+    }
     // The release program is built for the Windows GUI subsystem, so it starts
     // with no console and `println!` from a check (`--queue-probe`, `--xps-render`)
     // would vanish. When any switch is given, borrow the console of the shell
@@ -6403,7 +6418,7 @@ fn main() -> eframe::Result<()> {
             app.scroll = scroll;
             app.intro_at = intro_at;
             if args.iter().any(|a| a == "--journal") {
-                app.journal_open = true;
+                app.page = Page::Journal;
             }
             if args.iter().any(|a| a == "--no-intro") {
                 app.intro_start = None;
