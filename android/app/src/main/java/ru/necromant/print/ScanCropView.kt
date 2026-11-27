@@ -632,17 +632,13 @@ class ScanCropView @JvmOverloads constructor(
             val r = (c shr 16) and 0xff
             val g = (c shr 8) and 0xff
             val b = c and 0xff
-            val max = max(r, max(g, b))
-            val min = min(r, min(g, b))
-            val sat = max - min
             val lum = (299 * r + 587 * g + 114 * b) / 1000
-            // A blue or green pen barely stands out by saturation after JPEG:
-            // what gives it away is the colour itself, not how strong it is.
-            val colourCast = max(b - max(r, g), 0)
-            val ink = lum in 25..235 && (colourCast > 12 || sat > 32)
-            if (ink) {
-                val paper = (lum + 130).coerceAtMost(255)
-                pixels[i] = Color.rgb(paper, paper, paper)
+            // A pen leaves a colour, a printer leaves grey. How strong that
+            // colour is does not matter: even a dark teal stroke differs from
+            // its own grey by 30-40, while черный текст differs by 2-3.
+            val chroma = max(abs(r - g), max(abs(g - b), abs(r - b)))
+            if (lum in 20..235 && chroma > 12) {
+                pixels[i] = Color.rgb(242, 242, 242)
             }
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
