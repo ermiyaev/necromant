@@ -1,8 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fillViewport="true">
+    android:orientation="vertical">
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
 
     <ru.necromant.print.MaxWidthLinearLayout
             android:layout_gravity="center_horizontal"
@@ -27,6 +33,19 @@
                 android:text="@string/print_title"
                 android:textSize="24sp"
                 android:textStyle="bold" />
+
+            <ImageView
+                android:id="@+id/lock"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:contentDescription="@string/print_unlock"
+                android:focusable="true"
+                android:padding="12dp"
+                android:src="@drawable/ic_lock"
+                android:tint="?attr/accent" />
 
             <TextView
                 android:id="@+id/back"
@@ -119,18 +138,6 @@
                 android:textSize="18sp"
                 android:visibility="gone" />
 
-            <ImageView
-                android:id="@+id/lock"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/pill_outline"
-                android:clickable="true"
-                android:contentDescription="@string/print_unlock"
-                android:focusable="true"
-                android:padding="12dp"
-                android:src="@drawable/ic_lock"
-                android:tint="?attr/accent" />
         </LinearLayout>
 
         <TextView
@@ -549,6 +556,28 @@
             </RadioGroup>
         </LinearLayout>
 
+
+        </ru.necromant.print.MaxWidthLinearLayout>
+    </ScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="?attr/cardColor"
+            android:orientation="vertical"
+            android:paddingStart="20dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="16dp">
+
+        <TextView
+            android:id="@+id/result"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="?attr/muted"
+            android:textSize="13sp" />
+
         <LinearLayout
             android:id="@+id/saveRow"
             android:layout_width="match_parent"
@@ -596,12 +625,5 @@
             android:text="@string/print_now"
             android:textColor="?attr/onAccent" />
 
-        <TextView
-            android:id="@+id/result"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:textColor="?attr/muted"
-            android:textSize="13sp" />
-    </ru.necromant.print.MaxWidthLinearLayout>
-</ScrollView>
+        </LinearLayout>
+    </LinearLayout>
