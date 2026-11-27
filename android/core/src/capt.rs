@@ -761,9 +761,27 @@ pub fn present(host: &str, port: u16) -> bool {
 pub fn printer_info(host: &str, port: u16) -> Result<String, String> {
     let mut printer = Printer::open_net(host, port)?;
     let info = printer.info()?;
-    let model = if info.device_id == 1 { "LBP-810" } else { "CAPT" };
+    let model = if info.device_id == 0xA4 || info.device_id == 1 {
+        "LBP-810"
+    } else {
+        "CAPT"
+    };
+    let state = match printer.status_paper() {
+        Ok(st) => {
+            if let Some(fault) = st.engine_fault() {
+                fault.to_string()
+            } else if !st.online() {
+                "ждёт задания".to_string()
+            } else if !st.paper_loaded() {
+                "нет бумаги".to_string()
+            } else {
+                "онлайн".to_string()
+            }
+        }
+        Err(_) => "состояние неизвестно".to_string(),
+    };
     Ok(format!(
-        "{model} · прошивка {}.{} · блок {} байт",
+        "{model} · прошивка {}.{} · блок {} байт · {state}",
         info.version_major, info.version_minor, info.block_size
     ))
 }
@@ -831,5 +849,16 @@ mod golden {
         assert_eq!(u16::from_le_bytes([p[28], p[29]]), 6778);
         assert_eq!(u16::from_le_bytes([p[30], p[31]]), 4960);
         assert_eq!(u16::from_le_bytes([p[32], p[33]]), 7015);
+    }
+}
+
+#[cfg(test)]
+mod live {
+    #[test]
+    #[ignore = "asks the printer on the local network"]
+    fn reads_the_real_printer() {
+        let text = super::printer_info("192.168.1.2", 9100).expect("printer answered");
+        println!("{text}");
+        assert!(text.contains("LBP-810"));
     }
 }
