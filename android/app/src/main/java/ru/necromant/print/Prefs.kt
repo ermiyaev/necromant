@@ -55,9 +55,20 @@ object Prefs {
         p(c).edit().putInt("turn_$id", turn).apply()
     }
 
-    /** 100 — as scanned; below lightens, above darkens the ink for printing. */
-    fun contrast(c: Context): Int = p(c).getInt("contrast", 100)
+    /**
+     * Percent of the print gamma: 100 is the scan as it is, 320 is what this
+     * printer needed to put a pale pencil line on paper. Below 100 lightens.
+     */
+    fun contrast(c: Context): Int {
+        val prefs = p(c)
+        // The scale changed: 100 now means "as scanned" and the useful range is
+        // 200-400, so a value saved on the old 40-200 scale is reset once.
+        if (!prefs.getBoolean("contrast_v2", false)) {
+            prefs.edit().putInt("contrast", 320).putBoolean("contrast_v2", true).apply()
+        }
+        return prefs.getInt("contrast", 320)
+    }
     fun setContrast(c: Context, value: Int) {
-        p(c).edit().putInt("contrast", value.coerceIn(40, 200)).apply()
+        p(c).edit().putInt("contrast", value.coerceIn(40, 400)).apply()
     }
 }

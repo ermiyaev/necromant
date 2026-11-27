@@ -23,14 +23,14 @@ object CaptPrint {
      * to stay white while a pale pencil line gets darker. 70 lightens, 140
      * darkens; the printer's threshold then decides what survives.
      */
-    fun gammaOf(contrast: Int): Double = 1.0 + (contrast.coerceIn(40, 200) - 100) / 160.0
+    fun gammaOf(contrast: Int): Double = contrast.coerceIn(40, 400) / 100.0
 
     fun gammaByte(grey: Int, contrast: Int): Int {
         val v = grey.coerceIn(0, 255) / 255.0
         return (255.0 * Math.pow(v, gammaOf(contrast))).toInt().coerceIn(0, 255)
     }
 
-    private val LUT_100 = (40..200 step 5).associateWith { level ->
+    private val LUT_100 = (40..400 step 10).associateWith { level ->
         IntArray(256) { gammaByte(it, level) }
     }
 

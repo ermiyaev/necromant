@@ -10,23 +10,8 @@ import kotlin.math.min
 
 /** Draws the sheet itself: white paper, the picture laid on it the way it will print. */
 object SheetRenderer {
-    /** Greyscale and the chosen print contrast in one filter. */
-    private fun filterOf(state: SheetState): ColorMatrixColorFilter {
-        val matrix = ColorMatrix().apply { setSaturation(if (state.gray) 0f else 1f) }
-        val c = (state.contrast.coerceIn(40, 200)) / 100f
-        val offset = 128f * (1f - c)
-        matrix.postConcat(
-            ColorMatrix(
-                floatArrayOf(
-                    c, 0f, 0f, 0f, offset,
-                    0f, c, 0f, 0f, offset,
-                    0f, 0f, c, 0f, offset,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            ),
-        )
-        return ColorMatrixColorFilter(matrix)
-    }
+    /** The preview bitmap already carries the print gamma; only grey is here. */
+    private val grayFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
 
     /** The sheet has the proportions of A4 and lies the way the job asks. */
     fun pageRect(width: Float, height: Float, landscape: Boolean): RectF {
@@ -50,7 +35,7 @@ object SheetRenderer {
         canvas.save()
         canvas.clipRect(page)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = filterOf(state)
+            if (state.gray) colorFilter = grayFilter
         }
         val turned = state.rotation % 180 != 0
         val shownW = if (turned) bitmap.height else bitmap.width

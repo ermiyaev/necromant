@@ -16,7 +16,7 @@ import java.io.ByteArrayOutputStream
  */
 object ContrastTest {
 
-    val LEVELS = intArrayOf(70, 85, 100, 120, 140)
+    val LEVELS = intArrayOf(150, 225, 300, 375)
 
     /** Blocking: call from a worker thread. Returns "" when the job went out. */
     fun print(context: Context, host: String): String {
@@ -36,7 +36,7 @@ object ContrastTest {
             paint.style = Paint.Style.FILL
             paint.color = Color.BLACK
             paint.textSize = 15f
-            canvas.drawText("Контраст $level", 22f, top + 20f, paint)
+            canvas.drawText("Контраст $level%", 22f, top + 20f, paint)
 
             // The classic Russian pangram: every letter, ordinary text.
             paint.color = grey(120)

@@ -167,12 +167,8 @@ class PrintActivity : Activity() {
                 contrastValue.text = "$value%"
                 if (!fromUser) return
                 Prefs.setContrast(this@PrintActivity, value)
-                sheets.forEach {
-                    it.contrast = value
-                    it.touch()
-                }
-                preview.invalidate()
-                fullView?.invalidate()
+                sheets.forEach { it.contrast = value }
+                refreshContrast(value)
             }
 
             override fun onStartTrackingTouch(bar: SeekBar?) = Unit
@@ -585,7 +581,10 @@ class PrintActivity : Activity() {
             runOnUiThread {
                 if (token != renderToken || index != current) return@runOnUiThread
                 counts[index] = count
-                if (picture != null) sheets[index].bitmap = picture
+                if (picture != null) {
+                    originals[index] = picture
+                    sheets[index].bitmap = withGamma(picture, Prefs.contrast(this))
+                }
                 if (picture != null) {
                     preview.invalidate()
                     fullView?.invalidate()
@@ -661,6 +660,40 @@ class PrintActivity : Activity() {
 
     /** Pre-print is colour; this switches every sheet to the printer's view. */
     private var bwPreview = false
+
+    /** The untouched page bitmaps; the shown ones carry the print gamma. */
+    private val originals = mutableMapOf<Int, android.graphics.Bitmap>()
+
+    /** The same curve the printer gets, applied to the preview picture. */
+    private fun withGamma(source: android.graphics.Bitmap, percent: Int): android.graphics.Bitmap {
+        if (percent == 100) return source
+        val gamma = percent.coerceIn(40, 400) / 100.0
+        val lut = IntArray(256) { i ->
+            (255.0 * Math.pow(i / 255.0, gamma)).toInt().coerceIn(0, 255)
+        }
+        val out = source.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+        val pixels = IntArray(out.width * out.height)
+        out.getPixels(pixels, 0, out.width, 0, 0, out.width, out.height)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = lut[(c shr 16) and 0xff]
+            val g = lut[(c shr 8) and 0xff]
+            val b = lut[c and 0xff]
+            pixels[i] = (c and 0xff000000.toInt()) or (r shl 16) or (g shl 8) or b
+        }
+        out.setPixels(pixels, 0, out.width, 0, 0, out.width, out.height)
+        return out
+    }
+
+    private fun refreshContrast(value: Int) {
+        for ((index, original) in originals) {
+            val old = sheets[index].bitmap
+            sheets[index].bitmap = withGamma(original, value)
+            if (old != null && old !== original && old !== sheets[index].bitmap) old.recycle()
+        }
+        preview.invalidate()
+        fullView?.invalidate()
+    }
 
     private fun toggleBw(button: TextView) {
         bwPreview = !bwPreview
