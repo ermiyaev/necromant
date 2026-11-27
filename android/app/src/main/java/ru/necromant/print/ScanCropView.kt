@@ -9,7 +9,9 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -90,9 +92,12 @@ class ScanCropView @JvmOverloads constructor(
         private set
 
     private val density = resources.displayMetrics.density
-    private val cornerRadius = 26f * density
-    private val sideRadius = 20f * density
+    private val cornerRadius = 30f * density
+    private val sideRadius = 18f * density
     private val loupeRadius = 56f * density
+
+    /** The picture never reaches the screen edge: the system back gesture lives there. */
+    private val edgeInset = 30f * density
 
     init {
         paint.colorFilter = filterOf(0)
@@ -139,6 +144,45 @@ class ScanCropView @JvmOverloads constructor(
         invalidate()
     }
 
+    /**
+     * Turn the page a quarter clockwise. The frame is turned with it, so the
+     * already placed corners keep hugging the same edges of the sheet.
+     */
+    fun turnQuarter() {
+        val b = bitmap ?: return
+        val turned = try {
+            Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(90f) }, true)
+        } catch (e: Exception) {
+            return
+        }
+        val moved = FloatArray(8)
+        for (i in 0 until 4) {
+            val x = quad[i * 2]
+            val y = quad[i * 2 + 1]
+            moved[((i + 1) % 4) * 2] = 1f - y
+            moved[((i + 1) % 4) * 2 + 1] = x
+        }
+        bitmap = turned
+        moved.copyInto(quad)
+        userTouched = true
+        invalidate()
+        onChanged?.invoke()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        // A handle dragged at the very edge competes with the back gesture.
+        // Asking the system to ignore our edge strips makes the drag win.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && w > 0 && h > 0) {
+            val strip = (24f * density).toInt()
+            val tall = min(h, (200f * density).toInt())
+            systemGestureExclusionRects = listOf(
+                Rect(0, 0, strip, tall),
+                Rect(w - strip, 0, w, tall),
+            )
+        }
+    }
+
     /** Corners from the detector, in bitmap fractions, clockwise from top-left. */
     fun setQuad(corners: FloatArray) {
         if (corners.size != 8) return
@@ -152,7 +196,9 @@ class ScanCropView @JvmOverloads constructor(
     fun imageRect(): RectF {
         val b = bitmap ?: return RectF()
         if (b.width == 0 || b.height == 0 || width == 0 || height == 0) return RectF()
-        val k = min(width / b.width.toFloat(), height / b.height.toFloat())
+        val availW = (width - edgeInset * 2f).coerceAtLeast(1f)
+        val availH = (height - edgeInset * 2f).coerceAtLeast(1f)
+        val k = min(availW / b.width.toFloat(), availH / b.height.toFloat())
         val w = b.width * k
         val h = b.height * k
         val left = (width - w) / 2f
@@ -256,14 +302,28 @@ class ScanCropView @JvmOverloads constructor(
         canvas.drawLine(loupeX, loupeY - 12f * density, loupeX, loupeY + 12f * density, cross)
     }
 
+    /** The nearest handle wins: a corner is always preferred over a side. */
     private fun hit(x: Float, y: Float): Int {
+        var best = -1
+        var nearest = cornerRadius
         for (i in 0 until 4) {
-            if (hypot(x - screenX(i), y - screenY(i)) <= cornerRadius) return i
+            val d = hypot(x - screenX(i), y - screenY(i))
+            if (d <= nearest) {
+                nearest = d
+                best = i
+            }
         }
+        if (best >= 0) return best
+        nearest = sideRadius
         for (i in 0 until 4) {
             val m = midpoint(i)
-            if (hypot(x - m[0], y - m[1]) <= sideRadius) return 4 + i
+            val d = hypot(x - m[0], y - m[1])
+            if (d <= nearest) {
+                nearest = d
+                best = 4 + i
+            }
         }
+        if (best >= 0) return best
         if (inside(x, y)) return 8
         return -1
     }
@@ -448,10 +508,5 @@ class ScanCropView @JvmOverloads constructor(
             }
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        invalidate()
     }
 }

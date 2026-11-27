@@ -156,6 +156,10 @@ class ScanActivity : Activity() {
         findViewById<TextView>(R.id.autoCrop).setOnClickListener {
             cropView.bitmap?.let { detectEdges(it, force = true) }
         }
+        findViewById<TextView>(R.id.turnCrop).setOnClickListener {
+            cropView.turnQuarter()
+            cropView.postDelayed({ cropView.bitmap?.let { detectEdges(it, force = true) } }, 120)
+        }
 
         preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                 openCamera(width, height)
@@ -563,7 +567,8 @@ class ScanActivity : Activity() {
         overlay.setQuad(smoothQuad, stableFrames >= 3)
     }
 
-    private fun onJpeg(source: ImageReader) {        val image = try {
+    private fun onJpeg(source: ImageReader) {
+        val image = try {
             source.acquireLatestImage()
         } catch (e: Exception) {
             null
@@ -574,7 +579,10 @@ class ScanActivity : Activity() {
             buffer.get(bytes)
             val raw = File(cacheDir, "scan-raw-${System.currentTimeMillis()}.jpg")
             raw.writeBytes(bytes)
-            val page = normalizeFile(raw, captureTurn)
+            // netTurn() counts counter-clockwise (that is how the viewfinder is
+            // turned), while a bitmap rotation is clockwise. Passing it as is
+            // turned every page the wrong way.
+            val page = normalizeFile(raw, (360 - captureTurn) % 360)
             raw.delete()
             runOnUiThread {
                 taking = false

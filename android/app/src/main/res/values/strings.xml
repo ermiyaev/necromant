@@ -27,6 +27,8 @@
     <string name="quality_text">Текст</string>
     <string name="quality_photo">Фото</string>
 
+    <string name="print_turning">Поворачиваю…</string>
+    <string name="print_turned">Фото повёрнуто на 90°</string>
     <string name="print_title">Печать</string>
     <string name="print_pages">Страницы</string>
     <string name="print_pages_hint">Все</string>
@@ -86,6 +88,7 @@
     <string name="scan_page">Стр. %1$d / %2$d</string>
     <string name="scan_delete">Удалить</string>
     <string name="scan_auto">Авто</string>
+    <string name="scan_turn">↻ 90°</string>
     <string name="scan_color">Цвет</string>
     <string name="scan_gray">Документ</string>
     <string name="scan_bw">Текст</string>

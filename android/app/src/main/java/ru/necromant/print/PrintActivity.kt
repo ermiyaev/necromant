@@ -28,6 +28,8 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 
 /**
  * The screen between «выбрать файл» and paper: the sheet as it will print, with
@@ -53,7 +55,7 @@ class PrintActivity : Activity() {
         var pageSheet: IntArray = IntArray(0)
     }
 
-    private lateinit var items: List<Item>
+    private lateinit var items: MutableList<Item>
     private lateinit var name: String
     private var isPdf = false
     private var pageCount = 1
@@ -105,6 +107,7 @@ class PrintActivity : Activity() {
             return
         }
         items = uris.map { Item(it, displayName(it), contentResolver.getType(it) ?: "") }
+            .toMutableList()
         counts = IntArray(items.size) { 1 }
         pageOf = IntArray(items.size)
         name = items.first().name
@@ -571,8 +574,58 @@ class PrintActivity : Activity() {
         syncing = false
     }
 
-    private fun openFullPreview() {
-        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+    /**
+     * Turn the picture itself a quarter clockwise, so the file is upright from
+     * then on: the same absolute 90/180/270/360 steps, however many times the
+     * button is pressed. A collage is left alone.
+     */
+    private fun rotateCurrentImage() {
+        val index = current
+        val item = items[index]
+        if (!item.isImage) return
+        toast(getString(R.string.print_turning))
+        Thread {
+            val file = try {
+                turnImageFile(item.uri)
+            } catch (e: Exception) {
+                null
+            }
+            runOnUiThread {
+                if (file == null) {
+                    toast(getString(R.string.print_no_size))
+                    return@runOnUiThread
+                }
+                items[index] = Item(Uri.fromFile(file), item.name, "image/jpeg")
+                // The new picture must actually be read again: showItem keeps
+                // the old bitmap when it is already there.
+                sheets[index].bitmap = null
+                sheets[index].rotation = 0
+                sheets[index].touch()
+                showItem(index)
+                toast(getString(R.string.print_turned))
+            }
+        }.start()
+    }
+
+    private fun turnImageFile(uri: Uri): File? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > 2400 || bounds.outHeight / sample > 2400) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val source = contentResolver.openInputStream(uri)
+            ?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
+        val matrix = android.graphics.Matrix().apply { postRotate(90f) }
+        val turned = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        if (turned !== source) source.recycle()
+        val file = File(cacheDir, "turn-${System.currentTimeMillis()}.jpg")
+        FileOutputStream(file).use { turned.compress(Bitmap.CompressFormat.JPEG, 95, it) }
+        turned.recycle()
+        return file
+    }
+
+    private fun openFullPreview() {        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
@@ -682,10 +735,22 @@ class PrintActivity : Activity() {
             setTextColor(Color.WHITE)
         }
         val reset = icon(R.drawable.ic_reset).apply { setOnClickListener { sheet.reset() } }
+        // A page that came out sideways is fixed here, not by tilting the phone.
+        val turn = TextView(this).apply {
+            text = getString(R.string.scan_turn)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+            setBackgroundResource(R.drawable.pill_outline)
+            isClickable = true
+            setPadding(dp(10), 0, dp(10), 0)
+        }
+        turn.setOnClickListener { rotateCurrentImage() }
         nav.addView(prev)
         nav.addView(index, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         nav.addView(next)
-        nav.addView(reset, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(10) })
+        nav.addView(turn, LinearLayout.LayoutParams(dp(62), dp(44)).apply { marginStart = dp(10) })
+        nav.addView(reset, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) })
         root.addView(nav)
 
         // Pages of a document, and the lock that allows moving its layout.
@@ -744,7 +809,15 @@ class PrintActivity : Activity() {
             )
             modeRow.visibility = if (on) View.VISIBLE else View.GONE
             styleModes(gridButton, freeButton, collageView.grid)
-            nav.visibility = if (!on && items.size > 1) View.VISIBLE else View.GONE
+            nav.visibility = if (!on && (items.size > 1 || items[current].isImage)) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+            val many = items.size > 1
+            prev.visibility = if (many) View.VISIBLE else View.GONE
+            next.visibility = if (many) View.VISIBLE else View.GONE
+            turn.visibility = if (!on && items[current].isImage) View.VISIBLE else View.GONE
             pageNav.visibility = if (!on && documentMode) View.VISIBLE else View.GONE
             hint.text = getString(
                 when {
