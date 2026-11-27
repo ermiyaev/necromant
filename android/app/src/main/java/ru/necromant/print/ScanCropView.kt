@@ -724,26 +724,32 @@ class ScanCropView @JvmOverloads constructor(
                 var r = (((c shr 16) and 0xff) * gain).toInt()
                 var g = (((c shr 8) and 0xff) * gain).toInt()
                 var b = ((c and 0xff) * gain).toInt()
-                // Paper, not a bright grey: only where the paper itself was
-                // bright enough, so a dark object is never bleached.
-                if (background > 150f && r > 236 && g > 236 && b > 236) {
+                var mean = (r + g + b) / 3
+                var chroma = max(r, max(g, b)) - min(r, min(g, b))
+                // Paper is grey. Whatever faint blue or green tint the lamp and
+                // the JPEG left in a bright, almost neutral pixel is noise, and
+                // dividing by the paper turned it into speckles.
+                if (mean > 190 && chroma < 35) {
+                    r = mean
+                    g = mean
+                    b = mean
+                } else if (mean in 20..230 && chroma > 20) {
+                    // Ink stays ink: a coloured stroke is deepened a little and
+                    // lifted, otherwise the division leaves it washed out.
+                    r = (mean + (r - mean) * 1.2f).toInt()
+                    g = (mean + (g - mean) * 1.2f).toInt()
+                    b = (mean + (b - mean) * 1.2f).toInt()
+                    if (chroma > 35) {
+                        r = (r * 0.94f).toInt()
+                        g = (g * 0.94f).toInt()
+                        b = (b * 0.94f).toInt()
+                    }
+                }
+                // Bright paper snaps to pure white, the way a scan should look.
+                if (mean > 243 && background > 150f) {
                     r = 255
                     g = 255
                     b = 255
-                }
-                val mean = (r + g + b) / 3
-                val sat = max(r, max(g, b)) - min(r, min(g, b))
-                if (mean in 20..245) {
-                    r = (mean + (r - mean) * 1.25f).toInt()
-                    g = (mean + (g - mean) * 1.25f).toInt()
-                    b = (mean + (b - mean) * 1.25f).toInt()
-                }
-                // Ink should stay ink: a coloured stroke is deepened a little,
-                // otherwise dividing by the paper leaves it washed out.
-                if (sat > 35) {
-                    r = (r * 0.92f).toInt()
-                    g = (g * 0.92f).toInt()
-                    b = (b * 0.92f).toInt()
                 }
                 pixels[y * w + x] = Color.rgb(
                     r.coerceIn(0, 255),
