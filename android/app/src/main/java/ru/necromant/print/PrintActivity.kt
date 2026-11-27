@@ -739,7 +739,7 @@ class PrintActivity : Activity() {
             return
         }
         val levels = intArrayOf(70, 85, 100, 120, 140)
-        toast(getString(R.string.print_saving))
+        toast(getString(R.string.print_test_preparing))
         Thread {
             val document = PdfDocument()
             val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
@@ -767,7 +767,7 @@ class PrintActivity : Activity() {
                 this,
                 out.toByteArray(),
                 host,
-                listOf(0..0),
+                listOf(1..1),
                 "text",
                 100,
             ) { _, _ -> }
