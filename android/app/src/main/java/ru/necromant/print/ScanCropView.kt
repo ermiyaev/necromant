@@ -116,6 +116,19 @@ class ScanCropView @JvmOverloads constructor(
                 ),
             ),
         )
+        // «Без почерка» cannot be previewed with a matrix; the preview just
+        // dims the colour so the difference is visible.
+        5 -> ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.15f) })
+        4 -> ColorMatrixColorFilter(
+            ColorMatrix(
+                floatArrayOf(
+                    1.08f, 0f, 0f, 0f, 26f,
+                    0f, 1.08f, 0f, 0f, 26f,
+                    0f, 0f, 1.08f, 0f, 26f,
+                    0f, 0f, 0f, 1f, 0f,
+                ),
+            ),
+        )
         // «Свет» is previewed as a brightened page; the real pass runs on the
         // cropped bitmap, where every pixel is available.
         3 -> ColorMatrixColorFilter(
@@ -507,6 +520,8 @@ class ScanCropView @JvmOverloads constructor(
             1 -> clean(out, false)
             2 -> clean(out, true)
             3 -> lightClean(out)
+            4 -> shadowsOut(out)
+            5 -> inkOut(out)
         }
         return out
     }
@@ -580,6 +595,85 @@ class ScanCropView @JvmOverloads constructor(
      * shadows go, colour stays.
      */
     /**
+     * «Без теней», gentler than «свет»: the lamp gradient is flattened but the
+     * page keeps its natural tone instead of being pushed to pure white.
+     */
+    private fun shadowsOut(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3) return
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val stride = w + 1
+        val sum = LongArray(stride * (h + 1))
+        for (y in 0 until h) {
+            var row = 0L
+            for (x in 0 until w) {
+                val c = pixels[y * w + x]
+                val lum = (299 * ((c shr 16) and 0xff) +
+                    587 * ((c shr 8) and 0xff) +
+                    114 * (c and 0xff)) / 1000
+                row += lum.toLong()
+                sum[(y + 1) * stride + x + 1] = sum[y * stride + x + 1] + row
+            }
+        }
+        val radius = (min(w, h) / 10).coerceAtLeast(16)
+        for (y in 0 until h) {
+            val y0 = (y - radius).coerceAtLeast(0)
+            val y1 = (y + radius).coerceAtMost(h - 1)
+            for (x in 0 until w) {
+                val x0 = (x - radius).coerceAtLeast(0)
+                val x1 = (x + radius).coerceAtMost(w - 1)
+                val area = (x1 - x0 + 1).toLong() * (y1 - y0 + 1)
+                val s = sum[(y1 + 1) * stride + x1 + 1] -
+                    sum[y0 * stride + x1 + 1] -
+                    sum[(y1 + 1) * stride + x0] +
+                    sum[y0 * stride + x0]
+                val background = (s / area).coerceAtLeast(8)
+                // Half way to white: shadow gone, the page still a photograph.
+                val gain = (1f + (215f / background - 1f) * 0.65f).coerceIn(0.8f, 2f)
+                val c = pixels[y * w + x]
+                pixels[y * w + x] = Color.rgb(
+                    ((((c shr 16) and 0xff) * gain).toInt()).coerceIn(0, 255),
+                    ((((c shr 8) and 0xff) * gain).toInt()).coerceIn(0, 255),
+                    (((c and 0xff) * gain).toInt()).coerceIn(0, 255),
+                )
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    /**
+     * «Без почерка»: a blue or green pen is dropped, the printed text stays.
+     * Handwriting is the only strongly coloured thing on a page, so a pixel
+     * whose colour is far from grey becomes paper.
+     */
+    private fun inkOut(bitmap: Bitmap) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3) return
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            val r = (c shr 16) and 0xff
+            val g = (c shr 8) and 0xff
+            val b = c and 0xff
+            val max = max(r, max(g, b))
+            val min = min(r, min(g, b))
+            val sat = max - min
+            val lum = (299 * r + 587 * g + 114 * b) / 1000
+            // Coloured ink, not a grey shadow: enough saturation, not black.
+            if (sat > 45 && lum > 40) {
+                val paper = (lum + 150).coerceAtMost(255)
+                pixels[i] = Color.rgb(paper, paper, paper)
+            }
+        }
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        clean(bitmap, false)
+    }
+
+    /**
      * The expensive pass, «свет»: a lamp hotspot or a shadow is divided out of
      * every colour channel at once, so the paper turns white while a stamp or
      * a blue pen keeps its colour. Levels are then stretched and the colour is
@@ -625,6 +719,14 @@ class ScanCropView @JvmOverloads constructor(
                 var r = (((c shr 16) and 0xff) * gain).toInt()
                 var g = (((c shr 8) and 0xff) * gain).toInt()
                 var b = ((c and 0xff) * gain).toInt()
+                // CamScanner's magic light pushes the paper to pure white, not
+                // merely to a bright grey: anything close to white is snapped
+                // there, while ink keeps its tone.
+                if (r > 232 && g > 232 && b > 232) {
+                    r = 255
+                    g = 255
+                    b = 255
+                }
                 val mean = (r + g + b) / 3
                 if (mean < 245) {
                     r = (mean + (r - mean) * 1.12f).toInt()

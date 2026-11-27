@@ -171,6 +171,13 @@ class PrintActivity : Activity() {
             sheet.touch()
         }
         findViewById<ImageView>(R.id.reset).setOnClickListener { sheet.reset() }
+        // Colour is the normal view now; the printer is black and white, so a
+        // separate button shows exactly what it will produce.
+        val bwButton = findViewById<TextView>(R.id.bwToggle)
+        bwButton.setOnClickListener { toggleBw(bwButton) }
+        findViewById<TextView>(R.id.saveGallery).setOnClickListener { savePages(false) }
+        findViewById<TextView>(R.id.savePdf).setOnClickListener { savePages(true) }
+
         findViewById<TextView>(R.id.prevItem).setOnClickListener {
             if (current > 0) showItem(current - 1)
         }
@@ -624,6 +631,66 @@ class PrintActivity : Activity() {
         turned.recycle()
         return file
     }
+
+    /** Pre-print is colour; this switches every sheet to the printer's view. */
+    private var bwPreview = false
+
+    private fun toggleBw(button: TextView) {
+        bwPreview = !bwPreview
+        for (state in sheets) {
+            state.gray = bwPreview
+            state.touch()
+        }
+        styleBw(button)
+        preview.invalidate()
+        fullView?.invalidate()
+    }
+
+    private fun styleBw(button: TextView) {
+        button.setBackgroundResource(
+            if (bwPreview) R.drawable.pill_accent else R.drawable.pill_outline,
+        )
+        button.setTextColor(
+            if (bwPreview) attrColor(R.attr.onAccent) else accentColor(),
+        )
+    }
+
+    /**
+     * Two ways out of the scan: the cropped picture itself, with no sheet
+     * behind it, or a PDF where every page sits on A4 exactly as it was laid
+     * out in the pre-print window.
+     */
+    private fun savePages(pdf: Boolean) {
+        val states = sections()
+        if (states.isEmpty()) {
+            toast(getString(R.string.print_no_size))
+            return
+        }
+        toast(getString(R.string.print_saving))
+        val name = "scan-" + System.currentTimeMillis()
+        Thread {
+            val ok = if (pdf) {
+                CollageSaver.sheetsPdf(this, states, name)
+            } else {
+                var all = true
+                states.forEachIndexed { i, state ->
+                    val bitmap = state.bitmap
+                    if (bitmap == null) {
+                        all = false
+                    } else if (!CollageSaver.page(this, bitmap.copy(Bitmap.Config.ARGB_8888, false), "$name-$i")) {
+                        all = false
+                    }
+                }
+                all
+            }
+            runOnUiThread {
+                toast(getString(if (ok) R.string.print_saved else R.string.print_save_failed))
+            }
+        }.start()
+    }
+
+    /** One sheet state per file in the queue, in order. */
+    private fun sections(): List<SheetState> = sheets.take(items.size)
 
     private fun openFullPreview() {        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
         val root = LinearLayout(this).apply {

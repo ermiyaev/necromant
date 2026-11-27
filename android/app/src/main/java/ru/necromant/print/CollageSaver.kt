@@ -14,14 +14,20 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * Writes a collage out of the app: a picture for the gallery or a one-page PDF.
- * Android 10+ needs no permission; Android 8 and 9 write into the public
- * folders, so the screen asks for the old storage permission first.
+ * Writes results out of the app: a picture for the gallery or a PDF. Android
+ * 10+ needs no permission; Android 8 and 9 write into the public folders, so
+ * the screen asks for the old storage permission first.
  */
 object CollageSaver {
     /** Blocking: call from a worker thread. */
-    fun gallery(activity: Activity, layer: CollageView.Layer, name: String): Boolean = try {
-        val bitmap = CollageView.render(layer, 1654)
+    fun gallery(activity: Activity, layer: CollageView.Layer, name: String): Boolean =
+        saveImage(activity, CollageView.render(layer, 1654), name)
+
+    /** One scan page as it was cropped: no sheet, no margins. */
+    fun page(activity: Activity, bitmap: Bitmap, name: String): Boolean =
+        saveImage(activity, bitmap, name)
+
+    private fun saveImage(activity: Activity, bitmap: Bitmap, name: String): Boolean = try {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
@@ -61,18 +67,49 @@ object CollageSaver {
                 null,
             )
             true
-        }.also { bitmap.recycle() }
+        }
     } catch (e: Exception) {
         false
+    } finally {
+        bitmap.recycle()
     }
 
     /** Blocking: call from a worker thread. */
-    fun pdf(activity: Activity, layer: CollageView.Layer, name: String): Boolean = try {
+    fun pdf(activity: Activity, layer: CollageView.Layer, name: String): Boolean =
+        savePdf(activity, name) { document ->
+            val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
+            page.canvas.drawColor(Color.WHITE)
+            CollageView.drawLayer(page.canvas, RectF(0f, 0f, 595f, 842f), layer)
+            document.finishPage(page)
+        }
+
+    /**
+     * The scanned pages as they stand in the pre-print window: each one on its
+     * own A4 sheet, turned and scaled the way it was arranged.
+     */
+    fun sheetsPdf(activity: Activity, sheets: List<SheetState>, name: String): Boolean =
+        savePdf(activity, name) { document ->
+            sheets.forEachIndexed { index, state ->
+                val landscape = state.landscape
+                val width = if (landscape) 842 else 595
+                val height = if (landscape) 595 else 842
+                val page = document.startPage(
+                    PdfDocument.PageInfo.Builder(width, height, index + 1).create(),
+                )
+                page.canvas.drawColor(Color.WHITE)
+                val rect = SheetRenderer.pageRect(width.toFloat(), height.toFloat(), landscape)
+                SheetRenderer.draw(page.canvas, rect, state)
+                document.finishPage(page)
+            }
+        }
+
+    private fun savePdf(
+        activity: Activity,
+        name: String,
+        fill: (PdfDocument) -> Unit,
+    ): Boolean = try {
         val document = PdfDocument()
-        val page = document.startPage(PdfDocument.PageInfo.Builder(595, 842, 1).create())
-        page.canvas.drawColor(Color.WHITE)
-        CollageView.drawLayer(page.canvas, RectF(0f, 0f, 595f, 842f), layer)
-        document.finishPage(page)
+        fill(document)
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, "$name.pdf")

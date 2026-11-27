@@ -29,6 +29,12 @@
 
     <string name="print_turning">Поворачиваю…</string>
     <string name="print_turned">Фото повёрнуто на 90°</string>
+    <string name="print_bw">Ч/Б</string>
+    <string name="print_save_gallery">В галерею</string>
+    <string name="print_save_pdf">В PDF</string>
+    <string name="print_saving">Сохраняю…</string>
+    <string name="print_saved">Сохранено</string>
+    <string name="print_save_failed">Не удалось сохранить</string>
     <string name="print_title">Печать</string>
     <string name="print_pages">Страницы</string>
     <string name="print_pages_hint">Все</string>
@@ -89,6 +95,8 @@
     <string name="scan_delete">Удалить</string>
     <string name="scan_auto">Авто</string>
     <string name="scan_turn">↻ 90°</string>
+    <string name="scan_shadows">Без теней</string>
+    <string name="scan_ink">Без почерка</string>
     <string name="scan_light">Свет</string>
     <string name="scan_color">Улучшить</string>
     <string name="scan_gray">Документ</string>

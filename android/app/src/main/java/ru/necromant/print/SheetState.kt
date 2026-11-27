@@ -18,8 +18,8 @@ class SheetState {
     var dy = 0f
     /** 0, 90, 180 or 270 degrees clockwise. */
     var rotation = 0
-    /** The printer is black and white, so the preview is too. */
-    var gray = true
+    /** Colour by default; the Ч/Б button shows how the printer will see it. */
+    var gray = false
     var changed: (() -> Unit)? = null
 
     fun touch() {

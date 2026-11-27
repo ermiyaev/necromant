@@ -1,5 +1,12 @@
 package ru.necromant.print
 
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
 import android.Manifest
 import android.app.Activity
 import android.content.Intent
@@ -50,14 +57,12 @@ import kotlin.math.max
  * four corners and clean it up. Pictures can also come from the gallery, many
  * at once. The finished pages go to the print screen as one queue.
  */
-class ScanActivity : Activity() {
+class ScanActivity : androidx.activity.ComponentActivity() {
     private val askCamera = 81
     private val openGallery = 82
     private val maxPages = 30
 
-    private lateinit var preview: TextureView
-    private lateinit var previewBox: FrameLayout
-    private lateinit var overlay: ScanOverlayView
+    private lateinit var preview: PreviewView
     private lateinit var cameraPane: View
     private lateinit var cropPane: View
     private lateinit var cropView: ScanCropView
@@ -72,47 +77,15 @@ class ScanActivity : Activity() {
     private val results = mutableListOf<File?>()
     private var index = 0
 
-    private var manager: CameraManager? = null
-    private var device: CameraDevice? = null
-    private var session: CameraCaptureSession? = null
-    private var reader: ImageReader? = null
-    private var cameraId: String? = null
-    private var sensorOrientation = 0
-    private var deviceDegrees = 0
-    private var orientationSensor: OrientationEventListener? = null
-    private var cropRegion: android.graphics.Rect? = null
-    private var previewSize: Size? = null
+    private var camera: ProcessCameraProvider? = null
+    private var activeCamera: androidx.camera.core.Camera? = null
+    private var imageCapture: ImageCapture? = null
     private var flashMode = 0
     private var flashAvailable = false
-    private var focusMode: Int? = null
-    private var backIds: List<String> = emptyList()
     private var taking = false
     private var detectToken = 0
-    /** Degrees to turn the captured JPEG; set at the moment of the shot. */
-    private var captureTurn = 0
-    /** Extra quarter-turns chosen by the person and remembered per camera. */
-    private var turnOffset = 0
     private var shutterPool: SoundPool? = null
     private var shutterId = 0
-    private var analysisReader: ImageReader? = null
-    private var analysisThread: ExecutorService? = null
-    @Volatile private var analysisBusy = false
-    private var lastAnalysisAt = 0L
-    private var smoothQuad: FloatArray? = null
-    private var stableFrames = 0
-    private var lastFoundAt = 0L
-    private var analysisFrames = 0
-    private var foundFrames = 0
-
-    /**
-     * The live outline is parked. It kept framing the cutting mat and the desk
-     * instead of the sheet, and it also cost a third camera stream, which some
-     * phones answered with a wrong picture shape. The frame is detected after
-     * the shot, on the full-size page, where colour and contrast can be used.
-     */
-    private val liveFrame = false
-    private var background: HandlerThread? = null
-    private var handler: Handler? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -123,8 +96,9 @@ class ScanActivity : Activity() {
         setContentView(R.layout.activity_scan)
 
         preview = findViewById(R.id.cameraPreview)
-        previewBox = findViewById(R.id.previewBox)
-        overlay = findViewById(R.id.scanOverlay)
+        // The whole frame, never stretched and never cropped to fill: the
+        // picture keeps the camera's own shape and is letterboxed instead.
+        preview.scaleType = PreviewView.ScaleType.FIT_CENTER
         cameraPane = findViewById(R.id.cameraPane)
         cropPane = findViewById(R.id.cropPane)
         cropView = findViewById(R.id.cropView)
@@ -134,15 +108,10 @@ class ScanActivity : Activity() {
         pageLabel = findViewById(R.id.pageLabel)
         nextButton = findViewById(R.id.nextPage)
 
-        background = HandlerThread("scan-camera").also { it.start() }
-        handler = Handler(background!!.looper)
-        manager = getSystemService(CameraManager::class.java)
-        analysisThread = Executors.newSingleThreadExecutor()
         // A soft two-note chime after a page is saved: the screen may be busy
         // with the next aim, and the shutter click is the only confirmation.
         shutterPool = SoundPool.Builder().setMaxStreams(2).build()
         shutterId = shutterPool?.load(this, R.raw.shutter, 1) ?: 0
-
         findViewById<TextView>(R.id.scanBack).setOnClickListener { finish() }
         findViewById<TextView>(R.id.scanGallery).setOnClickListener { pickFromGallery() }
         findViewById<View>(R.id.shutter).setOnClickListener { shoot() }
@@ -150,7 +119,6 @@ class ScanActivity : Activity() {
             if (pages.isNotEmpty()) showCrop(0)
         }
         findViewById<TextView>(R.id.flashMode).setOnClickListener { cycleFlash() }
-        findViewById<TextView>(R.id.cameraTurn).setOnClickListener { cycleTurn() }
         findViewById<TextView>(R.id.cropBack).setOnClickListener { showCamera() }
         findViewById<TextView>(R.id.deletePage).setOnClickListener { deletePage() }
         findViewById<TextView>(R.id.prevPage).setOnClickListener {
@@ -162,6 +130,8 @@ class ScanActivity : Activity() {
         findViewById<TextView>(R.id.filterGray).setOnClickListener { setFilter(1) }
         findViewById<TextView>(R.id.filterBw).setOnClickListener { setFilter(2) }
         findViewById<TextView>(R.id.filterLight).setOnClickListener { setFilter(3) }
+        findViewById<TextView>(R.id.filterShadows).setOnClickListener { setFilter(4) }
+        findViewById<TextView>(R.id.filterInk).setOnClickListener { setFilter(5) }
         findViewById<TextView>(R.id.autoCrop).setOnClickListener {
             cropView.bitmap?.let { detectEdges(it, force = true) }
         }
@@ -170,23 +140,6 @@ class ScanActivity : Activity() {
             cropView.postDelayed({ cropView.bitmap?.let { detectEdges(it, force = true) } }, 120)
         }
 
-        preview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {            override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
-                openCamera(width, height)
-            }
-
-            override fun onSurfaceTextureSizeChanged(
-                surface: SurfaceTexture,
-                width: Int,
-                height: Int,
-            ) = Unit
-
-            override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
-                closeCamera()
-                return true
-            }
-
-            override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
-        }
         if (resources.configuration.smallestScreenWidthDp >= 600) {
             // Tablet: two 200 dp buttons around the shutter, not two half-screen bars.
             val density = resources.displayMetrics.density
@@ -208,28 +161,10 @@ class ScanActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // The accelerometer tells which way the phone is actually held, even
-        // though the screen itself stays locked.
-        if (orientationSensor == null) {
-            orientationSensor = object : OrientationEventListener(this) {
-                override fun onOrientationChanged(orientation: Int) {
-                    if (orientation == ORIENTATION_UNKNOWN) return
-                    val quarter = ((orientation + 45) / 90) % 4
-                    val degrees = quarter * 90
-                    if (degrees == deviceDegrees) return
-                    deviceDegrees = degrees
-                    if (preview.isAvailable) configureTransform(preview.width, preview.height)
-                }
-            }
-        }
-        orientationSensor?.enable()
-        if (preview.isAvailable && cameraPane.visibility == View.VISIBLE && device == null) {
-            openCamera(preview.width, preview.height)
-        }
+        if (cameraPane.visibility == View.VISIBLE) openCamera()
     }
 
     override fun onPause() {
-        orientationSensor?.disable()
         closeCamera()
         super.onPause()
     }
@@ -237,11 +172,6 @@ class ScanActivity : Activity() {
     override fun onDestroy() {
         shutterPool?.release()
         shutterPool = null
-        analysisThread?.shutdownNow()
-        analysisThread = null
-        analysisReader?.close()
-        analysisReader = null
-        background?.quitSafely()
         super.onDestroy()
     }
 
@@ -250,471 +180,63 @@ class ScanActivity : Activity() {
     private fun hasCamera(): Boolean =
         checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
-    private fun openCamera(viewWidth: Int, viewHeight: Int) {
-        if (device != null || manager == null) return
+    /**
+     * Preview and still both come from CameraX, the documented camera path.
+     * It decides the picture's shape and its rotation itself and hands over a
+     * JPEG that is already upright; our own Camera2 arithmetic kept getting
+     * both wrong on this phone: a squashed viewfinder and a page turned by a
+     * quarter whoever held the phone.
+     */
+    private fun openCamera() {
+        if (camera != null) return
         if (!hasCamera()) {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), askCamera)
             return
         }
-        val cameraManager = manager ?: return
-        try {
-            // Android has no notion of a "main lens". The documented rule for
-            // every camera app is the first back-facing camera of the list;
-            // on a phone with a logical multi-camera that one camera already
-            // covers wide, main and tele, and the system picks the lens
-            // itself. Listing the physical lenses and opening one by hand is
-            // what produced the wrong frame and the broken geometry.
-            val ids = cameraManager.cameraIdList
-            fun isBack(candidate: String): Boolean = try {
-                cameraManager.getCameraCharacteristics(candidate)
-                    .get(CameraCharacteristics.LENS_FACING) ==
-                    CameraCharacteristics.LENS_FACING_BACK
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            try {
+                val provider = future.get()
+                provider.unbindAll()
+                val previewUseCase = Preview.Builder()
+                    .setTargetRotation(Surface.ROTATION_0)
+                    .build()
+                previewUseCase.setSurfaceProvider(preview.surfaceProvider)
+                val capture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                    .setTargetRotation(Surface.ROTATION_0)
+                    .build()
+                val bound = provider.bindToLifecycle(
+                    this,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    previewUseCase,
+                    capture,
+                )
+                camera = provider
+                activeCamera = bound
+                imageCapture = capture
+                flashAvailable = bound.cameraInfo.hasFlashUnit()
+                applyFlash()
             } catch (e: Exception) {
-                false
+                toast(getString(R.string.scan_camera_failed))
             }
-            backIds = ids.filter { isBack(it) }
-            val id = backIds.firstOrNull()
-                ?: ids.firstOrNull()
-                ?: run {
-                    toast(getString(R.string.scan_camera_failed))
-                    return
-                }
-            cameraId = id
-            turnOffset = Prefs.cameraTurn(this, id)
-            val traits = cameraManager.getCameraCharacteristics(id)
-            sensorOrientation = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
-            cropRegion = traits.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
-            flashAvailable = traits.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            val focal = traits.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
-                ?.firstOrNull()
-            android.util.Log.i("Scan", "camera=$id focal=$focal")
-            val map = traits.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                ?: return
-            val preview = choosePreview(
-                map.getOutputSizes(SurfaceTexture::class.java) ?: arrayOf(),
-                viewWidth,
-                viewHeight,
-            ) ?: return
-            val still = chooseStill(map.getOutputSizes(ImageFormat.JPEG) ?: arrayOf()) ?: return
-            previewSize = preview
-            val afModes = traits.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
-                ?: intArrayOf()
-            focusMode = when {
-                afModes.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) ->
-                    CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
-                afModes.contains(CaptureRequest.CONTROL_AF_MODE_AUTO) ->
-                    CaptureRequest.CONTROL_AF_MODE_AUTO
-                else -> null
-            }
-            android.util.Log.i(
-                "Scan",
-                "camera=$id preview=${preview.width}x${preview.height} " +
-                    "still=${still.width}x${still.height} sensor=$sensorOrientation",
-            )
-            this.preview.surfaceTexture?.setDefaultBufferSize(preview.width, preview.height)
-            val surface = Surface(this.preview.surfaceTexture)
-            reader?.close()
-            reader = ImageReader.newInstance(still.width, still.height, ImageFormat.JPEG, 2).apply {
-                setOnImageAvailableListener({ source -> onJpeg(source) }, handler)
-            }
-            val analysisSize = chooseAnalysis(
-                map.getOutputSizes(ImageFormat.YUV_420_888) ?: arrayOf(),
-                preview,
-            )
-            analysisReader?.close()
-            analysisReader = if (liveFrame) analysisSize?.let { chosen ->
-                ImageReader.newInstance(
-                    chosen.width,
-                    chosen.height,
-                    ImageFormat.YUV_420_888,
-                    2,
-                ).apply {
-                    setOnImageAvailableListener({ source -> onAnalysis(source) }, handler)
-                }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun applyFlash() {
+        val capture = imageCapture
+        if (capture != null) {
+            capture.flashMode = if (flashMode == 1) {
+                ImageCapture.FLASH_MODE_ON
             } else {
-                null
+                ImageCapture.FLASH_MODE_OFF
             }
-            cameraManager.openCamera(id, object : CameraDevice.StateCallback() {
-                override fun onOpened(camera: CameraDevice) {
-                    device = camera
-                    startSession(camera, surface)
-                }
-
-                override fun onDisconnected(camera: CameraDevice) {
-                    camera.close()
-                    device = null
-                }
-
-                override fun onError(camera: CameraDevice, error: Int) {
-                    camera.close()
-                    device = null
-                    runOnUiThread { toast(getString(R.string.scan_camera_failed)) }
-                }
-            }, handler)
-        } catch (e: Exception) {
-            toast(getString(R.string.scan_camera_failed))
         }
-    }
-
-    private fun startSession(camera: CameraDevice, surface: Surface) {
-        val still = reader?.surface ?: return
-        val surfaces = listOfNotNull(surface, still, if (liveFrame) analysisReader?.surface else null)
         try {
-            camera.createCaptureSession(
-                surfaces,
-                object : CameraCaptureSession.StateCallback() {
-                    override fun onConfigured(configured: CameraCaptureSession) {
-                        session = configured
-                        try {
-                            val request = camera.createCaptureRequest(
-                                CameraDevice.TEMPLATE_PREVIEW,
-                            ).apply {
-                                addTarget(surface)
-                                analysisReader?.surface?.let { addTarget(it) }
-                                applyFlash(this)
-                                applyCrop(this)
-                                focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
-                            }
-                            configured.setRepeatingRequest(request.build(), null, handler)
-                            runOnUiThread { configureTransform(preview.width, preview.height) }
-                        } catch (e: Exception) {
-                            // The preview stays black; taking a picture still works.
-                        }
-                    }
-
-                    override fun onConfigureFailed(configured: CameraCaptureSession) {
-                        // Three streams are not accepted by every camera. Drop
-                        // the analysis stream and keep the viewfinder working.
-                        if (analysisReader != null) {
-                            analysisReader?.close()
-                            analysisReader = null
-                            startSession(camera, surface)
-                        } else {
-                            runOnUiThread { toast(getString(R.string.scan_camera_failed)) }
-                        }
-                    }
-                },
-                handler,
-            )
+            activeCamera?.cameraControl?.enableTorch(flashMode == 2)
         } catch (e: Exception) {
-            toast(getString(R.string.scan_camera_failed))
+            // a camera without a torch simply ignores this
         }
-    }
-
-    /**
-     * Show the whole sensor. Some HALs start with a cropped region, which
-     * looks exactly like a longer lens; setting the active array back to its
-     * full size removes that.
-     */
-    private fun applyCrop(request: CaptureRequest.Builder) {
-        cropRegion?.let { request.set(CaptureRequest.SCALER_CROP_REGION, it) }
-    }
-
-    private fun applyFlash(request: CaptureRequest.Builder) {        request.set(
-            CaptureRequest.CONTROL_AE_MODE,
-            if (flashMode == 1) {
-                CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
-            } else {
-                CaptureRequest.CONTROL_AE_MODE_ON
-            },
-        )
-        request.set(
-            CaptureRequest.FLASH_MODE,
-            if (flashMode == 2) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
-        )
-    }
-
-    private fun shoot() {
-        val camera = device ?: return
-        val session = session ?: return
-        if (taking) return
-        taking = true
-        captureTurn = netTurn()
-        // A short system haptic: the finger knows the frame was taken before
-        // the eye finds the counter.
-        val feedback = if (Build.VERSION.SDK_INT >= 30) {
-            HapticFeedbackConstants.CONFIRM
-        } else {
-            HapticFeedbackConstants.VIRTUAL_KEY
-        }
-        preview.performHapticFeedback(feedback)
-        try {
-            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-                addTarget(reader?.surface ?: return)
-                applyFlash(this)
-                applyCrop(this)
-                focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
-                // Turn the bitmap ourselves: some phones both rotate the JPEG
-                // and write the same angle into EXIF, which turned the page a
-                // second time. Zero here, one exact turn in onJpeg.
-                set(CaptureRequest.JPEG_ORIENTATION, 0)
-            }
-            session.capture(request.build(), null, handler)
-        } catch (e: Exception) {
-            taking = false
-            toast(getString(R.string.scan_camera_failed))
-        }
-    }
-
-    /** A low-resolution YUV frame, every ~120 ms: enough for the live outline. */
-    private fun onAnalysis(reader: ImageReader) {
-        val image = try {
-            reader.acquireLatestImage()
-        } catch (e: Exception) {
-            null
-        } ?: return
-        try {
-            val now = SystemClock.elapsedRealtime()
-            if (analysisBusy || now - lastAnalysisAt < 120) return
-            lastAnalysisAt = now
-            analysisBusy = true
-            analysisFrames++
-            if (analysisFrames % 20 == 1) {
-                android.util.Log.i("Scan", "analysis frame $analysisFrames")
-            }
-            val w = image.width
-            val h = image.height
-            if (w <= 0 || h <= 0) {
-                analysisBusy = false
-                return
-            }
-            val plane = image.planes[0]
-            val buffer = plane.buffer
-            val rowStride = plane.rowStride
-            val pixelStride = plane.pixelStride
-            val gray = ByteArray(w * h)
-            val row = ByteArray(rowStride)
-            var at = 0
-            for (y in 0 until h) {
-                buffer.position(y * rowStride)
-                val n = minOf(buffer.remaining(), rowStride)
-                if (n <= 0) break
-                buffer.get(row, 0, n)
-                var x = 0
-                while (x < w) {
-                    gray[at++] = row[x * pixelStride]
-                    x++
-                }
-            }
-            val thread = analysisThread
-            if (thread == null || thread.isShutdown) {
-                analysisBusy = false
-                return
-            }
-            thread.execute {
-                val corners = try {
-                    Core.nativeDetectCorners(w, h, gray)
-                } catch (e: Throwable) {
-                    FloatArray(0)
-                }
-                analysisBusy = false
-                runOnUiThread { applyDetection(corners) }
-            }
-        } catch (e: Exception) {
-            analysisBusy = false
-        } finally {
-            image.close()
-        }
-    }
-
-    /**
-     * One smooth quad: reject a jump, ease the corners towards the new place,
-     * and call it steady after three frames that barely moved.
-     */
-    private fun applyDetection(found: FloatArray) {
-        if (isFinishing || isDestroyed) return
-        val now = SystemClock.elapsedRealtime()
-        if (found.size != 8) {
-            if (now - lastFoundAt > 700) {
-                smoothQuad = null
-                stableFrames = 0
-                overlay.setQuad(null, false)
-            }
-            return
-        }
-        lastFoundAt = now
-        foundFrames++
-        if (foundFrames % 20 == 1) {
-            android.util.Log.i("Scan", "quad " + found.joinToString(","))
-        }
-        val prev = smoothQuad
-        if (prev == null) {
-            smoothQuad = found.copyOf()
-            stableFrames = 0
-        } else {
-            var moved = 0f
-            for (i in 0 until 8) moved = max(moved, abs(found[i] - prev[i]))
-            if (moved > 0.12f) {
-                found.copyInto(prev)
-                stableFrames = 0
-            } else {
-                val a = 0.35f
-                for (i in 0 until 8) prev[i] = prev[i] * (1 - a) + found[i] * a
-                stableFrames = if (moved < 0.012f) stableFrames + 1 else 0
-            }
-        }
-        overlay.setQuad(smoothQuad, stableFrames >= 3)
-    }
-
-    private fun onJpeg(source: ImageReader) {
-        val image = try {
-            source.acquireLatestImage()
-        } catch (e: Exception) {
-            null
-        } ?: return
-        try {
-            val buffer = image.planes[0].buffer
-            val bytes = ByteArray(buffer.remaining())
-            buffer.get(bytes)
-            val raw = File(cacheDir, "scan-raw-${System.currentTimeMillis()}.jpg")
-            raw.writeBytes(bytes)
-            // netTurn() counts counter-clockwise (that is how the viewfinder is
-            // turned), while a bitmap rotation is clockwise. Passing it as is
-            // turned every page the wrong way.
-            val page = normalizeFile(raw, (360 - captureTurn) % 360)
-            raw.delete()
-            runOnUiThread {
-                taking = false
-                if (page != null) {
-                    addPage(page)
-                    shutterPool?.play(shutterId, 0.8f, 0.8f, 1, 0, 1f)
-                }
-            }
-        } catch (e: Exception) {
-            runOnUiThread { taking = false }
-        } finally {
-            image.close()
-        }
-    }
-
-    /** The one quarter-turn applied to both the preview and the saved page. */
-    private fun netTurn(): Int = ((360 - jpegOrientation()) + turnOffset) % 360
-
-    /**
-     * How far the picture must be turned to stand upright. The screen is
-     * locked to the way the scanner was opened, so the display rotation is a
-     * constant; what actually changes when someone turns the phone to scan a
-     * wide sheet is the device angle from the accelerometer. Without this the
-     * page came out sideways whenever the phone was held on its side.
-     */
-    private fun jpegOrientation(): Int {
-        val rotation = deviceDegrees
-        val facing = try {
-            manager?.getCameraCharacteristics(cameraId!!)
-                ?.get(CameraCharacteristics.LENS_FACING)
-        } catch (e: Exception) {
-            null
-        }
-        return if (facing == CameraCharacteristics.LENS_FACING_FRONT) {
-            (sensorOrientation + rotation) % 360
-        } else {
-            (sensorOrientation - rotation + 360) % 360
-        }
-    }
-
-    private fun configureTransform(viewWidth: Int, viewHeight: Int) {
-        val size = previewSize ?: return
-        val parent = previewBox.parent as? View ?: return
-        val pw = if (parent.width > 0) parent.width else viewWidth
-        val ph = if (parent.height > 0) parent.height else viewHeight
-        if (pw <= 0 || ph <= 0) return
-
-        // 1. The visible window takes the shape of the screen: 3:4 in
-        // portrait, 4:3 in landscape.
-        val portrait = ph >= pw
-        val boxAspect = if (portrait) 3f / 4f else 4f / 3f
-        var bw = pw
-        var bh = (bw / boxAspect).toInt()
-        if (bh > ph) {
-            bh = ph
-            bw = (bh * boxAspect).toInt()
-        }
-        val boxLp = previewBox.layoutParams as? FrameLayout.LayoutParams
-        if (boxLp != null && (boxLp.width != bw || boxLp.height != bh)) {
-            boxLp.width = bw
-            boxLp.height = bh
-            boxLp.gravity = Gravity.CENTER
-            previewBox.layoutParams = boxLp
-            previewBox.post { configureTransform(bw, bh) }
-            return
-        }
-
-        // 2. The texture has the shape of the camera stream itself, so the
-        // default TextureView scaling is uniform. The turned picture is then
-        // fitted *inside* the window: the whole frame stays visible, and any
-        // extra space is black bars instead of a crop. No matrix is involved,
-        // so the picture cannot be stretched.
-        val turn = netTurn()
-        val quarter = turn == 90 || turn == 270
-        val camAspect = size.width.toFloat() / size.height.toFloat()
-        val shownAspect = if (quarter) 1f / camAspect else camAspect
-        val shownW: Int
-        val shownH: Int
-        if (bw.toFloat() / bh >= shownAspect) {
-            shownH = bh
-            shownW = (bh * shownAspect).toInt()
-        } else {
-            shownW = bw
-            shownH = (bw / shownAspect).toInt()
-        }
-        val tw = if (quarter) shownH else shownW
-        val th = if (quarter) shownW else shownH
-        android.util.Log.i(
-            "Scan",
-            "preview window ${bw}x$bh turn=$turn shown=${shownW}x$shownH texture=${tw}x$th",
-        )
-        val tvLp = preview.layoutParams as? FrameLayout.LayoutParams
-        if (tvLp != null && (tvLp.width != tw || tvLp.height != th)) {
-            tvLp.width = tw
-            tvLp.height = th
-            tvLp.gravity = Gravity.CENTER
-            preview.layoutParams = tvLp
-            preview.post { configureTransform(bw, bh) }
-            return
-        }
-        val olp = overlay.layoutParams as? FrameLayout.LayoutParams
-        if (olp != null && (olp.width != tw || olp.height != th)) {
-            olp.width = tw
-            olp.height = th
-            olp.gravity = Gravity.CENTER
-            overlay.layoutParams = olp
-        }
-        preview.setTransform(Matrix())
-        val spin = when (turn) {
-            90 -> -90f
-            270 -> 90f
-            180 -> 180f
-            else -> 0f
-        }
-        preview.rotation = spin
-        overlay.rotation = spin
-    }
-
-    private fun closeCamera() {
-        try {
-            session?.close()
-        } catch (e: Exception) {
-            // already closed
-        }
-        session = null
-        try {
-            device?.close()
-        } catch (e: Exception) {
-            // already closed
-        }
-        device = null
-        reader?.close()
-        reader = null
-        analysisReader?.close()
-        analysisReader = null
-        taking = false
-    }
-
-    /** Turn the preview and the still by another quarter; remembered per camera. */
-    private fun cycleTurn() {
-        turnOffset = (turnOffset + 90) % 360
-        cameraId?.let { Prefs.setCameraTurn(this, it, turnOffset) }
-        if (preview.isAvailable) configureTransform(preview.width, preview.height)
     }
 
     private fun cycleFlash() {
@@ -730,56 +252,52 @@ class ScanActivity : Activity() {
                 else -> R.string.scan_flash_off
             },
         )
-        val camera = device ?: return
-        val session = session ?: return
-        try {
-            val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                addTarget(Surface(preview.surfaceTexture))
-                applyFlash(this)
-                applyCrop(this)
-                focusMode?.let { set(CaptureRequest.CONTROL_AF_MODE, it) }
-            }
-            session.setRepeatingRequest(request.build(), null, handler)
-        } catch (e: Exception) {
-            // the next capture still uses the chosen mode
-        }
+        applyFlash()
     }
 
-    private fun choosePreview(sizes: Array<Size>, w: Int, h: Int): Size? {
-        if (sizes.isEmpty()) return null
-        // The document is the subject: a 4:3 stream has the same shape as the
-        // still capture and the least distortion.
-        val fourThree = sizes.filter {
-            it.width <= 1920 && it.height <= 1920 &&
-                abs(it.width.toFloat() / it.height - 4f / 3f) < 0.06f
-        }
-        if (fourThree.isNotEmpty()) return fourThree.maxByOrNull { it.width * it.height }
-        return sizes.filter { it.width <= 1920 && it.height <= 1920 }
-            .minByOrNull { abs(it.width.toFloat() / it.height - 4f / 3f) }
-            ?: sizes.minByOrNull { it.width * it.height }
+    private fun shoot() {
+        val capture = imageCapture ?: return
+        if (taking) return
+        taking = true
+        preview.performHapticFeedback(
+            HapticFeedbackConstants.VIRTUAL_KEY,
+        )
+        shutterPool?.play(shutterId, 0.8f, 0.8f, 1, 0, 1f)
+        val raw = File(cacheDir, "scan-raw-${System.currentTimeMillis()}.jpg")
+        val options = ImageCapture.OutputFileOptions.Builder(raw).build()
+        capture.takePicture(
+            options,
+            ContextCompat.getMainExecutor(this),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(results: ImageCapture.OutputFileResults) {
+                    // CameraX already wrote the picture upright with the right
+                    // EXIF, so no extra quarter turn here.
+                    val page = normalizeFile(raw, 0)
+                    raw.delete()
+                    taking = false
+                    if (page != null) {
+                        addPage(page)
+                    } else {
+                        toast(getString(R.string.scan_import_failed))
+                    }
+                }
+
+                override fun onError(error: ImageCaptureException) {
+                    taking = false
+                    raw.delete()
+                    toast(getString(R.string.scan_camera_failed))
+                }
+            },
+        )
     }
 
-    /** A small YUV stream for the live outline: same 4:3 shape, 640×480-ish. */
-    private fun chooseAnalysis(sizes: Array<Size>, preview: Size): Size? {
-        if (sizes.isEmpty()) return null
-        val target = preview.width.toFloat() / preview.height
-        return sizes
-            .filter { it.width <= 800 && it.height <= 800 }
-            .filter { abs(it.width.toFloat() / it.height - target) < 0.02f }
-            .maxByOrNull { it.width * it.height }
-            ?: sizes.filter { it.width <= 640 && it.height <= 480 }
-                .maxByOrNull { it.width * it.height }
+    private fun closeCamera() {
+        camera?.unbindAll()
+        camera = null
+        activeCamera = null
+        imageCapture = null
+        taking = false
     }
-
-    private fun chooseStill(sizes: Array<Size>): Size? {
-        if (sizes.isEmpty()) return null
-        return sizes.filter { it.width in 1200..2600 && it.height in 900..2600 }
-            .minByOrNull { abs(it.width.toFloat() / it.height - 4f / 3f) }
-            ?: sizes.filter { it.width <= 2600 }.maxByOrNull { it.width * it.height }
-            ?: sizes.maxByOrNull { it.width * it.height }
-    }
-
-    // ---- pages and crop ---------------------------------------------------------
 
     private fun pickFromGallery() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -854,15 +372,9 @@ class ScanActivity : Activity() {
             toast(getString(R.string.scan_import_failed))
             return
         }
-        // A wide page on an upright screen is shown tiny in a black band and
-        // is hard to aim at. It is turned to fill the screen, and that is the
-        // orientation it is cropped and saved in.
-        val portraitScreen = cropView.height >= cropView.width
-        val bitmap = if (portraitScreen && decoded.width > decoded.height) {
-            rotateQuarter(decoded) ?: decoded
-        } else {
-            decoded
-        }
+        // The page is shown exactly as captured. Turning it by itself here
+        // looked like the app had rotated the photo by another quarter.
+        val bitmap = decoded
         val old = cropView.bitmap
         cropView.bitmap = bitmap
         if (old != null && old !== bitmap) old.recycle()
@@ -934,9 +446,7 @@ class ScanActivity : Activity() {
         cropView.bitmap = null
         old?.recycle()
         updateCounts()
-        if (preview.isAvailable && device == null) {
-            openCamera(preview.width, preview.height)
-        }
+        openCamera()
     }
 
     private fun confirmPage() {
@@ -991,10 +501,14 @@ class ScanActivity : Activity() {
         val gray = findViewById<TextView>(R.id.filterGray)
         val bw = findViewById<TextView>(R.id.filterBw)
         val light = findViewById<TextView>(R.id.filterLight)
+        val shadows = findViewById<TextView>(R.id.filterShadows)
+        val ink = findViewById<TextView>(R.id.filterInk)
         styleFilter(color, mode == 0)
         styleFilter(gray, mode == 1)
         styleFilter(bw, mode == 2)
         styleFilter(light, mode == 3)
+        styleFilter(shadows, mode == 4)
+        styleFilter(ink, mode == 5)
     }
 
     private fun styleFilter(button: TextView, on: Boolean) {
@@ -1165,7 +679,7 @@ class ScanActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != askCamera) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            if (preview.isAvailable) openCamera(preview.width, preview.height)
+            openCamera()
         } else {
             toast(getString(R.string.scan_camera_denied))
         }
