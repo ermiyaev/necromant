@@ -1,27 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Lucide "file-down" (ISC): the same stroke set as the rest of the screen. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF57D08D"
-        android:strokeWidth="1.7"
+        android:pathData="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+        android:strokeColor="?attr/accent"
+        android:strokeWidth="2"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M12,3 L12,12 M9,9 L12,12 L15,9" />
+        android:strokeLineJoin="round" />
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF57D08D"
-        android:strokeWidth="1.7"
+        android:pathData="M14 2v5a1 1 0 0 0 1 1h5"
+        android:strokeColor="?attr/accent"
+        android:strokeWidth="2"
         android:strokeLineCap="round"
-        android:strokeLineJoin="round"
-        android:pathData="M5,16 L5,20 L19,20 L19,16" />
+        android:strokeLineJoin="round" />
     <path
-        android:fillColor="#00000000"
-        android:strokeColor="#FF57D08D"
-        android:strokeWidth="1.5"
-        android:strokeLineJoin="round"
-        android:pathData="M7,14 L7,4 L14,4 L17,7 L17,14 Z" />
+        android:pathData="M12 18v-6"
+        android:strokeColor="?attr/accent"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="m9 15 3 3 3-3"
+        android:strokeColor="?attr/accent"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

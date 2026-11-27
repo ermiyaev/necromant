@@ -62,6 +62,8 @@
     <string name="print_pages_hint">Все</string>
     <string name="print_pages_example">Например: 1-3, 5</string>
     <string name="print_copies">Копии</string>
+    <string name="print_copies_less">Меньше копий</string>
+    <string name="print_copies_more">Больше копий</string>
     <string name="print_orientation">Ориентация</string>
     <string name="print_orientation_file">Как в файле</string>
     <string name="print_orientation_portrait">Книжная</string>
@@ -69,6 +71,7 @@
     <string name="print_now">Напечатать</string>
     <string name="print_scale">Масштаб</string>
     <string name="print_reset">Сбросить масштаб и положение</string>
+    <string name="print_rotate">Повернуть на 90°</string>
     <string name="print_fullscreen_hint">Перетащите · щипок — масштаб</string>
     <string name="print_fullscreen_hint_doc">Стрелки — страницы · замок разрешает двигать</string>
     <string name="print_fullscreen_done">Готово</string>

@@ -65,18 +65,18 @@
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/cameraTurn"
                 android:layout_width="44dp"
                 android:layout_height="40dp"
                 android:layout_marginStart="8dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/print_rotate"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="↻"
-                android:textColor="?attr/accent"
-                android:textSize="18sp" />
+                android:padding="10dp"
+                android:src="@drawable/ic_rotate"
+                android:tint="?attr/accent" />
         </LinearLayout>
 
         <TextView
@@ -378,17 +378,17 @@
             android:paddingEnd="16dp"
             android:paddingBottom="24dp">
 
-            <TextView
+            <ImageView
                 android:id="@+id/prevPage"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/back"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="‹"
-                android:textColor="?attr/accent"
-                android:textSize="22sp" />
+                android:padding="12dp"
+                android:src="@drawable/ic_chevron_left"
+                android:tint="?attr/accent" />
 
             <TextView
                 android:id="@+id/nextPage"
@@ -405,18 +405,18 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nextArrow"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:layout_marginStart="10dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/scan_next"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="›"
-                android:textColor="?attr/accent"
-                android:textSize="22sp" />
+                android:padding="12dp"
+                android:src="@drawable/ic_chevron_right"
+                android:tint="?attr/accent" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

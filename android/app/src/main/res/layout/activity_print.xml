@@ -51,6 +51,7 @@
                 android:id="@+id/back"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
+                android:layout_marginStart="8dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
                 android:focusable="true"
@@ -90,17 +91,17 @@
             android:orientation="horizontal"
             android:visibility="gone">
 
-            <TextView
+            <ImageView
                 android:id="@+id/prevPage"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/back"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="‹"
-                android:textColor="?attr/accent"
-                android:textSize="22sp" />
+                android:padding="12dp"
+                android:src="@drawable/ic_chevron_left"
+                android:tint="?attr/accent" />
 
             <TextView
                 android:id="@+id/pageIndex"
@@ -111,19 +112,19 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nextPage"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/scan_next"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="›"
-                android:textColor="?attr/accent"
-                android:textSize="22sp" />
+                android:padding="12dp"
+                android:src="@drawable/ic_chevron_right"
+                android:tint="?attr/accent" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/pageOrient"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
@@ -132,10 +133,9 @@
                 android:clickable="true"
                 android:contentDescription="@string/print_page_orientation"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="⇄"
-                android:textColor="?attr/accent"
-                android:textSize="18sp"
+                android:padding="12dp"
+                android:src="@drawable/ic_swap"
+                android:tint="?attr/accent"
                 android:visibility="gone" />
 
         </LinearLayout>
@@ -269,17 +269,17 @@
                 android:textSize="12.5sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/rotate"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/print_rotate"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="↻"
-                android:textColor="?attr/accent"
-                android:textSize="18sp" />
+                android:padding="12dp"
+                android:src="@drawable/ic_rotate"
+                android:tint="?attr/accent" />
 
             <ImageView
                 android:id="@+id/reset"
@@ -352,17 +352,17 @@
             android:orientation="horizontal"
             android:visibility="gone">
 
-            <TextView
+            <ImageView
                 android:id="@+id/prevItem"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/back"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="‹"
-                android:textColor="?attr/accent"
-                android:textSize="22sp" />
+                android:padding="12dp"
+                android:src="@drawable/ic_chevron_left"
+                android:tint="?attr/accent" />
 
             <TextView
                 android:id="@+id/itemIndex"
@@ -374,17 +374,17 @@
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
-            <TextView
+            <ImageView
                 android:id="@+id/nextItem"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
+                android:contentDescription="@string/scan_next"
                 android:focusable="true"
-                android:gravity="center"
-                android:text="›"
-                android:textColor="?attr/accent"
-                android:textSize="22sp" />
+                android:padding="12dp"
+                android:src="@drawable/ic_chevron_right"
+                android:tint="?attr/accent" />
         </LinearLayout>
 
         <TextView
@@ -405,25 +405,12 @@
             android:textColor="?attr/muted"
             android:textSize="12.5sp" />
 
-        <TextView
-            android:id="@+id/settingsToggle"
-            android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="6dp"
-            android:background="@drawable/pill_outline"
-            android:clickable="true"
-            android:focusable="true"
-            android:gravity="center"
-            android:text="@string/print_settings_toggle"
-            android:textColor="?attr/accent"
-            android:textSize="12.5sp" />
-
         <LinearLayout
             android:id="@+id/settingsCard"
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:visibility="gone"
+            android:visibility="visible"
             android:orientation="vertical">
 
             <TextView
@@ -436,7 +423,7 @@
             <EditText
                 android:id="@+id/pages"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="46dp"
                 android:hint="@string/print_pages_hint"
                 android:inputType="text"
                 android:singleLine="true" />
@@ -445,6 +432,7 @@
                 android:id="@+id/pagesExample"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
                 android:text="@string/print_pages_example"
                 android:textColor="?attr/muted"
                 android:textSize="11.5sp" />
@@ -452,7 +440,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="8dp"
                 android:orientation="horizontal"
                 android:gravity="center_vertical">
 
@@ -463,17 +451,17 @@
                     android:text="@string/print_copies"
                     android:textStyle="bold" />
 
-                <TextView
+                <ImageView
                     android:id="@+id/minus"
                     android:layout_width="44dp"
                     android:layout_height="44dp"
                     android:background="@drawable/pill_outline"
                     android:clickable="true"
+                    android:contentDescription="@string/print_copies_less"
                     android:focusable="true"
-                    android:gravity="center"
-                    android:text="−"
-                    android:textColor="?attr/accent"
-                    android:textSize="20sp" />
+                    android:padding="12dp"
+                    android:src="@drawable/ic_minus"
+                    android:tint="?attr/accent" />
 
                 <TextView
                     android:id="@+id/copiesValue"
@@ -484,24 +472,24 @@
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
-                <TextView
+                <ImageView
                     android:id="@+id/plus"
                     android:layout_width="44dp"
                     android:layout_height="44dp"
                     android:background="@drawable/pill_outline"
                     android:clickable="true"
+                    android:contentDescription="@string/print_copies_more"
                     android:focusable="true"
-                    android:gravity="center"
-                    android:text="+"
-                    android:textColor="?attr/accent"
-                    android:textSize="20sp" />
+                    android:padding="12dp"
+                    android:src="@drawable/ic_plus"
+                    android:tint="?attr/accent" />
             </LinearLayout>
 
             <TextView
                 android:id="@+id/orientationLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="8dp"
                 android:text="@string/print_orientation"
                 android:textStyle="bold" />
 
@@ -514,7 +502,7 @@
                 <RadioButton
                     android:id="@+id/orientationFile"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1.2"
                     android:text="@string/print_orientation_file"
                     android:textSize="12.5sp" />
@@ -522,7 +510,7 @@
                 <RadioButton
                     android:id="@+id/orientationPortrait"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:text="@string/print_orientation_portrait"
                     android:textSize="12.5sp" />
@@ -530,7 +518,7 @@
                 <RadioButton
                     android:id="@+id/orientationLandscape"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:text="@string/print_orientation_landscape"
                     android:textSize="12.5sp" />
@@ -552,21 +540,21 @@
                 <RadioButton
                     android:id="@+id/qualityDraft"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:text="@string/quality_draft" />
 
                 <RadioButton
                     android:id="@+id/qualityText"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:text="@string/quality_text" />
 
                 <RadioButton
                     android:id="@+id/qualityPhoto"
                     android:layout_width="0dp"
-                    android:layout_height="48dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:text="@string/quality_photo" />
             </RadioGroup>
@@ -602,19 +590,32 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <TextView
+            <LinearLayout
                 android:id="@+id/saveGallery"
-                android:layout_width="68dp"
+                android:layout_width="72dp"
                 android:layout_height="60dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
-                android:drawableTop="@drawable/ic_save_image"
-                android:drawablePadding="1dp"
                 android:focusable="true"
                 android:gravity="center"
-                android:text="@string/scan_save_image"
-                android:textColor="?attr/accent"
-                android:textSize="9.5sp" />
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_save_image"
+                    android:tint="?attr/accent" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:singleLine="true"
+                    android:text="@string/scan_save_image"
+                    android:textColor="?attr/accent"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
 
             <Button
                 android:id="@+id/printNow"
@@ -629,19 +630,33 @@
                 android:text="@string/print_now"
                 android:textColor="?attr/onAccent" />
 
-            <TextView
+            <LinearLayout
                 android:id="@+id/savePdf"
-                android:layout_width="68dp"
+                android:layout_width="72dp"
                 android:layout_height="60dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
-                android:drawableTop="@drawable/ic_save_pdf"
-                android:drawablePadding="1dp"
                 android:focusable="true"
                 android:gravity="center"
-                android:text="@string/scan_save_pdf"
-                android:textColor="?attr/accent"
-                android:textSize="9.5sp" />
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_save_pdf"
+                    android:tint="?attr/accent" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:singleLine="true"
+                    android:text="@string/scan_save_pdf"
+                    android:textColor="?attr/accent"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>
+

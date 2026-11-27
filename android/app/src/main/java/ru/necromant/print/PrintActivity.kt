@@ -148,12 +148,12 @@ class PrintActivity : Activity() {
         findViewById<View>(R.id.collageToggle).visibility =
             if (canCollage()) View.VISIBLE else View.GONE
 
-        findViewById<TextView>(R.id.prevPage).setOnClickListener { showPage(page - 1) }
-        findViewById<TextView>(R.id.nextPage).setOnClickListener { showPage(page + 1) }
+        findViewById<View>(R.id.prevPage).setOnClickListener { showPage(page - 1) }
+        findViewById<View>(R.id.nextPage).setOnClickListener { showPage(page + 1) }
         findViewById<ImageView>(R.id.lock).setOnClickListener {
             setUnlocked(!unlocked)
         }
-        findViewById<TextView>(R.id.pageOrient).setOnClickListener { turnPage() }
+        findViewById<View>(R.id.pageOrient).setOnClickListener { turnPage() }
 
         // Contrast for printing: the scan itself stays untouched, only the
         // page that goes to the printer is darkened or lightened. Remembered
@@ -176,11 +176,6 @@ class PrintActivity : Activity() {
             override fun onStopTrackingTouch(bar: SeekBar?) = Unit
         })
         findViewById<TextView>(R.id.printTest).setOnClickListener { askContrast() }
-        val settingsCard = findViewById<View>(R.id.settingsCard)
-        findViewById<TextView>(R.id.settingsToggle).setOnClickListener {
-            settingsCard.visibility =
-                if (settingsCard.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
 
         scaleBar = findViewById(R.id.scaleBar)
         scaleBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -194,7 +189,7 @@ class PrintActivity : Activity() {
             override fun onStopTrackingTouch(bar: SeekBar?) = Unit
         })
 
-        findViewById<TextView>(R.id.rotate).setOnClickListener {
+        findViewById<View>(R.id.rotate).setOnClickListener {
             sheet.rotation = (sheet.rotation + 90) % 360
             sheet.touch()
         }
@@ -203,24 +198,24 @@ class PrintActivity : Activity() {
         // separate button shows exactly what it will produce.
         val bwButton = findViewById<TextView>(R.id.bwToggle)
         bwButton.setOnClickListener { toggleBw(bwButton) }
-        findViewById<TextView>(R.id.saveGallery).setOnClickListener { savePages(false) }
-        findViewById<TextView>(R.id.savePdf).setOnClickListener { savePages(true) }
+        findViewById<View>(R.id.saveGallery).setOnClickListener { savePages(false) }
+        findViewById<View>(R.id.savePdf).setOnClickListener { savePages(true) }
 
-        findViewById<TextView>(R.id.prevItem).setOnClickListener {
+        findViewById<View>(R.id.prevItem).setOnClickListener {
             if (current > 0) showItem(current - 1)
         }
-        findViewById<TextView>(R.id.nextItem).setOnClickListener {
+        findViewById<View>(R.id.nextItem).setOnClickListener {
             if (current < items.lastIndex) showItem(current + 1)
         }
         findViewById<View>(R.id.navRow).visibility =
             if (items.size > 1) View.VISIBLE else View.GONE
 
         val copiesValue = findViewById<TextView>(R.id.copiesValue)
-        findViewById<TextView>(R.id.minus).setOnClickListener {
+        findViewById<View>(R.id.minus).setOnClickListener {
             copies = (copies - 1).coerceAtLeast(1)
             copiesValue.text = copies.toString()
         }
-        findViewById<TextView>(R.id.plus).setOnClickListener {
+        findViewById<View>(R.id.plus).setOnClickListener {
             copies = (copies + 1).coerceAtMost(99)
             copiesValue.text = copies.toString()
         }

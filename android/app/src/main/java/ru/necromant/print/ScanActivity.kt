@@ -122,10 +122,10 @@ class ScanActivity : androidx.activity.ComponentActivity() {
         findViewById<TextView>(R.id.flashMode).setOnClickListener { cycleFlash() }
         findViewById<TextView>(R.id.cropBack).setOnClickListener { showCamera() }
         findViewById<TextView>(R.id.deletePage).setOnClickListener { deletePage() }
-        findViewById<TextView>(R.id.prevPage).setOnClickListener {
+        findViewById<View>(R.id.prevPage).setOnClickListener {
             if (index > 0) showCrop(index - 1)
         }
-        findViewById<TextView>(R.id.nextArrow).setOnClickListener { confirmPage() }
+        findViewById<View>(R.id.nextArrow).setOnClickListener { confirmPage() }
         nextButton.setOnClickListener { confirmPage() }
         findViewById<TextView>(R.id.filterColor).setOnClickListener { setFilter(0) }
         findViewById<TextView>(R.id.filterGray).setOnClickListener { setFilter(1) }

@@ -318,13 +318,13 @@
                     android:textSize="11.5sp" />
             </LinearLayout>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+            <ImageView
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:layout_marginEnd="14dp"
-                android:text="›"
-                android:textColor="?attr/accent"
-                android:textSize="22sp" />
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron_right"
+                android:tint="?attr/accent" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"
