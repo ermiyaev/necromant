@@ -270,9 +270,10 @@ class ScanActivity : androidx.activity.ComponentActivity() {
             ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(results: ImageCapture.OutputFileResults) {
-                    // CameraX already wrote the picture upright with the right
-                    // EXIF, so no extra quarter turn here.
-                    val page = normalizeFile(raw, 0)
+                    // CameraX writes the angle into EXIF and may keep the pixels
+                    // landscape, so the rotation has to be read from the file.
+                    // Passing 0 here left every page lying on its side.
+                    val page = normalizeFile(raw, null)
                     raw.delete()
                     taking = false
                     if (page != null) {

@@ -663,9 +663,12 @@ class ScanCropView @JvmOverloads constructor(
             val min = min(r, min(g, b))
             val sat = max - min
             val lum = (299 * r + 587 * g + 114 * b) / 1000
-            // Coloured ink, not a grey shadow: enough saturation, not black.
-            if (sat > 45 && lum > 40) {
-                val paper = (lum + 150).coerceAtMost(255)
+            // A blue or green pen barely stands out by saturation after JPEG:
+            // what gives it away is the colour itself, not how strong it is.
+            val colourCast = max(b - max(r, g), 0)
+            val ink = lum in 25..235 && (colourCast > 12 || sat > 32)
+            if (ink) {
+                val paper = (lum + 130).coerceAtMost(255)
                 pixels[i] = Color.rgb(paper, paper, paper)
             }
         }
@@ -674,64 +677,104 @@ class ScanCropView @JvmOverloads constructor(
     }
 
     /**
-     * The expensive pass, «свет»: a lamp hotspot or a shadow is divided out of
-     * every colour channel at once, so the paper turns white while a stamp or
-     * a blue pen keeps its colour. Levels are then stretched and the colour is
-     * lifted a little. Cheaper than it sounds: two integral images, one pass.
+     * «Свет»: the lamp and the shadow are divided out, paper goes white, ink
+     * keeps its colour. The illumination map is built from a coarse grid of
+     * cells (a cell's paper is brighter than its ink), blurred and enlarged,
+     * so it is smooth by construction. Per-pixel estimates from a small window
+     * used to leave grey blotches wherever the window caught a letter.
      */
     private fun lightClean(bitmap: Bitmap) {
         val w = bitmap.width
         val h = bitmap.height
-        if (w < 3 || h < 3) return
+        if (w < 8 || h < 8) return
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        val stride = w + 1
-        val sum = LongArray(stride * (h + 1))
-        for (y in 0 until h) {
-            var row = 0L
-            for (x in 0 until w) {
-                val c = pixels[y * w + x]
-                val lum = (299 * ((c shr 16) and 0xff) +
-                    587 * ((c shr 8) and 0xff) +
-                    114 * (c and 0xff)) / 1000
-                row += lum.toLong()
-                sum[(y + 1) * stride + x + 1] = sum[y * stride + x + 1] + row
+
+        // 1. A grid of cells; each cell learns how bright its paper is.
+        val step = max(4, min(w, h) / 90)
+        val gw = (w + step - 1) / step
+        val gh = (h + step - 1) / step
+        val cells = FloatArray(gw * gh)
+        for (gy in 0 until gh) {
+            for (gx in 0 until gw) {
+                val x0 = gx * step
+                val y0 = gy * step
+                val x1 = min(w, x0 + step)
+                val y1 = min(h, y0 + step)
+                var sum = 0.0
+                var sum2 = 0.0
+                var n = 0
+                for (y in y0 until y1) {
+                    for (x in x0 until x1) {
+                        val c = pixels[y * w + x]
+                        val lum = (299 * ((c shr 16) and 0xff) +
+                            587 * ((c shr 8) and 0xff) +
+                            114 * (c and 0xff)) / 1000.0
+                        sum += lum
+                        sum2 += lum * lum
+                        n++
+                    }
+                }
+                val mean = sum / n
+                val deviation = kotlin.math.sqrt((sum2 / n - mean * mean).coerceAtLeast(0.0))
+                // Paper is the bright part of a cell, ink the dark one.
+                cells[gy * gw + gx] = (mean + 0.9 * deviation).coerceIn(40.0, 255.0).toFloat()
             }
         }
-        // A wide window: illumination changes slowly, the page detail does not.
-        val radius = (min(w, h) / 12).coerceAtLeast(16)
+        // 2. Blur the grid twice: the lamp changes slowly, letters not at all.
+        val smooth = FloatArray(gw * gh)
+        repeat(2) {
+            for (gy in 0 until gh) {
+                for (gx in 0 until gw) {
+                    var sum = 0f
+                    var n = 0
+                    for (dy in -1..1) {
+                        val yy = gy + dy
+                        if (yy < 0 || yy >= gh) continue
+                        for (dx in -1..1) {
+                            val xx = gx + dx
+                            if (xx < 0 || xx >= gw) continue
+                            sum += cells[yy * gw + xx]
+                            n++
+                        }
+                    }
+                    smooth[gy * gw + gx] = sum / n
+                }
+            }
+            smooth.copyInto(cells)
+        }
+
+        // 3. Every pixel is divided by the paper brightness under it.
         for (y in 0 until h) {
-            val y0 = (y - radius).coerceAtLeast(0)
-            val y1 = (y + radius).coerceAtMost(h - 1)
+            val gy = (y / step).coerceAtMost(gh - 1)
             for (x in 0 until w) {
-                val x0 = (x - radius).coerceAtLeast(0)
-                val x1 = (x + radius).coerceAtMost(w - 1)
-                val area = (x1 - x0 + 1).toLong() * (y1 - y0 + 1)
-                val s = sum[(y1 + 1) * stride + x1 + 1] -
-                    sum[y0 * stride + x1 + 1] -
-                    sum[(y1 + 1) * stride + x0] +
-                    sum[y0 * stride + x0]
-                val background = (s / area).coerceAtLeast(8)
-                // 232/255 of white is the paper; everything is scaled by the
-                // factor that would bring this patch's background to it.
-                val gain = (232f / background).coerceIn(0.55f, 3.2f)
+                val gx = (x / step).coerceAtMost(gw - 1)
+                val background = cells[gy * gw + gx].coerceAtLeast(30f)
+                val gain = (250f / background).coerceIn(0.9f, 2.6f)
                 val c = pixels[y * w + x]
                 var r = (((c shr 16) and 0xff) * gain).toInt()
                 var g = (((c shr 8) and 0xff) * gain).toInt()
                 var b = ((c and 0xff) * gain).toInt()
-                // CamScanner's magic light pushes the paper to pure white, not
-                // merely to a bright grey: anything close to white is snapped
-                // there, while ink keeps its tone.
-                if (r > 232 && g > 232 && b > 232) {
+                // Paper, not a bright grey: only where the paper itself was
+                // bright enough, so a dark object is never bleached.
+                if (background > 150f && r > 236 && g > 236 && b > 236) {
                     r = 255
                     g = 255
                     b = 255
                 }
                 val mean = (r + g + b) / 3
-                if (mean < 245) {
-                    r = (mean + (r - mean) * 1.12f).toInt()
-                    g = (mean + (g - mean) * 1.12f).toInt()
-                    b = (mean + (b - mean) * 1.12f).toInt()
+                val sat = max(r, max(g, b)) - min(r, min(g, b))
+                if (mean in 20..245) {
+                    r = (mean + (r - mean) * 1.25f).toInt()
+                    g = (mean + (g - mean) * 1.25f).toInt()
+                    b = (mean + (b - mean) * 1.25f).toInt()
+                }
+                // Ink should stay ink: a coloured stroke is deepened a little,
+                // otherwise dividing by the paper leaves it washed out.
+                if (sat > 35) {
+                    r = (r * 0.92f).toInt()
+                    g = (g * 0.92f).toInt()
+                    b = (b * 0.92f).toInt()
                 }
                 pixels[y * w + x] = Color.rgb(
                     r.coerceIn(0, 255),
