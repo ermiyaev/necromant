@@ -1555,11 +1555,18 @@ fn rows_from_gray_q(w: u32, h: u32, src: &[u8], quality: Quality) -> Vec<Vec<u8>
     let window_h = A4_ROWS as u32;
     let full_sheet = (w as i64 - A4_PAGE_W_PX as i64).abs() <= 8
         && (h as i64 - A4_PAGE_H_PX as i64).abs() <= 8;
+    let window_fits = (w as i64 - window_w as i64).abs() <= 8
+        && (h as i64 - window_h as i64).abs() <= 8;
     let (ox, oy, scale) = if full_sheet {
         (A4_LEFT_PX as f32, A4_TOP_PX as f32, 1.0f32)
+    } else if window_fits {
+        (0.0, 0.0, 1.0f32)
     } else {
+        // Any other size is fitted to the window, up as well as down. Only
+        // shrinking left a page rendered at 300 dpi sitting in the top half of
+        // the sheet, and the printer then fed a half-printed page.
         let fit = (window_w as f32 / w as f32).min(window_h as f32 / h as f32);
-        (0.0, 0.0, if fit < 1.0 { fit } else { 1.0 })
+        (0.0, 0.0, fit)
     };
 
     let mut rows = Vec::with_capacity(window_h as usize);

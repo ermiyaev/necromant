@@ -2440,7 +2440,7 @@ impl App {
                         ui.add_space(10.0);
                         if bar_chip(
                             ui,
-                            &lang::tr("Журнал"),
+                            &lang::tr(if self.page == Page::Journal { "На главную" } else { "Журнал" }),
                             None,
                             None,
                             None,
@@ -4749,6 +4749,11 @@ impl eframe::App for App {
             self.handle_screenshot(ctx);
         }
 
+        // Escape leaves a secondary page: without it the journal had no way
+        // back at all once the window was gone.
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.page != Page::Home {
+            self.page = Page::Home;
+        }
         self.top_bar(ctx);
         self.footer(ctx);
         self.intro(ctx);
