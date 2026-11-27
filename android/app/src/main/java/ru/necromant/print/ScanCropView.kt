@@ -35,17 +35,46 @@ class ScanCropView @JvmOverloads constructor(
     var bitmap: Bitmap? = null
         set(value) {
             field = value
+            setPreview(null)
             resetQuad()
             invalidate()
         }
 
-    /** 0 colour, 1 grey, 2 black and white, 3 light-and-shadow cleanup. */
+    /** 0 colour, 1 grey, 2 black and white, 3 light, 4 shadows, 5 ink. */
     var filter = 0
         set(value) {
             field = value
-            paint.colorFilter = filterOf(value)
             invalidate()
         }
+
+    /** A small copy with the chosen filter already applied, shown while cropping. */
+    private var preview: Bitmap? = null
+
+    fun setPreview(bitmap: Bitmap?) {
+        val old = preview
+        preview = bitmap
+        if (old != null && old !== bitmap) old.recycle()
+        invalidate()
+    }
+
+    /** Copies the page (or the given bitmap), runs the filter: the true result. */
+    fun filteredCopy(source: Bitmap? = bitmap): Bitmap? {
+        if (source == null) return null
+        val copy = try {
+            source.copy(Bitmap.Config.ARGB_8888, true)
+        } catch (e: Exception) {
+            return null
+        }
+        when (filter) {
+            0 -> enhance(copy)
+            1 -> clean(copy, false)
+            2 -> clean(copy, true)
+            3 -> lightClean(copy)
+            4 -> shadowsOut(copy)
+            5 -> inkOut(copy)
+        }
+        return copy
+    }
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -104,65 +133,8 @@ class ScanCropView @JvmOverloads constructor(
         resetQuad()
     }
 
-    private fun filterOf(mode: Int): ColorMatrixColorFilter? = when (mode) {
-        // «Улучшить»: the preview approximates the real pass done on the crop.
-        0 -> ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    1.32f, -0.11f, -0.11f, 0f, -14f,
-                    -0.11f, 1.32f, -0.11f, 0f, -14f,
-                    -0.11f, -0.11f, 1.32f, 0f, -14f,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            ),
-        )
-        // «Без почерка» cannot be previewed with a matrix; the preview just
-        // dims the colour so the difference is visible.
-        5 -> ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0.15f) })
-        4 -> ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    1.08f, 0f, 0f, 0f, 26f,
-                    0f, 1.08f, 0f, 0f, 26f,
-                    0f, 0f, 1.08f, 0f, 26f,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            ),
-        )
-        // «Свет» is previewed as a brightened page; the real pass runs on the
-        // cropped bitmap, where every pixel is available.
-        3 -> ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    1.12f, 0f, 0f, 0f, 12f,
-                    0f, 1.12f, 0f, 0f, 12f,
-                    0f, 0f, 1.12f, 0f, 12f,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            ),
-        )
-        1 -> ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    0.404f, 0.792f, 0.154f, 0f, -30f,
-                    0.404f, 0.792f, 0.154f, 0f, -30f,
-                    0.404f, 0.792f, 0.154f, 0f, -30f,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            ),
-        )
-        2 -> ColorMatrixColorFilter(
-            ColorMatrix(
-                floatArrayOf(
-                    0.66f, 1.29f, 0.25f, 0f, -160f,
-                    0.66f, 1.29f, 0.25f, 0f, -160f,
-                    0.66f, 1.29f, 0.25f, 0f, -160f,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            ),
-        )
-        else -> null
-    }
+    /** The preview is filtered for real; a colour matrix would lie. */
+    private fun filterOf(mode: Int): ColorMatrixColorFilter? = null
 
     /** Start a little inside the photo, not on its very edge. */
     fun resetQuad() {
@@ -185,6 +157,7 @@ class ScanCropView @JvmOverloads constructor(
      * already placed corners keep hugging the same edges of the sheet.
      */
     fun turnQuarter() {
+        setPreview(null)
         val b = bitmap ?: return
         val turned = try {
             Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(90f) }, true)
@@ -252,7 +225,7 @@ class ScanCropView @JvmOverloads constructor(
     }
 
     override fun onDraw(canvas: Canvas) {
-        val b = bitmap ?: return
+        val b = preview ?: bitmap ?: return
         val r = imageRect()
         if (r.width() <= 0f) return
         canvas.drawColor(Color.BLACK)

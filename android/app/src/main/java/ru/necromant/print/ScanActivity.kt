@@ -84,6 +84,7 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     private var flashAvailable = false
     private var taking = false
     private var detectToken = 0
+    private var previewToken = 0
     private var shutterPool: SoundPool? = null
     private var shutterId = 0
 
@@ -510,6 +511,47 @@ class ScanActivity : androidx.activity.ComponentActivity() {
         styleFilter(light, mode == 3)
         styleFilter(shadows, mode == 4)
         styleFilter(ink, mode == 5)
+        buildPreview()
+    }
+
+    /**
+     * The filter is shown on the real pixels, on a copy small enough to be
+     * quick. Choosing «Без почерка» and seeing a grey page instead of a page
+     * without handwriting was worse than no preview at all.
+     */
+    private fun buildPreview() {
+        val source = cropView.bitmap ?: return
+        val token = ++previewToken
+        Thread {
+            val longest = max(source.width, source.height)
+            val scale = 720f / longest
+            val small = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    source,
+                    (source.width * scale).toInt().coerceAtLeast(1),
+                    (source.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+            } else {
+                null
+            }
+            // Filter the small copy, not the full page: the same result, a
+            // fraction of the work while a finger taps through the filters.
+            val output = cropView.filteredCopy(small ?: source)
+            if (small != null) small.recycle()
+            val result = if (small != null && output != null && output !== small) {
+                output
+            } else {
+                output
+            }
+            runOnUiThread {
+                if (token != previewToken) {
+                    result?.recycle()
+                    return@runOnUiThread
+                }
+                cropView.setPreview(result)
+            }
+        }.start()
     }
 
     private fun styleFilter(button: TextView, on: Boolean) {
