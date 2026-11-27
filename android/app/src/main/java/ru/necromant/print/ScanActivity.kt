@@ -428,15 +428,15 @@ class ScanActivity : Activity() {
     private fun configureTransform(viewWidth: Int, viewHeight: Int) {
         val size = previewSize ?: return
         val relative = netTurn()
-        val quarter = relative == 90 || relative == 270
-        val shownW = if (quarter) size.height else size.width
-        val shownH = if (quarter) size.width else size.height
 
-        // The TextureView must have the shape of the picture it shows; a
-        // full-screen view would squeeze a 4:3 preview into a 20:9 screen.
+        // The preview window keeps the paper shape of the screen: 3:4 in
+        // portrait, 4:3 in landscape. The camera stream is 4:3; the transform
+        // below centre-crops it, so a portrait scan is upright and fills the
+        // height instead of becoming a thin strip.
         val parent = preview.parent as? View
         if (parent != null && parent.width > 0 && parent.height > 0) {
-            val aspect = shownW.toFloat() / shownH
+            val portrait = parent.height >= parent.width
+            val aspect = if (portrait) 3f / 4f else 4f / 3f
             var w = parent.width
             var h = (w / aspect).toInt()
             if (h > parent.height) {
@@ -452,10 +452,10 @@ class ScanActivity : Activity() {
                 preview.post { configureTransform(w, h) }
                 return
             }
-            transform(w, h, size, relative, shownW, shownH)
+            transform(w, h, size, relative)
             return
         }
-        transform(viewWidth, viewHeight, size, relative, shownW, shownH)
+        transform(viewWidth, viewHeight, size, relative)
     }
 
     private fun transform(
@@ -463,22 +463,23 @@ class ScanActivity : Activity() {
         viewHeight: Int,
         size: Size,
         relative: Int,
-        shownW: Int,
-        shownH: Int,
     ) {
-        val scale = max(
-            viewWidth.toFloat() / shownW,
-            viewHeight.toFloat() / shownH,
-        )
+        // The buffer is 4:3 landscape; when the page is shown in portrait the
+        // rectangle it occupies is the same buffer turned a quarter. Using the
+        // unswapped size here stretched the picture vertically.
+        val quarter = relative == 90 || relative == 270
+        val bufW = if (quarter) size.height.toFloat() else size.width.toFloat()
+        val bufH = if (quarter) size.width.toFloat() else size.height.toFloat()
         val cx = viewWidth / 2f
         val cy = viewHeight / 2f
         val matrix = Matrix()
         val viewRect = RectF(0f, 0f, viewWidth.toFloat(), viewHeight.toFloat())
-        val bufferRect = RectF(0f, 0f, size.width.toFloat(), size.height.toFloat())
+        val bufferRect = RectF(0f, 0f, bufW, bufH)
         bufferRect.offset(cx - bufferRect.centerX(), cy - bufferRect.centerY())
         matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL)
-        matrix.postRotate(relative.toFloat(), cx, cy)
+        val scale = max(viewWidth.toFloat() / bufW, viewHeight.toFloat() / bufH)
         matrix.postScale(scale, scale, cx, cy)
+        matrix.postRotate(relative.toFloat(), cx, cy)
         preview.setTransform(matrix)
     }
 
@@ -822,17 +823,28 @@ class ScanActivity : Activity() {
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
         val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
         val rotation = turn ?: exifRotation(file)
-        saveNormalized(bitmap, rotation)
+        saveNormalized(bitmap, rotation, cropToScreen = turn != null)
     } catch (e: Exception) {
         null
     }
 
-    private fun saveNormalized(bitmap: Bitmap, rotation: Int): File {
-        val upright = if (rotation == 0) {
+    private fun saveNormalized(
+        bitmap: Bitmap,
+        rotation: Int,
+        cropToScreen: Boolean = false,
+    ): File {
+        var upright = if (rotation == 0) {
             bitmap
         } else {
             val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
             Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        }
+        if (cropToScreen) {
+            val cropped = cropForScreen(upright)
+            if (cropped !== upright) {
+                if (upright !== bitmap) upright.recycle()
+                upright = cropped
+            }
         }
         val file = File(cacheDir, "scan-page-${System.currentTimeMillis()}.jpg")
         FileOutputStream(file).use {
@@ -841,6 +853,28 @@ class ScanActivity : Activity() {
         if (upright !== bitmap) upright.recycle()
         bitmap.recycle()
         return file
+    }
+
+    /** A camera page takes the shape of the preview: 3:4 upright, 4:3 sideways. */
+    private fun cropForScreen(src: Bitmap): Bitmap {
+        val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val target = if (portrait) 3f / 4f else 4f / 3f
+        val w = src.width
+        val h = src.height
+        if (w <= 0 || h <= 0) return src
+        val ratio = w.toFloat() / h
+        if (abs(ratio - target) < 0.02f) return src
+        val cw: Int
+        val ch: Int
+        if (ratio > target) {
+            ch = h
+            cw = (h * target).toInt()
+        } else {
+            cw = w
+            ch = (w / target).toInt()
+        }
+        if (cw <= 0 || ch <= 0) return src
+        return Bitmap.createBitmap(src, (w - cw) / 2, (h - ch) / 2, cw, ch)
     }
 
     private fun decodeRotated(file: File, maxSide: Int): Bitmap? {
