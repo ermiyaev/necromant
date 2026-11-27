@@ -72,15 +72,35 @@
                 android:textSize="12sp" />
 
             <TextView
-                android:id="@+id/shotCount"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:gravity="end"
-                android:text="@string/scan_shot_count"
-                android:textColor="#FFFFFF"
-                android:textSize="12.5sp" />
+                android:id="@+id/cameraTurn"
+                android:layout_width="44dp"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="↻"
+                android:textColor="?attr/accent"
+                android:textSize="18sp" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/shotCount"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="16dp"
+            android:layout_marginBottom="140dp"
+            android:background="@drawable/card"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="7dp"
+            android:paddingBottom="7dp"
+            android:text="@string/scan_shot_count"
+            android:textColor="#FFFFFF"
+            android:textSize="12.5sp" />
 
         <LinearLayout
             android:id="@+id/scanBottom"

@@ -47,4 +47,11 @@ object Prefs {
     fun setLastResult(c: Context, text: String) {
         p(c).edit().putString("last_result", text).apply()
     }
+
+    /** Extra quarter-turns for a camera, so a phone that mounts it differently
+     * can be put upright once and remembered. */
+    fun cameraTurn(c: Context, id: String): Int = p(c).getInt("turn_$id", 0)
+    fun setCameraTurn(c: Context, id: String, turn: Int) {
+        p(c).edit().putInt("turn_$id", turn).apply()
+    }
 }

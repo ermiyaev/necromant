@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -21,10 +22,12 @@ import android.media.ImageReader
 import android.media.SoundPool
 import android.net.Uri
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.TextureView
 import android.view.View
@@ -78,6 +81,8 @@ class ScanActivity : Activity() {
     private var detectToken = 0
     /** Degrees to turn the captured JPEG; set at the moment of the shot. */
     private var captureTurn = 0
+    /** Extra quarter-turns chosen by the person and remembered per camera. */
+    private var turnOffset = 0
     private var shutterPool: SoundPool? = null
     private var shutterId = 0
     private var background: HandlerThread? = null
@@ -85,6 +90,9 @@ class ScanActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
+        // Keep the orientation the person came in with: turning the phone
+        // mid-scan moves every control under the finger and causes mistakes.
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_scan)
 
@@ -114,6 +122,7 @@ class ScanActivity : Activity() {
         }
         findViewById<TextView>(R.id.flashMode).setOnClickListener { cycleFlash() }
         findViewById<TextView>(R.id.cameraSwitch).setOnClickListener { cycleCamera() }
+        findViewById<TextView>(R.id.cameraTurn).setOnClickListener { cycleTurn() }
         findViewById<TextView>(R.id.cropBack).setOnClickListener { showCamera() }
         findViewById<TextView>(R.id.deletePage).setOnClickListener { deletePage() }
         findViewById<TextView>(R.id.prevPage).setOnClickListener {
@@ -224,6 +233,7 @@ class ScanActivity : Activity() {
                     return
                 }
             cameraId = id
+            turnOffset = Prefs.cameraTurn(this, id)
             val traits = cameraManager.getCameraCharacteristics(id)
             sensorOrientation = traits.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
             flashAvailable = traits.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
@@ -339,7 +349,15 @@ class ScanActivity : Activity() {
         val session = session ?: return
         if (taking) return
         taking = true
-        captureTurn = jpegOrientation()
+        captureTurn = netTurn()
+        // A short system haptic: the finger knows the frame was taken before
+        // the eye finds the counter.
+        val feedback = if (Build.VERSION.SDK_INT >= 30) {
+            HapticFeedbackConstants.CONFIRM
+        } else {
+            HapticFeedbackConstants.VIRTUAL_KEY
+        }
+        preview.performHapticFeedback(feedback)
         try {
             val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader?.surface ?: return)
@@ -385,8 +403,10 @@ class ScanActivity : Activity() {
         }
     }
 
-    private fun jpegOrientation(): Int {
-        val rotation = when (windowManager.defaultDisplay.rotation) {
+    /** The one quarter-turn applied to both the preview and the saved page. */
+    private fun netTurn(): Int = ((360 - jpegOrientation()) + turnOffset) % 360
+
+    private fun jpegOrientation(): Int {        val rotation = when (windowManager.defaultDisplay.rotation) {
             Surface.ROTATION_90 -> 90
             Surface.ROTATION_180 -> 180
             Surface.ROTATION_270 -> 270
@@ -407,13 +427,7 @@ class ScanActivity : Activity() {
 
     private fun configureTransform(viewWidth: Int, viewHeight: Int) {
         val size = previewSize ?: return
-        val device = when (windowManager.defaultDisplay.rotation) {
-            Surface.ROTATION_90 -> 90
-            Surface.ROTATION_180 -> 180
-            Surface.ROTATION_270 -> 270
-            else -> 0
-        }
-        val relative = ((sensorOrientation - device) % 360 + 360) % 360
+        val relative = netTurn()
         val quarter = relative == 90 || relative == 270
         val shownW = if (quarter) size.height else size.width
         val shownH = if (quarter) size.width else size.height
@@ -502,8 +516,14 @@ class ScanActivity : Activity() {
         }
     }
 
-    private fun cycleFlash() {
-        if (!flashAvailable) {
+    /** Turn the preview and the still by another quarter; remembered per camera. */
+    private fun cycleTurn() {
+        turnOffset = (turnOffset + 90) % 360
+        cameraId?.let { Prefs.setCameraTurn(this, it, turnOffset) }
+        if (preview.isAvailable) configureTransform(preview.width, preview.height)
+    }
+
+    private fun cycleFlash() {        if (!flashAvailable) {
             toast(getString(R.string.scan_flash_off))
             return
         }
