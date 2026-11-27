@@ -122,8 +122,11 @@ fn pages_of(source: &Path, dir: &Path, progress: &mut dyn FnMut(&str, f32))
     let is_emf = magic.windows(4).any(|w| w == b" EMF");
 
     if is_pdf || ext == "pdf" {
-        progress("Рисую страницы задания в 600 dpi", 0.08);
-        let rendered = pdf::render(source, dir, 600)?;
+        // 300 dpi is enough: the sheet is fitted to the printer's window, and
+        // a 600 dpi page is ~35 Mpx, which the Windows renderer failed on —
+        // the job then stayed in the queue with nothing to print.
+        progress("Рисую страницы задания в 300 dpi", 0.08);
+        let rendered = pdf::render(source, dir, 300)?;
         let mut pages = Vec::with_capacity(rendered.len());
         for file in rendered {
             pages.push(image_page(&file.path)?);
@@ -131,8 +134,8 @@ fn pages_of(source: &Path, dir: &Path, progress: &mut dyn FnMut(&str, f32))
         return Ok(pages);
     }
     if is_zip || ext == "xps" || ext == "oxps" {
-        progress("Рисую страницы задания в 600 dpi", 0.08);
-        let rendered = xps::render(source, dir, 600)?;
+        progress("Рисую страницы задания в 300 dpi", 0.08);
+        let rendered = xps::render(source, dir, 300)?;
         let mut pages = Vec::with_capacity(rendered.len());
         for file in rendered {
             pages.push(image_page(&file.path)?);

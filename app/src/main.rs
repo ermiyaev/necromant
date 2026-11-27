@@ -2450,7 +2450,11 @@ impl App {
                         .main
                         .clicked()
                         {
-                            self.page = Page::Journal;
+                            self.page = if self.page == Page::Journal {
+                                Page::Home
+                            } else {
+                                Page::Journal
+                            };
                             self.journal_sel = None;
                             self.journal_image = None;
                             self.journal_files.clear();
