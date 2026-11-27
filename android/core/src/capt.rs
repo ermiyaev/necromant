@@ -13,7 +13,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const STATUS_TIMEOUT_MS: u64 = 2_000;
+const STATUS_TIMEOUT_MS: u64 = 3_000;
 const STATUS_ATTEMPTS: usize = 3;
 
 const NOP: u8 = 0x40;
@@ -363,7 +363,8 @@ impl Printer {
         // into an ordinary printer that happens to listen on 9100.
         if printer.status().is_err() {
             return Err(format!(
-                "По адресу {}:{} отвечает не принтер CAPT — печать отменена.",
+                "Принтер {}:{} не ответил на запрос состояния. Проверьте, что он включён, \
+                 и что роутер передаёт ответы (p910nd с ключом -b или «bidirectional»).",
                 host.trim(),
                 port
             ));
@@ -456,16 +457,25 @@ impl Printer {
         bytes.push((size >> 8) as u8);
         bytes.extend_from_slice(payload);
         self.write(&bytes)?;
+        let mut last = String::new();
         for _ in 0..STATUS_ATTEMPTS {
-            let packet = self.read_packet(Duration::from_millis(STATUS_TIMEOUT_MS))?;
-            if packet.len() >= 2
-                && packet[0] == (op & 0xff) as u8
-                && packet[1] == (op >> 8) as u8
-            {
-                return Ok(packet[4..].to_vec());
+            match self.read_packet(Duration::from_millis(STATUS_TIMEOUT_MS)) {
+                Ok(packet) => {
+                    if packet.len() >= 2
+                        && packet[0] == (op & 0xff) as u8
+                        && packet[1] == (op >> 8) as u8
+                    {
+                        return Ok(packet[4..].to_vec());
+                    }
+                }
+                Err(e) => last = e,
             }
         }
-        Err(format!("Принтер ответил не на {op:#06x}."))
+        Err(if last.is_empty() {
+            format!("Принтер ответил не на {op:#06x}.")
+        } else {
+            last
+        })
     }
 
     pub fn status(&mut self) -> Result<Status, String> {
@@ -569,9 +579,9 @@ impl Printer {
         rows: usize,
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
-        let info = self.info()?;
+        let info = self.info().map_err(|e| format!("Опрос принтера: {e}"))?;
         let block = (info.block_size as usize).clamp(1024, 32767).min(8192);
-        let before = self.status_paper()?;
+        let before = self.status_paper().map_err(|e| format!("Статус принтера: {e}"))?;
         if before.error() {
             return Err(format!(
                 "Принтер сообщает об ошибке контроллера (basic {:#04x}). Выключите и включите его.",
@@ -582,7 +592,7 @@ impl Printer {
             return Err(format!("Печать невозможна: {fault}."));
         }
 
-        let reserved = self.reserve()?;
+        let reserved = self.reserve().map_err(|e| format!("Занять устройство: {e}"))?;
         self.clear_previous(&reserved);
         let _ = self.wait_for_room(3);
 
@@ -597,12 +607,17 @@ impl Printer {
             0,
             0,
         ];
-        self.packet(0xE0A5, &online)?;
+        self.packet(0xE0A5, &online)
+            .map_err(|e| format!("Перевод в онлайн: {e}"))?;
         let start = Instant::now();
-        let mut st = self.status()?;
+        let mut st = self
+            .status()
+            .map_err(|e| format!("Статус после онлайна: {e}"))?;
         while !st.online() && start.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(300));
-            st = self.status()?;
+            st = self
+                .status()
+                .map_err(|e| format!("Статус после онлайна: {e}"))?;
         }
         if !st.online() {
             return Err(ONLINE_REFUSED.into());
@@ -612,24 +627,21 @@ impl Printer {
         }
 
         let params = page_params(line_size, rows);
-        self.cmd(0xD0A0, &params)?;
+        self.cmd(0xD0A0, &params)
+            .map_err(|e| format!("Параметры страницы: {e}"))?;
         self.cmd(0xD0A1, &[])?;
 
         let stream = encode_page(lines, line_size);
         let mut offset = 0;
-        let mut grace = true;
+        // The print server is a byte pump, not a CAPT device: its TCP window,
+        // and the printer's USB NAK behind it, are the flow control. Asking the
+        // printer for status between blocks is what made the page start and
+        // then stop when the router could not answer while it was busy.
         while offset < stream.len() {
             if cancel.load(Ordering::Relaxed) {
                 self.clear_previous(&st);
                 return Err(CANCELLED.into());
             }
-            let wait = if grace { 2 } else { 30 };
-            match self.wait_for_room(wait) {
-                Ok(()) => {}
-                Err(e) if grace && e == BUFFER_STUCK => {}
-                Err(e) => return Err(e),
-            }
-            grace = false;
             let take = if offset == 0 {
                 stream.len().min(2048)
             } else {
@@ -647,15 +659,19 @@ impl Printer {
             packet.push((size & 0xff) as u8);
             packet.push((size >> 8) as u8);
             packet.extend_from_slice(&chunk);
-            self.write(&packet)?;
-            // A raw TCP pump has no flow control of its own; give the router
-            // time to hand the block to the cable.
-            std::thread::sleep(Duration::from_millis(4));
+            self.write(&packet)
+                .map_err(|e| format!("Передача страницы: {e}"))?;
+            // A steady pace keeps the router's small USB buffer from being
+            // flooded before the printer's own backpressure kicks in.
+            std::thread::sleep(Duration::from_millis(40));
             offset += take;
         }
 
-        self.cmd(0xD0A2, &[])?;
-        let (last, delivered) = self.wait_print_end(cancel)?;
+        self.cmd(0xD0A2, &[])
+            .map_err(|e| format!("Конец страницы: {e}"))?;
+        let (last, delivered) = self
+            .wait_print_end(cancel)
+            .map_err(|e| format!("Ожидание листа: {e}"))?;
         if let Some(fault) = last.video_fault() {
             return Err(format!("Страница не прошла: {fault}."));
         }
@@ -681,29 +697,44 @@ impl Printer {
 
     fn wait_print_end(&mut self, cancel: &AtomicBool) -> Result<(Status, bool), String> {
         let start = Instant::now();
-        let deadline = start + Duration::from_secs(90);
+        let deadline = start + Duration::from_secs(120);
         let mut delivered = false;
-        let mut last = self.status()?;
+        let mut last: Option<Status> = None;
         loop {
-            std::thread::sleep(Duration::from_millis(400));
             if cancel.load(Ordering::Relaxed) {
-                self.clear_previous(&last);
+                if let Some(st) = &last {
+                    self.clear_previous(st);
+                }
                 return Err(CANCELLED.into());
             }
-            last = self.status()?;
-            if last.aux & 0x04 != 0 {
+            match self.status() {
+                Ok(st) => last = Some(st),
+                Err(e) => {
+                    // The router may take several seconds to drain its USB
+                    // buffer before it can carry a reply back. Silence after a
+                    // sent page is not a reason to release and stop the sheet.
+                    if Instant::now() > deadline {
+                        return Err(format!("Принтер не сообщил о завершении: {e}"));
+                    }
+                    std::thread::sleep(Duration::from_millis(400));
+                    continue;
+                }
+            }
+            let st = last.clone().unwrap();
+            if st.aux & 0x04 != 0 {
                 delivered = true;
             }
-            if last.error() || last.video_fault().is_some() || last.rejected() {
-                return Ok((last, delivered));
+            if st.error() || st.video_fault().is_some() || st.rejected() {
+                return Ok((st, delivered));
             }
-            let moving = last.image_busy() || last.sheet_moving() || last.printing != last.start;
+            let moving = st.image_busy() || st.sheet_moving() || st.printing != st.start;
             if !moving && start.elapsed() > Duration::from_secs(2) {
-                return Ok((last, delivered));
+                return Ok((st, delivered));
             }
             if Instant::now() > deadline {
-                return Ok((last, delivered));
+                return Ok((st, delivered));
             }
+            std::thread::sleep(Duration::from_millis(400));
         }
     }
 }
