@@ -27,14 +27,26 @@ pub fn any_queued(queue: &str) -> Option<spool::Job> {
 }
 
 fn image_page(path: &Path) -> Result<print::Page, String> {
-    let img = image::open(path)
-        .map_err(|e| format!("Страница задания не открылась: {e}"))?
-        .to_luma8();
-    Ok(print::Page {
-        width: img.width(),
-        height: img.height(),
-        pixels: img.into_raw(),
-    })
+    // The renderer prints its marker and the reader (or an antivirus scanning
+    // the fresh file) may still hold the handle for a moment.
+    let mut last = String::new();
+    for attempt in 0..20 {
+        match image::open(path) {
+            Ok(img) => {
+                let img = img.to_luma8();
+                return Ok(print::Page {
+                    width: img.width(),
+                    height: img.height(),
+                    pixels: img.into_raw(),
+                });
+            }
+            Err(e) => {
+                last = e.to_string();
+                std::thread::sleep(std::time::Duration::from_millis(100 * (attempt + 1)));
+            }
+        }
+    }
+    Err(format!("Страница задания не открылась: {last}"))
 }
 
 /// Pages of one job. A PDF is taken page by page while its later sheets are
@@ -166,8 +178,10 @@ pub fn send_pages_with(
             // Every sheet is waited for. This printer has no room for the next
             // page while it prints: the endpoint NAKs, the print server hits a
             // write error and the sheet comes out blank.
-            // Every sheet is waited for: this printer has no room for the next
-            // page while it prints.
+            // Both the cable and the print server end the same way: while the
+            // unit is owned the firmware repeats one frozen status and refuses
+            // the next page until the job is closed, so every sheet is freed
+            // and waited for. The cable only removes the router's latency.
             let final_sheet = true;
             printer.send_stream(
                 &stream,

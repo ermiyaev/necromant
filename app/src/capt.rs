@@ -1329,10 +1329,11 @@ pub fn open() -> Result<Printer, String> {
                 return Err(e);
             }
             offset += take;
-            if net && pace > 0 {
-                // A blocking write already waits for the router's buffer. The
-                // pause is what keeps the print server from overrunning its
-                // USB pipe: without it the connection aborts mid-page.
+            if pace > 0 {
+                // The printer's buffer is small on both channels: the print
+                // server answers a burst by dropping the connection, and the
+                // cable by refusing the pipe. The pause is what keeps the
+                // controller fed instead of flooded.
                 std::thread::sleep(Duration::from_millis(pace));
             }
             // Diagnostic: the extended status is the one the old SCoA
@@ -1349,20 +1350,35 @@ pub fn open() -> Result<Printer, String> {
         self.cmd(0xD0A2, &[])?;
 
         if !final_sheet {
-            // The next sheet goes out while this one is still in the engine:
-            // waiting for it to leave is what made a document print page by
-            // page with a pause of a minute between them. Only a fault stops
-            // the job here.
-            match self.status() {
-                Ok(st) => {
-                    if let Some(fault) = st.engine_fault() {
-                        return Err(format!("Печать невозможна: {fault}."));
+            // The unit stays ours, and on the cable the status is live: wait for
+            // the engine to finish this sheet before the next one starts. On
+            // the print server this branch is not reached (every sheet is last
+            // there), but the wait is the same idea.
+            let start = Instant::now();
+            loop {
+                match self.status() {
+                    Ok(st) => {
+                        if let Some(fault) = st.engine_fault() {
+                            return Err(format!("Печать невозможна: {fault}."));
+                        }
+                        if st.rejected() {
+                            return Err(PAGE_REJECTED.into());
+                        }
+                        let calm = st.aux & 0x06 == 0 && start.elapsed() > Duration::from_secs(2);
+                        if calm || start.elapsed() > Duration::from_secs(40) {
+                            break;
+                        }
                     }
-                    if st.rejected() {
-                        return Err(PAGE_REJECTED.into());
+                    Err(e) => {
+                        if start.elapsed() > Duration::from_secs(40) {
+                            return Err(format!("Принтер не ответил между листами: {e}"));
+                        }
                     }
                 }
-                Err(_) => {}
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(CANCELLED.into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
             }
             return Ok(Status::default());
         }
@@ -1412,6 +1428,10 @@ pub fn open() -> Result<Printer, String> {
         progress: &mut dyn FnMut(&str, f32),
         cancel: &AtomicBool,
     ) -> Result<(Status, bool), String> {
+        // The firmware answers with one frozen snapshot while the job owns the
+        // printer, on the cable as well as through the print server, so the unit
+        // is always released to learn what the engine is doing.
+        let net = matches!(&self.link, Link::Net(_));
         let _ = self.packet(0xE0A9, &[]);
         self.job_open = false;
         let start = Instant::now();
@@ -1454,8 +1474,9 @@ pub fn open() -> Result<Printer, String> {
             }
             // A calm reply right after the release can also mean the engine has
             // not started yet, so the first seconds do not count as "the sheet
-            // has gone" unless the delivery bit was seen.
-            let calm = !last.unit_reserved()
+            // has gone" unless the delivery bit was seen. On the cable the unit
+            // stays ours, so the free bit is not part of the check.
+            let calm = (if net { !last.unit_reserved() } else { true })
                 && last.aux & 0x06 == 0
                 && (delivered || start.elapsed() > Duration::from_secs(5));
             if calm {
