@@ -61,11 +61,16 @@ pub fn send_pages_with(
         return Err("В задании не оказалось ни одной страницы.".into());
     }
     if !capt::Printer::present() {
-        return Err(
-            "Принтер сейчас не виден на USB. Задание осталось на месте: включите принтер \
-             и нажмите «Напечатать» ещё раз."
-                .into(),
-        );
+        let text = match capt::transport() {
+            capt::Transport::Net(host, port) => format!(
+                "Принт-сервер {host}:{port} не отвечает. Задание осталось на месте: \
+                 проверьте, что роутер включён, и нажмите «Напечатать» ещё раз."
+            ),
+            _ => "Принтер сейчас не виден на USB. Задание осталось на месте: включите \
+                  принтер и нажмите «Напечатать» ещё раз."
+                .to_string(),
+        };
+        return Err(text);
     }
     let copies = copies.max(1);
     let mut printer = capt::Printer::open()?;

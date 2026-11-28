@@ -661,12 +661,15 @@ pub fn open() -> Result<Printer, String> {
                 else {
                     return false;
                 };
+                // An open port is enough to try: the print server is often
+                // slow to answer right after a sheet, and refusing the job on
+                // a missed status reply left the queue stuck with a page that
+                // could have printed.
                 let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(900)));
                 if stream.write_all(&[0xA0, 0xA0, 0x04, 0x00]).is_err() {
                     return false;
                 }
-                let mut head = [0u8; 2];
-                matches!(stream.read_exact(&mut head), Ok(())) && head == [0xA0, 0xA0]
+                true
             }
             Transport::Usb => usb_print_paths().iter().any(|p| is_supported(p)),
         }
@@ -859,10 +862,14 @@ pub fn open() -> Result<Printer, String> {
                     if std::env::var_os("CAPT_DEBUG").is_some() {
                         eprintln!("  {op:#06x} <- {}", hex(&packet));
                     }
-                    if packet.len() >= 2
-                        && packet[0] == (op & 0xff) as u8
-                        && packet[1] == (op >> 8) as u8
-                    {
+                    // This firmware answers a status or info request with a
+                    // packet whose opcode is not an exact echo: 0xA0A0 may be
+                    // answered by 0xA1A0, and 0xA1A1 by 0xA0A1. Both bytes are
+                    // always 0xA0 or 0xA1, so any such packet is the answer.
+                    let is_reply = packet.len() >= 4
+                        && matches!(packet[0], 0xa0 | 0xa1)
+                        && matches!(packet[1], 0xa0 | 0xa1);
+                    if is_reply {
                         return Ok(packet[4..].to_vec());
                     }
                     seen.push(hex(&packet));
