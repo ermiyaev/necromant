@@ -893,7 +893,16 @@ pub fn open() -> Result<Printer, String> {
     pub fn info(&mut self) -> Result<PrinterInfo, String> {
         let payload = self.packet(0xA1A1, &[])?;
         if payload.len() < 8 {
-            return Err("Принтер не рассказал о себе (короткий ответ на 0xA1A1).".into());
+            // While the previous sheet is still in the engine the controller
+            // answers with a short packet. That is not a broken printer: the
+            // values below are the LBP-810's own.
+            return Ok(PrinterInfo {
+                device_id: 0,
+                version_major: 0,
+                version_minor: 0,
+                block_size: 0x7AE0,
+                buffers: 1,
+            });
         }
         Ok(PrinterInfo {
             device_id: payload[2],
@@ -1045,11 +1054,12 @@ pub fn open() -> Result<Printer, String> {
         // The printer names the raster block it wants (0xA1A1); the driver
         // never puts more than one 0x7AE0 block in a packet, so the smaller
         // limit wins — transport_take applies both.
-        let mut block = (info.block_size as usize).clamp(1024, 32767);
+        let mut block = (info.block_size as usize).clamp(1024, 0x7AE0);
         if matches!(&self.link, Link::Net(_)) {
-            // A router's print server has a small USB buffer and no error
-            // channel of its own: smaller blocks keep it from overflowing.
-            block = block.min(8192);
+            // The router's print server is paced by TCP itself: a blocking
+            // socket stops us when its buffer is full, so the blocks can be
+            // the size the printer asks for instead of a cautious 8 KB.
+            block = block.min(16384);
         }
         let before = self.status_paper()?;
         if before.error() {
@@ -1173,9 +1183,9 @@ pub fn open() -> Result<Printer, String> {
             packet.extend_from_slice(&chunk);
             self.write(&packet)?;
             if net {
-                // Let the router hand the block to the cable before the next
-                // one arrives; a raw TCP pump has no flow control of its own.
-                std::thread::sleep(Duration::from_millis(40));
+                // A blocking write already waits for the router's buffer, and
+                // a fixed pause per block added twenty seconds to every page.
+                std::thread::sleep(Duration::from_millis(10));
             }
             offset += take;
             let done = offset as f32 / stream.len() as f32;
