@@ -190,6 +190,17 @@ pub fn receiver_present() -> bool {
 /// away by a cleanup tool or another account) used to look like an empty queue,
 /// and pages from Word disappeared without a word — so it says so instead.
 pub fn place_line() -> String {
+    // Called from the window on every frame: one listing a second is enough to
+    // say whether the receiving folder exists, and a listing per frame is not.
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+        std::sync::Mutex::new(None);
+    if let Ok(slot) = LAST.lock() {
+        if let Some((when, text)) = slot.as_ref() {
+            if when.elapsed() < std::time::Duration::from_secs(1) {
+                return text.clone();
+            }
+        }
+    }
     let dir = port_dir();
     let state = if !dir.is_dir() {
         "папки приёма ещё нет — нужна настройка"
@@ -198,7 +209,11 @@ pub fn place_line() -> String {
     } else {
         "папка приёма на месте"
     };
-    format!("{} ({state})", dir.display())
+    let text = format!("{} ({state})", dir.display());
+    if let Ok(mut slot) = LAST.lock() {
+        *slot = Some((std::time::Instant::now(), text.clone()));
+    }
+    text
 }
 
 #[cfg(test)]

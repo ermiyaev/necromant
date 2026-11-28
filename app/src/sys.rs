@@ -482,8 +482,32 @@ fn settings_file() -> PathBuf {
     app_dir().join("settings.ini")
 }
 
-pub fn read_setting(key: &str) -> Option<String> {
+/// The settings file is read a dozen times per frame — transport, language,
+/// counters. On a machine with an antivirus scanning every open, that alone is
+/// enough to make a page stutter, so the text is kept for a moment.
+static SETTINGS_CACHE: std::sync::Mutex<Option<(std::time::Instant, String)>> =
+    std::sync::Mutex::new(None);
+
+fn settings_text() -> Option<String> {
+    let mut slot = SETTINGS_CACHE.lock().ok()?;
+    if let Some((when, text)) = slot.as_ref() {
+        if when.elapsed() < std::time::Duration::from_millis(400) {
+            return Some(text.clone());
+        }
+    }
     let text = std::fs::read_to_string(settings_file()).ok()?;
+    *slot = Some((std::time::Instant::now(), text.clone()));
+    Some(text)
+}
+
+fn forget_settings() {
+    if let Ok(mut slot) = SETTINGS_CACHE.lock() {
+        *slot = None;
+    }
+}
+
+pub fn read_setting(key: &str) -> Option<String> {
+    let text = settings_text()?;
     for line in text.lines() {
         if let Some((k, v)) = line.split_once('=') {
             if k.trim() == key {
@@ -496,6 +520,7 @@ pub fn read_setting(key: &str) -> Option<String> {
 
 pub fn write_setting(key: &str, value: &str) {
     let path = settings_file();
+    forget_settings();
     let mut kept: Vec<String> = std::fs::read_to_string(&path)
         .unwrap_or_default()
         .lines()

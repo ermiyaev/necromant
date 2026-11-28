@@ -3529,7 +3529,10 @@ impl App {
                 self.toggle_net(on);
             }
             ui.add_space(4.0);
-            let role = if capt::Printer::present() {
+            // Was capt::Printer::present(): a blocking TCP connect on every
+            // repaint, which is what made this page lag while scrolling. The
+            // background probe already keeps this answer fresh.
+            let role = if self.printer_seen().unwrap_or(false) {
                 lang::tr("Принтер подключён к этому компьютеру")
             } else {
                 lang::tr("Принтера здесь нет — задание можно передать другому «Некроманту»")
@@ -3733,6 +3736,13 @@ impl App {
                 }
                 if ui.selectable_label(net, lang::tr("Сеть (роутер)")).clicked() && !net {
                     sys::write_setting("transport", "net");
+                    self.note(
+                        Level::Info,
+                        lang::tr(
+                            "Через роутер печать медленнее: лист идёт 15–30 с, документ \
+                             печатается по листу.",
+                        ),
+                    );
                     // No address of somebody else's network is written here:
                     // the scan finds the print server and takes its real one.
                     if sys::read_setting("net_printer_host").unwrap_or_default().is_empty() {
@@ -3742,6 +3752,19 @@ impl App {
                 }
             });
             if matches!(capt::transport(), capt::Transport::Net(..)) {
+                // Said before the address, not after a failure: the router sets
+                // the pace here, and a long document is slow by design.
+                ui.label(
+                    RichText::new(lang::tr(
+                        "Скорость здесь задаёт принт-сервер роутера: лист идёт 15–30 с, документ \
+                         печатается по листу с остановкой между листами. На слабом роутере или \
+                         большом документе печать может замедлиться и оборваться — отправьте \
+                         задание заново; если порт принтера пропал, перезагрузите роутер.",
+                    ))
+                    .size(11.0)
+                    .color(MUTED),
+                );
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(lang::tr("Роутер")).size(11.5).color(MUTED));
                     let edit = ui.add(
@@ -4716,6 +4739,9 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // A frame that takes a second means something blocking sits in the UI
+        // thread. CAPT_DEBUG=1 makes those frames say so by name in the log.
+        let frame_start = std::time::Instant::now();
         self.pulse += 0.016;
         self.ticks += 1;
         if self.ticks == 1 {
@@ -4808,6 +4834,12 @@ impl eframe::App for App {
         }
         if self.hover_files {
             self.drop_overlay(ctx);
+        }
+        if std::env::var_os("CAPT_DEBUG").is_some() {
+            let took = frame_start.elapsed();
+            if took.as_millis() > 150 {
+                eprintln!("frame {} tick {} ms", self.ticks, took.as_millis());
+            }
         }
     }
 }

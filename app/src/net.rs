@@ -270,6 +270,25 @@ pub fn serve(port: u16, stop: Arc<AtomicBool>) {
 /// A VPN adapter is ignored when a real local address exists: the phone reaches
 /// the printer over Wi-Fi, not through the tunnel.
 pub fn local_ip() -> Option<String> {
+    // Adapter enumeration is not free: with VPN, Hyper-V and virtual adapters
+    // it takes tens of milliseconds, and the window asks for it on every frame.
+    static LAST: std::sync::Mutex<Option<(std::time::Instant, Option<String>)>> =
+        std::sync::Mutex::new(None);
+    if let Ok(slot) = LAST.lock() {
+        if let Some((when, value)) = slot.as_ref() {
+            if when.elapsed() < std::time::Duration::from_secs(5) {
+                return value.clone();
+            }
+        }
+    }
+    let value = enumerate_local_ip();
+    if let Ok(mut slot) = LAST.lock() {
+        *slot = Some((std::time::Instant::now(), value.clone()));
+    }
+    value
+}
+
+fn enumerate_local_ip() -> Option<String> {
     let adapters = if_addrs::get_if_addrs().ok()?;
     let mut best: Option<String> = None;
     for adapter in adapters {
