@@ -875,9 +875,12 @@ pub fn open() -> Result<Printer, String> {
                     // packet whose opcode is not an exact echo: 0xA0A0 may be
                     // answered by 0xA1A0, and 0xA1A1 by 0xA0A1. Both bytes are
                     // always 0xA0 or 0xA1, so any such packet is the answer.
-                    let is_reply = packet.len() >= 4
-                        && matches!(packet[0], 0xa0 | 0xa1)
-                        && matches!(packet[1], 0xa0 | 0xa1);
+                    // The firmware answers with the opcode bytes swapped
+                    // (0xE0A5 -> a5 e0) or with a neighbouring opcode
+                    // (0xA1A1 -> a0 a1). What is constant is the low byte of the
+                    // command somewhere in the reply's two bytes.
+                    let low = (op & 0xff) as u8;
+                    let is_reply = packet.len() >= 4 && (packet[0] == low || packet[1] == low);
                     if is_reply {
                         return Ok(packet[4..].to_vec());
                     }
