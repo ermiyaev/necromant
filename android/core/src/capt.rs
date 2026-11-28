@@ -592,8 +592,30 @@ impl Printer {
             return Err(format!("Печать невозможна: {fault}."));
         }
 
-        let reserved = self.reserve().map_err(|e| format!("Занять устройство: {e}"))?;
-        self.clear_previous(&reserved);
+        // A job that died mid-page leaves the unit reserved or a stale raster
+        // in the controller; clearing it and claiming the printer again is what
+        // a reboot does, minus the reboot.
+        let reserved = match self.reserve() {
+            Ok(st) => st,
+            Err(first) => {
+                let st = self.status().unwrap_or_default();
+                self.clear_previous(&st);
+                std::thread::sleep(Duration::from_millis(300));
+                match self.reserve() {
+                    Ok(st) => st,
+                    Err(_) => return Err(format!("Занять устройство: {first}")),
+                }
+            }
+        };
+        // Four round trips are worth skipping when nothing was left behind.
+        // Basic bit 0x08 is set on an idle printer too, so it proves nothing.
+        if reserved.controller & 0x10 != 0
+            || reserved.engine & 0x00c0 != 0
+            || reserved.video_fault().is_some()
+            || reserved.rejected()
+        {
+            self.clear_previous(&reserved);
+        }
         let _ = self.wait_for_room(3);
 
         let page = reserved.printed.wrapping_add(1);
@@ -662,8 +684,10 @@ impl Printer {
             self.write(&packet)
                 .map_err(|e| format!("Передача страницы: {e}"))?;
             // A steady pace keeps the router's small USB buffer from being
-            // flooded before the printer's own backpressure kicks in.
-            std::thread::sleep(Duration::from_millis(40));
+            // flooded before the printer's own backpressure kicks in. At full
+            // speed the print server hits a write error and closes the socket
+            // (10054) half way through the page.
+            std::thread::sleep(Duration::from_millis(20));
             offset += take;
         }
 
@@ -696,45 +720,50 @@ impl Printer {
     }
 
     fn wait_print_end(&mut self, cancel: &AtomicBool) -> Result<(Status, bool), String> {
+        // While a job owns the printer the firmware repeats one frozen snapshot
+        // (basic 0x08, aux 0x02) however often it is asked, so waiting on those
+        // bits only burns the deadline — it was two minutes per sheet. Releasing
+        // the unit makes the reply live: aux bit 0x04 stays set while the sheet
+        // moves and drops when the engine stops, about eleven seconds after the
+        // data ends.
+        let _ = self.packet(0xE0A9, &[]);
         let start = Instant::now();
-        let deadline = start + Duration::from_secs(120);
+        let deadline = start + Duration::from_secs(45);
         let mut delivered = false;
-        let mut last: Option<Status> = None;
+        let mut last = Status::default();
         loop {
             if cancel.load(Ordering::Relaxed) {
-                if let Some(st) = &last {
-                    self.clear_previous(st);
-                }
+                self.clear_previous(&last);
                 return Err(CANCELLED.into());
             }
             match self.status() {
-                Ok(st) => last = Some(st),
+                Ok(st) => last = st,
                 Err(e) => {
                     // The router may take several seconds to drain its USB
-                    // buffer before it can carry a reply back. Silence after a
-                    // sent page is not a reason to release and stop the sheet.
+                    // buffer before it can carry a reply back.
                     if Instant::now() > deadline {
                         return Err(format!("Принтер не сообщил о завершении: {e}"));
                     }
-                    std::thread::sleep(Duration::from_millis(400));
+                    std::thread::sleep(Duration::from_millis(300));
                     continue;
                 }
             }
-            let st = last.clone().unwrap();
-            if st.aux & 0x04 != 0 {
+            if last.aux & 0x04 != 0 {
                 delivered = true;
             }
-            if st.error() || st.video_fault().is_some() || st.rejected() {
-                return Ok((st, delivered));
+            if last.error() || last.video_fault().is_some() || last.rejected() {
+                return Ok((last, delivered));
             }
-            let moving = st.image_busy() || st.sheet_moving() || st.printing != st.start;
-            if !moving && start.elapsed() > Duration::from_secs(2) {
-                return Ok((st, delivered));
+            // A calm reply right after the release can also mean the engine has
+            // not started yet, so the first seconds only count once delivery
+            // was seen.
+            let calm = !last.unit_reserved()
+                && last.aux & 0x06 == 0
+                && (delivered || start.elapsed() > Duration::from_secs(5));
+            if calm || Instant::now() > deadline {
+                return Ok((last, delivered));
             }
-            if Instant::now() > deadline {
-                return Ok((st, delivered));
-            }
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(300));
         }
     }
 }
