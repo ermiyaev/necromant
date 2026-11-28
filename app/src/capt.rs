@@ -1210,7 +1210,7 @@ pub fn open() -> Result<Printer, String> {
         cancel: &AtomicBool,
     ) -> Result<(Status, bool), String> {
         let start = Instant::now();
-        let deadline = start + Duration::from_secs(120);
+        let deadline = start + Duration::from_secs(45);
         let mut delivered = false;
         let mut last: Option<Status> = None;
         loop {
@@ -1240,7 +1240,7 @@ pub fn open() -> Result<Printer, String> {
             if st.error() || st.video_fault().is_some() || st.rejected() {
                 return Ok((st, delivered));
             }
-            let moving = st.image_busy() || st.sheet_moving() || st.printing != st.start;
+            let moving = st.image_busy() || st.sheet_moving();
             if !moving && start.elapsed() > Duration::from_secs(2) {
                 return Ok((st, delivered));
             }
