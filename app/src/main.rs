@@ -5717,8 +5717,15 @@ fn main() -> eframe::Result<()> {
     // Diagnostic: print one page file exactly the way a received page is
     // printed (PDF, XPS or EMF), for a check with paper in the printer.
     if let Some(file) = arg("--print-inbox") {
+        // Headless printing needs wall-clock marks: the log is the only way to
+        // see whether a job is slow in the engine or on the wire.
+        let began = std::time::Instant::now();
         let mut progress = |text: &str, part: f32| {
-            println!("{:>5.1}% {text}", part * 100.0);
+            println!(
+                "[{:>6.1}s] {:>5.1}% {text}",
+                began.elapsed().as_secs_f32(),
+                part * 100.0
+            );
         };
         let cancel = std::sync::atomic::AtomicBool::new(false);
         match capture::print_file(std::path::Path::new(&file), "проверка", &mut progress, &cancel) {

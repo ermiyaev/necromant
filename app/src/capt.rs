@@ -1295,54 +1295,72 @@ pub fn open() -> Result<Printer, String> {
         Ok(last)
     }
 
-    /// Watch the sheet through the engine: raster accepted, paper fed, engine
-    /// idle. Returns the last status and whether the engine reported paper
-    /// delivery — that bit, not the tray sensor, is the proof a sheet moved.
+    /// Watch the sheet through the engine and return when the paper path is
+    /// clear. The status bits only tell the truth once the unit is released:
+    /// while this job owns the printer the firmware answers with one frozen
+    /// snapshot (basic 0x08, aux 0x02) for as long as you keep asking, which is
+    /// how every sheet used to cost a 45-second timeout. After 0xE0A9 the reply
+    /// is live: aux bit 0x04 stays set while the sheet is moving, briefly shows
+    /// 0x84 when the engine turns, and goes to zero when it stops — about 11
+    /// seconds after the data ends, not 45.
     fn wait_print_end(
         &mut self,
         progress: &mut dyn FnMut(&str, f32),
         cancel: &AtomicBool,
     ) -> Result<(Status, bool), String> {
+        let _ = self.packet(0xE0A9, &[]);
         let start = Instant::now();
-        let deadline = start + Duration::from_secs(45);
+        let deadline = start + Duration::from_secs(40);
         let mut delivered = false;
-        let mut last: Option<Status> = None;
+        let mut last = Status::default();
         loop {
             if cancel.load(Ordering::Relaxed) {
-                if let Some(st) = &last {
-                    self.clear_previous(st);
-                }
+                self.clear_previous(&last);
                 return Err(CANCELLED.into());
             }
             match self.status() {
-                Ok(st) => last = Some(st),
+                Ok(st) => last = st,
                 Err(e) => {
                     // Over a print server the reply may wait for the router to
                     // drain its USB buffer. Silence after a sent page must not
-                    // release the unit and stop the sheet.
+                    // stop the sheet.
                     if Instant::now() > deadline {
                         return Err(format!("Принтер не сообщил о завершении: {e}"));
                     }
-                    std::thread::sleep(Duration::from_millis(400));
+                    std::thread::sleep(Duration::from_millis(300));
                     continue;
                 }
             }
-            let st = last.clone().unwrap();
-            if st.aux & 0x04 != 0 {
+            if std::env::var_os("CAPT_DEBUG").is_some() {
+                eprintln!(
+                    "  sheet {:>5.1}s basic {:02x} aux {:02x} ctrl {:02x} eng {:04x}",
+                    start.elapsed().as_secs_f32(),
+                    last.basic,
+                    last.aux,
+                    last.controller,
+                    last.engine
+                );
+            }
+            if last.aux & 0x04 != 0 {
                 delivered = true;
             }
-            if st.error() || st.video_fault().is_some() || st.rejected() {
-                return Ok((st, delivered));
+            if last.error() || last.video_fault().is_some() || last.rejected() {
+                return Ok((last, delivered));
             }
-            let moving = st.image_busy() || st.sheet_moving();
-            if !moving && start.elapsed() > Duration::from_secs(2) {
-                return Ok((st, delivered));
+            // A calm reply right after the release can also mean the engine has
+            // not started yet, so the first seconds do not count as "the sheet
+            // has gone" unless the delivery bit was seen.
+            let calm = !last.unit_reserved()
+                && last.aux & 0x06 == 0
+                && (delivered || start.elapsed() > Duration::from_secs(5));
+            if calm {
+                return Ok((last, delivered));
             }
             if Instant::now() > deadline {
                 progress("Принтер всё ещё занят листом", 0.92);
-                return Ok((st, delivered));
+                return Ok((last, delivered));
             }
-            std::thread::sleep(Duration::from_millis(400));
+            std::thread::sleep(Duration::from_millis(300));
         }
     }
 
