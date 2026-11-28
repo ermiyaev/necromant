@@ -103,7 +103,12 @@ pub fn send_pages_with(
                 ),
                 0.40 + share * 0.55,
             );
-            let final_sheet = done + 1 == total;
+            // Pages 1 and 2 came out cut at a quarter when the next page was
+            // pushed while the engine was still printing: over the router the
+            // controller loses the stream. The last page, sent on its own, was
+            // always complete. Until the flow is paced properly, every sheet
+            // is waited for.
+            let final_sheet = true;
             printer.send_page(
                 &rows,
                 capt::A4_LINE_BYTES,
