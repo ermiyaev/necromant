@@ -710,7 +710,10 @@ impl Printer {
                         return Err(format!("Печать остановилась: {fault}."));
                     }
                 }
-                return Err(format!("Передача страницы: {e}"));
+                return Err(format!(
+                    "Передача страницы: {e} (отправлено {offset} из {} байт)",
+                    stream.len()
+                ));
             }
             // A steady pace keeps the router's small USB buffer from being
             // flooded before the printer's own backpressure kicks in. At full

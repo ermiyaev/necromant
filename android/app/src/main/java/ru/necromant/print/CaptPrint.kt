@@ -69,16 +69,22 @@ object CaptPrint {
                 PdfRenderer(pfd).use { renderer ->
                     val chosen = choosePages(renderer.pageCount, pages)
                     if (chosen.isEmpty()) return "нет страниц для печати"
-                    val gray = ByteArray(W * H)
+                    // Half the printer window: 300 dpi, the same raster the
+                    // desktop capsule sends. The full window would be four
+                    // times the bytes, and the print server resets the
+                    // connection when a page does not fit its small buffer.
+                    val pw = W / 2
+                    val ph = H / 2
+                    val gray = ByteArray(pw * ph)
                     for ((step, index) in chosen.withIndex()) {
                         onPage(step + 1, chosen.size)
                         val page = renderer.openPage(index)
                         try {
-                            renderWindow(page, gray, contrast)
+                            renderWindow(page, gray, pw, ph, contrast)
                         } finally {
                             page.close()
                         }
-                        val answer = Core.nativePrint(host, 9100, gray, W, H, quality)
+                        val answer = Core.nativePrint(host, 9100, gray, pw, ph, quality)
                         if (answer.isNotEmpty()) return answer
                     }
                 }
@@ -105,18 +111,25 @@ object CaptPrint {
         return out
     }
 
-    /** Grey pixels of the whole printable window, row after row. */
-    private fun renderWindow(page: PdfRenderer.Page, out: ByteArray, contrast: Int = 100) {
+    /** Grey pixels of the page, drawn at 300 dpi into `w` by `h` rows. */
+    private fun renderWindow(
+        page: PdfRenderer.Page,
+        out: ByteArray,
+        w: Int,
+        h: Int,
+        contrast: Int = 100,
+    ) {
         val landscape = page.width > page.height
         val pageW = (if (landscape) page.height else page.width).toFloat()
         val pageH = (if (landscape) page.width else page.height).toFloat()
-        val base = 600f / 72f
-        val fit = minOf(1f, W / (pageW * base), H / (pageH * base))
+        val base = 300f / 72f
+        val fit = minOf(w / (pageW * base), h / (pageH * base))
         val scale = base * fit
-        // Centring the page in the printable window gives exactly the driver's
-        // margins for A4 (112 dots left, 120 top) and keeps smaller paper whole.
-        val padX = (W - pageW * scale) / 2f
-        val padY = (H - pageH * scale) / 2f
+        // Centring the page in the target gives exactly the driver's margins
+        // for A4 (112 dots left, 120 top) once the native side scales it to the
+        // printer's 600 dpi window.
+        val padX = (w - pageW * scale) / 2f
+        val padY = (h - pageH * scale) / 2f
 
         val root = Matrix()
         if (landscape) {
@@ -128,21 +141,21 @@ object CaptPrint {
         root.postScale(scale, scale)
         root.postTranslate(padX, padY)
 
-        val bitmap = Bitmap.createBitmap(W, BAND, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(W * BAND)
+        val bitmap = Bitmap.createBitmap(w, BAND, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(w * BAND)
         try {
             var top = 0
-            while (top < H) {
-                val rows = minOf(BAND, H - top)
+            while (top < h) {
+                val rows = minOf(BAND, h - top)
                 bitmap.eraseColor(Color.WHITE)
                 val band = Matrix(root)
                 band.postTranslate(0f, -top.toFloat())
                 page.render(bitmap, null, band, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bitmap.getPixels(pixels, 0, W, 0, 0, W, rows)
-                var at = top * W
+                bitmap.getPixels(pixels, 0, w, 0, 0, w, rows)
+                var at = top * w
                 var p = 0
                 for (row in 0 until rows) {
-                    for (x in 0 until W) {
+                    for (x in 0 until w) {
                         val c = pixels[p++]
                         var grey = (((c shr 16) and 0xff) * 77 +
                             ((c shr 8) and 0xff) * 151 +
