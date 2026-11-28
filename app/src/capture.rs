@@ -83,50 +83,77 @@ pub fn send_pages_with(
     let mut printer = capt::Printer::open()?;
     let total = pages.len() * copies as usize;
     let mut done = 0usize;
-    for copy in 1..=copies {
-        for (index, page) in pages.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(capt::CANCELLED.into());
+    // Compressing a page takes several seconds, and the paper path spends just
+    // as long standing still between sheets. Doing the next page's compression
+    // on another thread fills that gap instead of adding to it.
+    std::thread::scope(|scope| -> Result<(), String> {
+        let mut pending: Option<std::thread::ScopedJoinHandle<'_, Result<Vec<u8>, String>>> = None;
+        for copy in 1..=copies {
+            for (index, page) in pages.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(capt::CANCELLED.into());
+                }
+                let share = done as f32 / total as f32;
+                let where_ = if copies > 1 {
+                    format!(
+                        "Готовлю страницу {} из {} (копия {copy} из {copies})",
+                        index + 1,
+                        pages.len()
+                    )
+                } else {
+                    format!("Готовлю страницу {} из {}", index + 1, pages.len())
+                };
+                progress(&where_, 0.15 + share * 0.25);
+                let stream = match pending.take() {
+                    Some(handle) => handle
+                        .join()
+                        .map_err(|_| "Сжатие страницы сорвалось.".to_string())??,
+                    None => {
+                        let rows = capt::rows_from_page_with(
+                            page,
+                            quality,
+                            turns.get(index).copied().unwrap_or(true),
+                        );
+                        capt::encode_page(&rows, capt::A4_LINE_BYTES)
+                    }
+                };
+                if let Some(next) = pages.get(index + 1) {
+                    let turn = turns.get(index + 1).copied().unwrap_or(true);
+                    pending = Some(scope.spawn(move || {
+                        let rows = capt::rows_from_page_with(next, quality, turn);
+                        Ok(capt::encode_page(&rows, capt::A4_LINE_BYTES))
+                    }));
+                }
+                progress(
+                    &format!(
+                        "Отправляю страницу {} из {} в принтер ({}×{} точек)",
+                        index + 1,
+                        pages.len(),
+                        page.width,
+                        page.height
+                    ),
+                    0.40 + share * 0.55,
+                );
+                // Every sheet is waited for. Handing the next page over while
+                // the engine is still printing was tried: the printer NAKs the
+                // USB endpoint, the print server hits a write error and closes
+                // the connection (10054), and the sheet comes out cut. The
+                // controller is not double-buffered enough for a real driver's
+                // pipeline, so the gap between sheets is its own settle time.
+                let final_sheet = true;
+                printer.send_stream(
+                    &stream,
+                    capt::A4_LINE_BYTES,
+                    capt::A4_ROWS,
+                    final_sheet,
+                    progress,
+                    cancel,
+                )?;
+                done += 1;
             }
-            let share = done as f32 / total as f32;
-            let where_ = if copies > 1 {
-                format!(
-                    "Готовлю страницу {} из {} (копия {copy} из {copies})",
-                    index + 1,
-                    pages.len()
-                )
-            } else {
-                format!("Готовлю страницу {} из {}", index + 1, pages.len())
-            };
-            progress(&where_, 0.15 + share * 0.25);
-            let rows = capt::rows_from_page_with(page, quality, turns.get(index).copied().unwrap_or(true));
-            progress(
-                &format!(
-                    "Отправляю страницу {} из {} в принтер ({}×{} точек)",
-                    index + 1,
-                    pages.len(),
-                    page.width,
-                    page.height
-                ),
-                0.40 + share * 0.55,
-            );
-            // Pages 1 and 2 came out cut at a quarter when the next page was
-            // pushed while the engine was still printing: over the router the
-            // controller loses the stream. The last page, sent on its own, was
-            // always complete. Until the flow is paced properly, every sheet
-            // is waited for.
-            let final_sheet = true;
-            printer.send_page(
-                &rows,
-                capt::A4_LINE_BYTES,
-                capt::A4_ROWS,
-                final_sheet,
-                progress,
-                cancel,
-            )?;
-            done += 1;
         }
-    }
+        Ok(())
+    })?;
     progress("Последняя страница ушла", 0.96);
     Ok(total)
 }

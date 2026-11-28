@@ -1062,8 +1062,23 @@ pub fn open() -> Result<Printer, String> {
         progress: &mut dyn FnMut(&str, f32),
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
-        let result =
-            self.send_page_inner(lines, line_size, rows, final_sheet, progress, cancel);
+        let stream = encode_page(lines, line_size);
+        self.send_stream(&stream, line_size, rows, final_sheet, progress, cancel)
+    }
+
+    /// Send one already compressed page. The caller can compress the next page
+    /// while this one is on its way: the encoder needs seconds the paper path
+    /// spends standing idle anyway.
+    pub fn send_stream(
+        &mut self,
+        stream: &[u8],
+        line_size: usize,
+        rows: usize,
+        final_sheet: bool,
+        progress: &mut dyn FnMut(&str, f32),
+        cancel: &AtomicBool,
+    ) -> Result<Status, String> {
+        let result = self.send_page_inner(stream, line_size, rows, final_sheet, progress, cancel);
         let _ = self.packet(0xE0A9, &[]);
         if result.is_ok() {
             self.sent += 1;
@@ -1073,7 +1088,7 @@ pub fn open() -> Result<Printer, String> {
 
     fn send_page_inner(
         &mut self,
-        lines: &[Vec<u8>],
+        stream: &[u8],
         line_size: usize,
         rows: usize,
         final_sheet: bool,
@@ -1123,11 +1138,31 @@ pub fn open() -> Result<Printer, String> {
         }
 
         progress("Занимаю устройство", 0.03);
-        let reserved = self.reserve()?;
-        if reserved.image_busy() {
+        // A job that died mid-page leaves the unit reserved or a stale raster in
+        // the controller. Clearing it and claiming the printer again is what a
+        // reboot does, minus the reboot.
+        let reserved = match self.reserve() {
+            Ok(st) => st,
+            Err(first) => {
+                let st = self.status().unwrap_or_default();
+                progress("Принтер занят остатками задания — сбрасываю", 0.03);
+                self.clear_previous(&st);
+                std::thread::sleep(Duration::from_millis(300));
+                match self.reserve() {
+                    Ok(st) => st,
+                    Err(_) => return Err(first),
+                }
+            }
+        };
+        // The clear sequence is four round trips — seconds over a print server.
+        // A unit that has nothing left from a previous job does not need it.
+        // Basic bit 0x08 is set on an idle printer too, so it proves nothing.
+        let leftovers = reserved.controller & 0x10 != 0
+            || reserved.engine & 0x00c0 != 0
+            || reserved.video_fault().is_some()
+            || reserved.rejected();
+        if self.sent == 0 && leftovers {
             progress("Сбрасываю остатки прошлого задания", 0.04);
-        }
-        if self.sent == 0 {
             self.clear_previous(&reserved);
         }
 
@@ -1153,10 +1188,16 @@ pub fn open() -> Result<Printer, String> {
             eprintln!("  0xE0A5 <- {:?}", reply);
         }
         // The reply byte mirrors the printer's own state on this firmware, so
-        // the real answer is the status: online means the command took.
+        // the real answer is the status: online means the command took. On a
+        // continuation page that second round trip buys nothing — half a second
+        // over a print server — and a real fault surfaces at the sheet wait.
         let start = Instant::now();
-        let mut st = self.status()?;
-        let patience = if final_sheet { 5 } else { 1 };
+        let mut st = if final_sheet {
+            self.status()?
+        } else {
+            reserved.clone()
+        };
+        let patience = if final_sheet { 5 } else { 0 };
         while !st.online() && start.elapsed() < Duration::from_secs(patience) {
             std::thread::sleep(Duration::from_millis(300));
             st = self.status()?;
@@ -1174,7 +1215,10 @@ pub fn open() -> Result<Printer, String> {
         self.cmd(0xD0A1, &[])?;
 
         progress("Готовлю растр страницы", 0.12);
-        let stream = encode_page(lines, line_size);
+        let pace: u64 = std::env::var("CAPT_PACE_MS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20);
         let mut offset = 0;
         let net = matches!(&self.link, Link::Net(_));
         // A previous job can leave its raster in the controller: the unit was
@@ -1228,10 +1272,12 @@ pub fn open() -> Result<Printer, String> {
             packet.push((size >> 8) as u8);
             packet.extend_from_slice(&chunk);
             self.write(&packet)?;
-            if net {
-                // A blocking write already waits for the router's buffer, and
-                // a fixed pause per block added twenty seconds to every page.
-                std::thread::sleep(Duration::from_millis(40));
+            if net && pace > 0 {
+                // A blocking write already waits for the router's buffer; the
+                // fixed pause was kept only for print servers that drop the
+                // stream at full speed. CAPT_PACE_MS brings it back, at 40 ms
+                // per 8 KB it costs five seconds on every page.
+                std::thread::sleep(Duration::from_millis(pace));
             }
             offset += take;
             let done = offset as f32 / stream.len() as f32;
