@@ -891,30 +891,39 @@ pub fn open() -> Result<Printer, String> {
     /// reports it, and the reference CAPT 1 implementation sends video data in
     /// exactly that block size.
     pub fn info(&mut self) -> Result<PrinterInfo, String> {
-        let payload = self.packet(0xA1A1, &[])?;
-        if payload.len() < 8 {
-            // While the previous sheet is still in the engine the controller
-            // answers with a short packet. That is not a broken printer: the
-            // values below are the LBP-810's own.
+        // The print server sometimes answers with a leftover packet from the
+        // previous command and stays silent afterwards. Asking three times and
+        // falling back to the LBP-810's own numbers beats failing the page.
+        let fallback = PrinterInfo {
+            device_id: 0,
+            version_major: 0,
+            version_minor: 0,
+            block_size: 0x7AE0,
+            buffers: 1,
+        };
+        for attempt in 0..3 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            let Ok(payload) = self.packet(0xA1A1, &[]) else {
+                continue;
+            };
+            if payload.len() < 8 {
+                continue;
+            }
             return Ok(PrinterInfo {
-                device_id: 0,
-                version_major: 0,
-                version_minor: 0,
-                block_size: 0x7AE0,
-                buffers: 1,
+                device_id: payload[2],
+                version_major: payload[4],
+                version_minor: payload[5],
+                block_size: u16::from_le_bytes([payload[6], payload[7]]),
+                buffers: if payload.len() >= 10 {
+                    u16::from_le_bytes([payload[8], payload[9]])
+                } else {
+                    0
+                },
             });
         }
-        Ok(PrinterInfo {
-            device_id: payload[2],
-            version_major: payload[4],
-            version_minor: payload[5],
-            block_size: u16::from_le_bytes([payload[6], payload[7]]),
-            buffers: if payload.len() >= 10 {
-                u16::from_le_bytes([payload[8], payload[9]])
-            } else {
-                0
-            },
-        })
+        Ok(fallback)
     }
 
     /// 0xA0A1 carries the feeder state in byte 12 (0xfd = paper present).
@@ -1059,7 +1068,7 @@ pub fn open() -> Result<Printer, String> {
             // The router's print server is paced by TCP itself: a blocking
             // socket stops us when its buffer is full, so the blocks can be
             // the size the printer asks for instead of a cautious 8 KB.
-            block = block.min(16384);
+            block = block.min(8192);
         }
         let before = self.status_paper()?;
         if before.error() {
@@ -1185,7 +1194,7 @@ pub fn open() -> Result<Printer, String> {
             if net {
                 // A blocking write already waits for the router's buffer, and
                 // a fixed pause per block added twenty seconds to every page.
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(40));
             }
             offset += take;
             let done = offset as f32 / stream.len() as f32;
