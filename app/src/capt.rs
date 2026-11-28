@@ -1551,6 +1551,80 @@ pub const A4_PAGE_H_PX: u16 = 7015;
 /// | 28..30 | rows (`0x16E2`, the driver adds 3) |
 /// | 30..32 | page width, dots (`0x16E0`) |
 /// | 32..34 | page height, dots (`0x16DE`) |
+/// The job-setup block the Windows driver sends once per document (0xE1A1).
+///
+/// Kept for reference, not called: on this LBP-810 the printer answered the
+/// sequence with a controller underrun (0x02) and refused to go online, so the
+/// window 0xA3A2 → 0xE1A1 → 0xE0A6 is not what this firmware wants.
+#[allow(dead_code)]
+pub fn job_setup_block(page: u16, job: u16) -> Vec<u8> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    // Local time without pulling a date library: the printer only stores it.
+    let secs = now.rem_euclid(86_400) as u32;
+    let hour = (secs / 3600) as u8;
+    let minute = ((secs / 60) % 60) as u8;
+    let second = (secs % 60) as u8;
+    let days = (now.div_euclid(86_400) + 719_468) as i64;
+    let (year, month, day) = civil_from_days(days);
+
+    let mut out = Vec::with_capacity(112);
+    out.extend_from_slice(&[
+        0x00,
+        0x00,
+        0x00,
+        0x00,
+        (page & 0xff) as u8,
+        (page >> 8) as u8,
+        0x00,
+        0x00,
+        0x10,
+        0x00,
+        0x0c,
+        0x00,
+        16,
+        0x00,
+        0x00,
+        0x00,
+        0x01,
+        0x01,
+        (job & 0xff) as u8,
+        (job >> 8) as u8,
+        0xc4,
+        0xff,
+        0x88,
+        0xff,
+        (year & 0xff) as u8,
+        ((year >> 8) & 0xff) as u8,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+        0x01,
+    ]);
+    out.extend_from_slice(&[0u8; 64]);
+    out.extend_from_slice(&[0u8; 16]);
+    out
+}
+
+/// Days since 1970-01-01 to a calendar date, the usual civil-from-days walk.
+fn civil_from_days(days: i64) -> (i32, u8, u8) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year as i32, m as u8, d as u8)
+}
+
 pub fn page_params(line_size: usize, rows: usize) -> Vec<u8> {
     let mut p = Vec::with_capacity(PAGE_PARAM_BYTES);
     p.extend_from_slice(&[0x00, 0x00]);

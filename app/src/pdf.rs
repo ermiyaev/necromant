@@ -71,17 +71,29 @@ pub struct Live {
 }
 
 impl Live {
+    /// One line from the renderer, decoded leniently: PowerShell writes its
+    /// Russian text in the console code page, and a strict UTF-8 read fails on
+    /// the first such line even though the markers are plain ASCII.
+    fn read_line(&mut self) -> std::io::Result<Option<String>> {
+        use std::io::BufRead;
+        let mut bytes = Vec::new();
+        let read = self.lines.read_until(b'\n', &mut bytes)?;
+        if read == 0 {
+            return Ok(None);
+        }
+        Ok(Some(String::from_utf8_lossy(&bytes).trim_end().to_string()))
+    }
+
     /// The next finished page, blocking until the renderer gets to it.
     pub fn next(&mut self) -> Result<PageFile, String> {
-        use std::io::BufRead;
         loop {
             if self.started.elapsed() > RENDER_TIMEOUT {
                 let _ = self.child.kill();
                 return Err("Отрисовка страниц не уложилась в отведённое время.".into());
             }
-            let mut line = String::new();
-            match self.lines.read_line(&mut line) {
-                Ok(0) => {
+            let line = match self.read_line() {
+                Ok(Some(line)) => line,
+                Ok(None) => {
                     let _ = self.child.wait();
                     let err = self
                         .stderr
@@ -97,10 +109,8 @@ impl Live {
                         format!("Отрисовщик остановился: {}", err.trim())
                     });
                 }
-                Ok(_) => {}
                 Err(e) => return Err(format!("Не удалось прочитать ответ отрисовщика: {e}")),
-            }
-            let line = line.trim_end();
+            };
             if let Some(rest) = line.strip_prefix("RENDER|page|") {
                 let f: Vec<&str> = rest.split('|').collect();
                 if f.len() >= 3 {
@@ -136,30 +146,26 @@ impl Drop for Live {
 
 /// Start rendering and return as soon as the page count is known.
 pub fn start(pdf: &Path, dir: &Path, dpi: u32) -> Result<Live, String> {
-    use std::io::BufRead;
     let mut live = spawn(pdf, dir, dpi)?;
     // The script announces the page count before it draws anything.
-    let mut line = String::new();
     let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         if Instant::now() > deadline {
             return Err("Отрисовщик не сообщил число страниц.".into());
         }
-        line.clear();
-        match live.lines.read_line(&mut line) {
-            Ok(0) => return Err("Отрисовщик закрылся до начала работы.".into()),
-            Ok(_) => {}
+        let line = match live.read_line() {
+            Ok(Some(line)) => line,
+            Ok(None) => return Err("Отрисовщик закрылся до начала работы.".into()),
             Err(e) => return Err(format!("Ответ отрисовщика не читается: {e}")),
-        }
-        let text = line.trim_end();
-        if let Some(rest) = text.strip_prefix("RENDER|pages|") {
+        };
+        if let Some(rest) = line.strip_prefix("RENDER|pages|") {
             live.count = rest.trim().parse().unwrap_or(0);
             if live.count == 0 {
                 return Err("В задании не оказалось страниц.".into());
             }
             return Ok(live);
         }
-        if let Some(err) = text.strip_prefix("RENDER|err|") {
+        if let Some(err) = line.strip_prefix("RENDER|err|") {
             return Err(err.to_string());
         }
     }

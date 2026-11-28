@@ -166,11 +166,14 @@ pub fn send_pages_with(
             // Every sheet is waited for. This printer has no room for the next
             // page while it prints: the endpoint NAKs, the print server hits a
             // write error and the sheet comes out blank.
+            // Every sheet is waited for: this printer has no room for the next
+            // page while it prints.
+            let final_sheet = true;
             printer.send_stream(
                 &stream,
                 capt::A4_LINE_BYTES,
                 capt::A4_ROWS,
-                true,
+                final_sheet,
                 progress,
                 cancel,
             )?;
