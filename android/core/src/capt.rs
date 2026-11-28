@@ -278,7 +278,9 @@ fn rows_from_gray(w: u32, h: u32, src: &[u8], quality: Quality) -> Vec<Vec<u8>> 
     let window_w = A4_LINE_BYTES as u32 * 8;
     let window_h = A4_ROWS as u32;
     let fit = (window_w as f32 / w as f32).min(window_h as f32 / h as f32);
-    let scale = if fit < 1.0 { fit } else { 1.0 };
+    // Up as well as down: a page drawn at 300 dpi has to fill the 600 dpi
+    // window, otherwise it lands in the corner at half size.
+    let scale = fit;
     let mut rows = Vec::with_capacity(window_h as usize);
 
     if quality == Quality::Photo {
