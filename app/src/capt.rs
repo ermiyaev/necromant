@@ -513,6 +513,11 @@ pub struct Printer {
     info: Option<PrinterInfo>,
     /// Pages already sent in this job; the first one does the clearing.
     sent: u32,
+    /// Never released. In job mode the unit is claimed once for the whole
+    /// document, the way the real driver does it.
+    job_open: bool,
+    /// The page number the CAPT stream carries in 0xE0A5.
+    page_no: u16,
 }
 
 /// How the capsule talks to the printer: straight over its USB interface, or
@@ -606,6 +611,8 @@ pub fn open() -> Result<Printer, String> {
             pending: Vec::new(),
             info: None,
             sent: 0,
+            job_open: false,
+            page_no: 1,
         };
         printer.drain(250);
         // A print server may be shared with an ordinary printer (a Samsung on
@@ -652,6 +659,8 @@ pub fn open() -> Result<Printer, String> {
             pending: Vec::new(),
             info: None,
             sent: 0,
+            job_open: false,
+            page_no: 1,
         };
         printer.drain(250);
         Ok(printer)
@@ -1036,6 +1045,10 @@ pub fn open() -> Result<Printer, String> {
     /// broke. These are the same commands the CAPT 1 driver sends, in the same
     /// order, and only meaningful while the unit is reserved.
     fn clear_previous(&mut self, st: &Status) {
+        // A job that died leaves the unit reserved; nothing else can claim it
+        // until it is released, so the release comes first.
+        let _ = self.packet(0xE0A9, &[]);
+        self.job_open = false;
         let _ = self.packet(0xE0A2, &[]);
         let _ = self.packet(0xE0A4, &[]);
         if st.engine & 0x00c0 != 0 {
@@ -1079,7 +1092,12 @@ pub fn open() -> Result<Printer, String> {
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
         let result = self.send_page_inner(stream, line_size, rows, final_sheet, progress, cancel);
-        let _ = self.packet(0xE0A9, &[]);
+        // The unit stays ours until the document ends: the printer numbers its
+        // pages inside one job, and a release between sheets stops the engine.
+        if final_sheet || result.is_err() {
+            let _ = self.packet(0xE0A9, &[]);
+            self.job_open = false;
+        }
         if result.is_ok() {
             self.sent += 1;
         }
@@ -1138,32 +1156,39 @@ pub fn open() -> Result<Printer, String> {
         }
 
         progress("Занимаю устройство", 0.03);
-        // A job that died mid-page leaves the unit reserved or a stale raster in
-        // the controller. Clearing it and claiming the printer again is what a
-        // reboot does, minus the reboot.
-        let reserved = match self.reserve() {
-            Ok(st) => st,
-            Err(first) => {
-                let st = self.status().unwrap_or_default();
-                progress("Принтер занят остатками задания — сбрасываю", 0.03);
-                self.clear_previous(&st);
-                std::thread::sleep(Duration::from_millis(300));
-                match self.reserve() {
-                    Ok(st) => st,
-                    Err(_) => return Err(first),
+        // One unit claim per document, like the real driver: the printer's own
+        // page counter lives inside a single job, and releasing between sheets
+        // stops the engine, which is where the long gap came from.
+        if !self.job_open {
+            // A job that died mid-page leaves the unit reserved or a stale
+            // raster in the controller. Clearing it and claiming the printer
+            // again is what a reboot does, minus the reboot.
+            let reserved = match self.reserve() {
+                Ok(st) => st,
+                Err(first) => {
+                    let st = self.status().unwrap_or_default();
+                    progress("Принтер занят остатками задания — сбрасываю", 0.03);
+                    self.clear_previous(&st);
+                    std::thread::sleep(Duration::from_millis(300));
+                    match self.reserve() {
+                        Ok(st) => st,
+                        Err(_) => return Err(first),
+                    }
                 }
+            };
+            self.page_no = reserved.printed.wrapping_add(1);
+            // The clear sequence is four round trips — seconds over a print
+            // server. A unit with nothing left from a previous job skips it.
+            // Basic bit 0x08 is set on an idle printer too, so it proves nothing.
+            let leftovers = reserved.controller & 0x10 != 0
+                || reserved.engine & 0x00c0 != 0
+                || reserved.video_fault().is_some()
+                || reserved.rejected();
+            if leftovers {
+                progress("Сбрасываю остатки прошлого задания", 0.04);
+                self.clear_previous(&reserved);
             }
-        };
-        // The clear sequence is four round trips — seconds over a print server.
-        // A unit that has nothing left from a previous job does not need it.
-        // Basic bit 0x08 is set on an idle printer too, so it proves nothing.
-        let leftovers = reserved.controller & 0x10 != 0
-            || reserved.engine & 0x00c0 != 0
-            || reserved.video_fault().is_some()
-            || reserved.rejected();
-        if self.sent == 0 && leftovers {
-            progress("Сбрасываю остатки прошлого задания", 0.04);
-            self.clear_previous(&reserved);
+            self.job_open = true;
         }
 
         // The image buffer has to drain after the discard. If it never does,
@@ -1172,7 +1197,8 @@ pub fn open() -> Result<Printer, String> {
         let _ = self.wait_for_room(3, progress, cancel);
 
         progress("Перевожу принтер в онлайн", 0.07);
-        let page = reserved.printed.wrapping_add(1);
+        let page = self.page_no;
+        self.page_no = self.page_no.wrapping_add(1);
         let online = [
             0xee,
             0xdb,
@@ -1195,7 +1221,7 @@ pub fn open() -> Result<Printer, String> {
         let mut st = if final_sheet {
             self.status()?
         } else {
-            reserved.clone()
+            Status::default()
         };
         let patience = if final_sheet { 5 } else { 0 };
         while !st.online() && start.elapsed() < Duration::from_secs(patience) {
@@ -1272,14 +1298,16 @@ pub fn open() -> Result<Printer, String> {
             packet.push((size >> 8) as u8);
             packet.extend_from_slice(&chunk);
             self.write(&packet)?;
+            offset += take;
             if net && pace > 0 {
-                // A blocking write already waits for the router's buffer; the
-                // fixed pause was kept only for print servers that drop the
-                // stream at full speed. CAPT_PACE_MS brings it back, at 40 ms
-                // per 8 KB it costs five seconds on every page.
+                // A blocking write already waits for the router's buffer. The
+                // pause is what keeps the print server from overrunning its
+                // USB pipe: without it the connection aborts mid-page.
                 std::thread::sleep(Duration::from_millis(pace));
             }
-            offset += take;
+            // Diagnostic: the extended status is the one the old SCoA
+            // printers use for band flow control. If it moves while a page is
+            // printing, this is the signal a real driver waits on.
             let done = offset as f32 / stream.len() as f32;
             progress(
                 &format!("Передаю страницу: {:.0}%", done * 100.0),
@@ -1355,6 +1383,7 @@ pub fn open() -> Result<Printer, String> {
         cancel: &AtomicBool,
     ) -> Result<(Status, bool), String> {
         let _ = self.packet(0xE0A9, &[]);
+        self.job_open = false;
         let start = Instant::now();
         let deadline = start + Duration::from_secs(40);
         let mut delivered = false;

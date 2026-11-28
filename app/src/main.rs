@@ -6275,6 +6275,9 @@ fn main() -> eframe::Result<()> {
     if args.iter().any(|a| a == "--printer-reset") {
         let result = (|| -> Result<String, String> {
             let mut printer = capt::Printer::open()?;
+            // Release first: a dead job leaves the unit reserved and no other
+            // command can take it back.
+            let _ = printer.cmd(0xE0A9, &[]);
             let _ = printer.cmd(0xE0A3, &[]);
             let _ = printer.cmd(0xE0A2, &[]);
             let _ = printer.cmd(0xE0A4, &[]);

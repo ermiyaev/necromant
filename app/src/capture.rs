@@ -134,13 +134,12 @@ pub fn send_pages_with(
                     ),
                     0.40 + share * 0.55,
                 );
-                // Every sheet is waited for. Handing the next page over while
-                // the engine is still printing was tried: the printer NAKs the
-                // USB endpoint, the print server hits a write error and closes
-                // the connection (10054), and the sheet comes out cut. The
-                // controller is not double-buffered enough for a real driver's
-                // pipeline, so the gap between sheets is its own settle time.
-                let final_sheet = true;
+                // Every sheet is waited for by default. With CAPT_JOB=1 the
+                // document is sent as one job the way the real driver does it:
+                // the unit is claimed once, pages follow each other without a
+                // release, and the paper path itself decides the pace.
+                let job = std::env::var_os("CAPT_JOB").is_some();
+                let final_sheet = !job || done + 1 == total;
                 printer.send_stream(
                     &stream,
                     capt::A4_LINE_BYTES,
