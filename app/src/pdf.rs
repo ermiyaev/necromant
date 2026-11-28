@@ -57,8 +57,127 @@ fn ensure_script() -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// A render that is still running: the script writes page after page, so the
+/// first sheet can go to the printer while the rest of the document is drawn.
+pub struct Live {
+    child: std::process::Child,
+    lines: std::io::BufReader<std::process::ChildStdout>,
+    dir: PathBuf,
+    pub count: usize,
+    got: usize,
+    started: Instant,
+    stderr: std::sync::Arc<std::sync::Mutex<String>>,
+    err_thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Live {
+    /// The next finished page, blocking until the renderer gets to it.
+    pub fn next(&mut self) -> Result<PageFile, String> {
+        use std::io::BufRead;
+        loop {
+            if self.started.elapsed() > RENDER_TIMEOUT {
+                let _ = self.child.kill();
+                return Err("Отрисовка страниц не уложилась в отведённое время.".into());
+            }
+            let mut line = String::new();
+            match self.lines.read_line(&mut line) {
+                Ok(0) => {
+                    let _ = self.child.wait();
+                    let err = self
+                        .stderr
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    return Err(if err.trim().is_empty() {
+                        format!(
+                            "Отрисовщик закрылся, отдав {} из {} страниц.",
+                            self.got, self.count
+                        )
+                    } else {
+                        format!("Отрисовщик остановился: {}", err.trim())
+                    });
+                }
+                Ok(_) => {}
+                Err(e) => return Err(format!("Не удалось прочитать ответ отрисовщика: {e}")),
+            }
+            let line = line.trim_end();
+            if let Some(rest) = line.strip_prefix("RENDER|page|") {
+                let f: Vec<&str> = rest.split('|').collect();
+                if f.len() >= 3 {
+                    let index: usize = f[0].parse().unwrap_or(self.got + 1);
+                    let width: u32 = f[1].parse().unwrap_or(0);
+                    let height: u32 = f[2].parse().unwrap_or(0);
+                    self.got = index;
+                    return Ok(PageFile {
+                        path: self.dir.join(format!("page-{index:03}.png")),
+                        width,
+                        height,
+                    });
+                }
+            } else if let Some(text) = line.strip_prefix("RENDER|err|") {
+                let _ = self.child.kill();
+                return Err(text.to_string());
+            }
+        }
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        if self.got < self.count {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+        if let Some(handle) = self.err_thread.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Start rendering and return as soon as the page count is known.
+pub fn start(pdf: &Path, dir: &Path, dpi: u32) -> Result<Live, String> {
+    use std::io::BufRead;
+    let mut live = spawn(pdf, dir, dpi)?;
+    // The script announces the page count before it draws anything.
+    let mut line = String::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if Instant::now() > deadline {
+            return Err("Отрисовщик не сообщил число страниц.".into());
+        }
+        line.clear();
+        match live.lines.read_line(&mut line) {
+            Ok(0) => return Err("Отрисовщик закрылся до начала работы.".into()),
+            Ok(_) => {}
+            Err(e) => return Err(format!("Ответ отрисовщика не читается: {e}")),
+        }
+        let text = line.trim_end();
+        if let Some(rest) = text.strip_prefix("RENDER|pages|") {
+            live.count = rest.trim().parse().unwrap_or(0);
+            if live.count == 0 {
+                return Err("В задании не оказалось страниц.".into());
+            }
+            return Ok(live);
+        }
+        if let Some(err) = text.strip_prefix("RENDER|err|") {
+            return Err(err.to_string());
+        }
+    }
+}
+
 /// Render every page of `pdf` into `dir` as `page-001.png`, and so on.
 pub fn render(pdf: &Path, dir: &Path, dpi: u32) -> Result<Vec<PageFile>, String> {
+    let mut live = start(pdf, dir, dpi)?;
+    let count = live.count;
+    let mut pages = Vec::with_capacity(count);
+    for _ in 0..count {
+        pages.push(live.next()?);
+    }
+    Ok(pages)
+}
+
+fn spawn(pdf: &Path, dir: &Path, dpi: u32) -> Result<Live, String> {
+    use std::io::BufRead;
     let script = ensure_script()?;
     let pdf = crate::sys::absolute(pdf);
     let dir = crate::sys::absolute(dir);
@@ -88,41 +207,33 @@ pub fn render(pdf: &Path, dir: &Path, dpi: u32) -> Result<Vec<PageFile>, String>
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("PowerShell не запустился: {e}"))?;
-    let mut out_pipe = child.stdout.take();
+    let out_pipe = child.stdout.take();
     let mut err_pipe = child.stderr.take();
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(p) = out_pipe.as_mut() {
-            let _ = p.read_to_end(&mut buf);
-        }
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
+    let stderr = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let sink = stderr.clone();
+    let err_thread = std::thread::spawn(move || {
+        let mut buf = String::new();
         if let Some(p) = err_pipe.as_mut() {
-            let _ = p.read_to_end(&mut buf);
+            use std::io::Read;
+            let _ = p.read_to_string(&mut buf);
         }
-        buf
+        if let Ok(mut slot) = sink.lock() {
+            *slot = buf;
+        }
     });
-    let started = Instant::now();
-    let mut timed_out = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if started.elapsed() > RENDER_TIMEOUT {
-                    let _ = child.kill();
-                    timed_out = true;
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(60));
-            }
-            Err(_) => break,
-        }
-    }
-    let stdout = String::from_utf8_lossy(&reader.join().unwrap_or_default()).to_string();
-    let stderr = String::from_utf8_lossy(&err_reader.join().unwrap_or_default()).to_string();
-    parse_render(&stdout, &stderr, dir, timed_out)
+    let Some(out_pipe) = out_pipe else {
+        return Err("Отрисовщик не отдал вывод.".into());
+    };
+    Ok(Live {
+        child,
+        lines: std::io::BufReader::new(out_pipe),
+        dir: dir.to_path_buf(),
+        count: 0,
+        got: 0,
+        started: Instant::now(),
+        stderr,
+        err_thread: Some(err_thread),
+    })
 }
 
 fn parse_render(

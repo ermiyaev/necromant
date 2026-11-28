@@ -37,9 +37,53 @@ fn image_page(path: &Path) -> Result<print::Page, String> {
     })
 }
 
+/// Pages of one job. A PDF is taken page by page while its later sheets are
+/// still being drawn; everything else is drawn before the job starts.
+pub enum Batch {
+    Ready(Vec<print::Page>),
+    Live(pdf::Live),
+}
+
+impl Batch {
+    pub fn len(&self) -> usize {
+        match self {
+            Batch::Ready(pages) => pages.len(),
+            Batch::Live(live) => live.count,
+        }
+    }
+
+    /// The next page in order: for a live render this waits for the Windows
+    /// reader to finish that page, which is usually already done because the
+    /// previous sheet was printing meanwhile.
+    fn next(&mut self) -> Result<print::Page, String> {
+        match self {
+            Batch::Ready(pages) => {
+                if pages.is_empty() {
+                    return Err("В задании не оказалось ни одной страницы.".into());
+                }
+                Ok(pages.remove(0))
+            }
+            Batch::Live(live) => {
+                let file = live.next()?;
+                image_page(&file.path)
+            }
+        }
+    }
+
+    /// Everything at once: needed when the same pages go round more than once.
+    fn all(&mut self) -> Result<Vec<print::Page>, String> {
+        let count = self.len();
+        let mut out = Vec::with_capacity(count);
+        for _ in 0..count {
+            out.push(self.next()?);
+        }
+        Ok(out)
+    }
+}
+
 /// Send every page to the device. Returns how many sheets went out.
 pub fn send_pages(
-    pages: &[print::Page],
+    pages: Vec<print::Page>,
     progress: &mut dyn FnMut(&str, f32),
     cancel: &AtomicBool,
 ) -> Result<usize, String> {
@@ -51,20 +95,21 @@ pub fn send_pages(
         capt::Transport::Net(_, _) => capt::Quality::Draft,
         _ => capt::quality(),
     };
-    send_pages_with(pages, &turns, quality, 1, progress, cancel)
+    send_pages_with(Batch::Ready(pages), &turns, quality, 1, progress, cancel)
 }
 
 /// The same, with a per-job quality, a rotation choice per page and copies.
 /// `turns[i]` says whether page `i` may be turned to fill a portrait sheet.
 pub fn send_pages_with(
-    pages: &[print::Page],
+    mut batch: Batch,
     turns: &[bool],
     quality: capt::Quality,
     copies: u32,
     progress: &mut dyn FnMut(&str, f32),
     cancel: &AtomicBool,
 ) -> Result<usize, String> {
-    if pages.is_empty() {
+    let count = batch.len();
+    if count == 0 {
         return Err("В задании не оказалось ни одной страницы.".into());
     }
     if !capt::Printer::present() {
@@ -81,85 +126,64 @@ pub fn send_pages_with(
     }
     let copies = copies.max(1);
     let mut printer = capt::Printer::open()?;
-    let total = pages.len() * copies as usize;
+    let total = count * copies as usize;
     let mut done = 0usize;
-    // Compressing a page takes several seconds, and the paper path spends just
-    // as long standing still between sheets. Doing the next page's compression
-    // on another thread fills that gap instead of adding to it.
-    std::thread::scope(|scope| -> Result<(), String> {
-        let mut pending: Option<std::thread::ScopedJoinHandle<'_, Result<Vec<u8>, String>>> = None;
-        for copy in 1..=copies {
-            for (index, page) in pages.iter().enumerate() {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(capt::CANCELLED.into());
-                }
-                let share = done as f32 / total as f32;
-                let where_ = if copies > 1 {
-                    format!(
-                        "Готовлю страницу {} из {} (копия {copy} из {copies})",
-                        index + 1,
-                        pages.len()
-                    )
-                } else {
-                    format!("Готовлю страницу {} из {}", index + 1, pages.len())
-                };
-                progress(&where_, 0.15 + share * 0.25);
-                let stream = match pending.take() {
-                    Some(handle) => handle
-                        .join()
-                        .map_err(|_| "Сжатие страницы сорвалось.".to_string())??,
-                    None => {
-                        let rows = capt::rows_from_page_with(
-                            page,
-                            quality,
-                            turns.get(index).copied().unwrap_or(true),
-                        );
-                        capt::encode_page(&rows, capt::A4_LINE_BYTES)
-                    }
-                };
-                if let Some(next) = pages.get(index + 1) {
-                    let turn = turns.get(index + 1).copied().unwrap_or(true);
-                    pending = Some(scope.spawn(move || {
-                        let rows = capt::rows_from_page_with(next, quality, turn);
-                        Ok(capt::encode_page(&rows, capt::A4_LINE_BYTES))
-                    }));
-                }
-                progress(
-                    &format!(
-                        "Отправляю страницу {} из {} в принтер ({}×{} точек)",
-                        index + 1,
-                        pages.len(),
-                        page.width,
-                        page.height
-                    ),
-                    0.40 + share * 0.55,
-                );
-                // Every sheet is waited for by default. With CAPT_JOB=1 the
-                // document is sent as one job the way the real driver does it:
-                // the unit is claimed once, pages follow each other without a
-                // release, and the paper path itself decides the pace.
-                let job = std::env::var_os("CAPT_JOB").is_some();
-                let final_sheet = !job || done + 1 == total;
-                printer.send_stream(
-                    &stream,
-                    capt::A4_LINE_BYTES,
-                    capt::A4_ROWS,
-                    final_sheet,
-                    progress,
-                    cancel,
-                )?;
-                done += 1;
+    // More than one copy needs the pages again, so they are taken all at once.
+    let repeated = if copies > 1 { Some(batch.all()?) } else { None };
+    for copy in 1..=copies {
+        for index in 0..count {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(capt::CANCELLED.into());
             }
+            let share = done as f32 / total as f32;
+            let where_ = if copies > 1 {
+                format!(
+                    "Готовлю страницу {} из {} (копия {copy} из {copies})",
+                    index + 1,
+                    count
+                )
+            } else {
+                format!("Готовлю страницу {} из {}", index + 1, count)
+            };
+            progress(&where_, 0.15 + share * 0.25);
+            let page = match &repeated {
+                Some(pages) => pages[index].clone(),
+                None => batch.next()?,
+            };
+            let turn = turns.get(index).copied().unwrap_or(true);
+            let rows = capt::rows_from_page_with(&page, quality, turn);
+            let stream = capt::encode_page(&rows, capt::A4_LINE_BYTES);
+            progress(
+                &format!(
+                    "Отправляю страницу {} из {} в принтер ({}×{} точек)",
+                    index + 1,
+                    count,
+                    page.width,
+                    page.height
+                ),
+                0.40 + share * 0.55,
+            );
+            // Every sheet is waited for. This printer has no room for the next
+            // page while it prints: the endpoint NAKs, the print server hits a
+            // write error and the sheet comes out blank.
+            printer.send_stream(
+                &stream,
+                capt::A4_LINE_BYTES,
+                capt::A4_ROWS,
+                true,
+                progress,
+                cancel,
+            )?;
+            done += 1;
         }
-        Ok(())
-    })?;
+    }
     progress("Последняя страница ушла", 0.96);
     Ok(total)
 }
 
 /// Draw a page file with the reader Windows has for its format.
 fn pages_of(source: &Path, dir: &Path, progress: &mut dyn FnMut(&str, f32))
-    -> Result<Vec<print::Page>, String>
+    -> Result<Batch, String>
 {
     let ext = source
         .extension()
@@ -177,12 +201,10 @@ fn pages_of(source: &Path, dir: &Path, progress: &mut dyn FnMut(&str, f32))
         // a 600 dpi page is ~35 Mpx, which the Windows renderer failed on —
         // the job then stayed in the queue with nothing to print.
         progress("Рисую страницы задания в 300 dpi", 0.08);
-        let rendered = pdf::render(source, dir, 300)?;
-        let mut pages = Vec::with_capacity(rendered.len());
-        for file in rendered {
-            pages.push(image_page(&file.path)?);
-        }
-        return Ok(pages);
+        // Not render() but start(): the first page is printed while Windows is
+        // still drawing the rest, which takes the wait out of the job.
+        let live = pdf::start(source, dir, 300)?;
+        return Ok(Batch::Live(live));
     }
     if is_zip || ext == "xps" || ext == "oxps" {
         progress("Рисую страницы задания в 300 dpi", 0.08);
@@ -191,11 +213,14 @@ fn pages_of(source: &Path, dir: &Path, progress: &mut dyn FnMut(&str, f32))
         for file in rendered {
             pages.push(image_page(&file.path)?);
         }
-        return Ok(pages);
+        return Ok(Batch::Ready(pages));
     }
     if is_emf || ext == "emf" {
         progress("Рисую страницы задания в 600 dpi", 0.08);
-        return emf::render(&std::fs::read(source).map_err(|e| format!("Файл не читается: {e}"))?, 600);
+        return Ok(Batch::Ready(emf::render(
+            &std::fs::read(source).map_err(|e| format!("Файл не читается: {e}"))?,
+            600,
+        )?));
     }
     Err(format!(
         "Не понятно, что лежит в файле {}: это не PDF, не XPS и не EMF.",
@@ -234,43 +259,75 @@ pub fn print_file_with(
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Не удалось создать рабочую папку задания: {e}"))?;
-    let mut pages = match pages_of(source, &dir, progress) {
-        Ok(pages) => pages,
+    let batch = match pages_of(source, &dir, progress) {
+        Ok(batch) => batch,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }
     };
-    if options.pages.is_some() {
-        let before = pages.len();
-        pages = pages
-            .into_iter()
-            .enumerate()
-            .filter(|(index, _)| options.allows(*index as u32 + 1))
-            .map(|(_, page)| page)
-            .collect();
-        if pages.is_empty() {
+    // A page range, a landscape sheet or copies need the pages in hand; a plain
+    // portrait job takes them one at a time, straight from the renderer.
+    let needs_all = options.pages.is_some()
+        || options.orientation == crate::jobopts::Orientation::Landscape
+        || options.copies > 1;
+    let mut source_batch = match pages_of(source, &dir, progress) {
+        Ok(batch) => batch,
+        Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
-            return Err(format!(
-                "В выбранном диапазоне нет страниц: в файле {before}."
-            ));
+            return Err(e);
         }
-    }
+    };
+    // A page range, a landscape sheet or copies need the pages in hand; a plain
+    // portrait job takes them one at a time, straight from the renderer.
+    let needs_all = options.pages.is_some()
+        || options.orientation == crate::jobopts::Orientation::Landscape
+        || options.copies > 1;
+    let mut batch = if needs_all {
+        let before = source_batch.len();
+        let mut pages = match source_batch.all() {
+            Ok(pages) => pages,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(e);
+            }
+        };
+        if options.pages.is_some() {
+            pages = pages
+                .into_iter()
+                .enumerate()
+                .filter(|(index, _)| options.allows(*index as u32 + 1))
+                .map(|(_, page)| page)
+                .collect();
+            if pages.is_empty() {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!(
+                    "В выбранном диапазоне нет страниц: в файле {before}."
+                ));
+            }
+        }
+        Batch::Ready(pages)
+    } else {
+        batch
+    };
+    let count = batch.len();
     // A landscape sheet is simulated by turning a portrait page a quarter:
     // the printer's window is portrait, so the turned page is laid on it
     // sideways at its own scale.
-    let mut turns = vec![true; pages.len()];
+    let mut turns = vec![true; count];
     if options.orientation == crate::jobopts::Orientation::Landscape {
-        for (index, page) in pages.iter_mut().enumerate() {
-            if page.width < page.height {
-                *page = capt::turned(page);
-                turns[index] = false;
+        if let Batch::Ready(pages) = &mut batch {
+            for (index, page) in pages.iter_mut().enumerate() {
+                if page.width < page.height {
+                    *page = capt::turned(page);
+                    turns[index] = false;
+                }
             }
         }
     }
     let quality = options.quality.unwrap_or_else(capt::quality);
     let total = match send_pages_with(
-        &pages,
+        batch,
         &turns,
         quality,
         options.copies.max(1),
@@ -340,13 +397,13 @@ pub fn print_job(
     drop(spooled);
 
     let pages = match pages_of(&source, &dir, progress) {
-        Ok(pages) => pages,
+        Ok(mut batch) => batch.all()?,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
             return Err(e);
         }
     };
-    let total = match send_pages(&pages, progress, cancel) {
+    let total = match send_pages(pages, progress, cancel) {
         Ok(total) => total,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&dir);
@@ -414,7 +471,7 @@ mod tests {
         let file = dir.join("strange.bin");
         std::fs::write(&file, b"not a page").unwrap();
         let mut say = |_: &str, _: f32| {};
-        let err = pages_of(&file, &dir, &mut say).unwrap_err();
+        let err = pages_of(&file, &dir, &mut say).err().map(|e| e.to_string()).unwrap_or_default();
         assert!(err.contains("не PDF"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -423,7 +480,7 @@ mod tests {
     fn nothing_is_sent_when_there_are_no_pages() {
         let cancel = AtomicBool::new(false);
         let mut say = |_: &str, _: f32| {};
-        let err = send_pages(&[], &mut say, &cancel).unwrap_err();
+        let err = send_pages(Vec::new(), &mut say, &cancel).unwrap_err();
         assert!(err.contains("ни одной страницы"), "{err}");
     }
 }

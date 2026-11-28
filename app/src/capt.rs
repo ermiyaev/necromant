@@ -1218,12 +1218,15 @@ pub fn open() -> Result<Printer, String> {
         // continuation page that second round trip buys nothing — half a second
         // over a print server — and a real fault surfaces at the sheet wait.
         let start = Instant::now();
-        let mut st = if final_sheet {
+        // The first page of a job proves the printer went online; repetition on
+        // the next pages costs a round trip each, and a real fault still shows
+        // up at the sheet wait.
+        let mut st = if self.sent == 0 {
             self.status()?
         } else {
             Status::default()
         };
-        let patience = if final_sheet { 5 } else { 0 };
+        let patience = if self.sent == 0 { 5 } else { 0 };
         while !st.online() && start.elapsed() < Duration::from_secs(patience) {
             std::thread::sleep(Duration::from_millis(300));
             st = self.status()?;
