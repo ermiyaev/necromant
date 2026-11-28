@@ -541,6 +541,22 @@ pub fn transport() -> Transport {
 /// asks this every few seconds: a jam or an open cover has to be visible before
 /// a job is sent, not only as an error after a wasted sheet.
 pub fn current_fault() -> Option<String> {
+    // The router's print server keeps one connection per session and does not
+    // always clean it up. Asking every ten seconds eventually wedged its RAW
+    // daemon: the router stayed up, port 9100 stopped answering. One look a
+    // minute is enough for a jam notice.
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().ok()?;
+        if let Some(at) = *last {
+            if at.elapsed() < std::time::Duration::from_secs(60) {
+                return None;
+            }
+        }
+        *last = Some(Instant::now());
+    }
     let mut printer = Printer::open().ok()?;
     let status = printer.status().ok()?;
     if let Some(fault) = status.engine_fault() {
