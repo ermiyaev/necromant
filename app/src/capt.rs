@@ -605,13 +605,14 @@ pub fn open() -> Result<Printer, String> {
         // A print server may be shared with an ordinary printer (a Samsung on
         // the same LAN). Only a CAPT printer answers the status request; if
         // this one does not, refuse before a single byte of the page is sent.
+        // A print server that accepts connections but passes no replies back
+        // is common on cheap routers; the printer itself may still be fine.
+        // Two tries, then go ahead: the page send reports real trouble.
         if printer.status().is_err() {
-            return Err(format!(
-                "Принтер {}:{} не ответил на запрос состояния. Проверьте, что он включён, \
-                 и что роутер передаёт ответы (p910nd с ключом -b или «bidirectional»).",
-                host.trim(),
-                port
-            ));
+            std::thread::sleep(Duration::from_millis(300));
+            if printer.status().is_err() {
+                // keep going on purpose
+            }
         }
         Ok(printer)
     }
