@@ -326,6 +326,15 @@
                 android:text="@string/direct_unavailable"
                 android:textColor="?attr/muted"
                 android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/routerLimits"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/router_limits"
+                android:textColor="?attr/muted"
+                android:textSize="12sp" />
         </LinearLayout>
 
         <LinearLayout style="@style/Card"

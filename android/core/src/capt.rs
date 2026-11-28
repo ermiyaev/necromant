@@ -461,10 +461,12 @@ impl Printer {
         for _ in 0..STATUS_ATTEMPTS {
             match self.read_packet(Duration::from_millis(STATUS_TIMEOUT_MS)) {
                 Ok(packet) => {
-                    if packet.len() >= 2
-                        && packet[0] == (op & 0xff) as u8
-                        && packet[1] == (op >> 8) as u8
-                    {
+                    // The firmware answers with the opcode bytes swapped
+                    // (0xE0A5 -> a5 e0) or with a neighbouring opcode, so the
+                    // constant is the low byte of the command somewhere in the
+                    // first two bytes of the reply.
+                    let low = (op & 0xff) as u8;
+                    if packet.len() >= 4 && (packet[0] == low || packet[1] == low) {
                         return Ok(packet[4..].to_vec());
                     }
                 }
@@ -549,6 +551,9 @@ impl Printer {
     }
 
     fn clear_previous(&mut self, st: &Status) {
+        // A job that died leaves the unit reserved; nothing else can claim the
+        // printer until it is released, so the release comes first.
+        let _ = self.packet(0xE0A9, &[]);
         let _ = self.packet(0xE0A2, &[]);
         let _ = self.packet(0xE0A4, &[]);
         if st.engine & 0x00c0 != 0 {
@@ -590,6 +595,15 @@ impl Printer {
         }
         if let Some(fault) = before.engine_fault() {
             return Err(format!("Печать невозможна: {fault}."));
+        }
+        // Said in plain words before a single byte goes out: a page sent to an
+        // empty tray ends as a broken connection, which reads as a network
+        // fault and says nothing about the paper.
+        if !before.paper_loaded() {
+            return Err(
+                "В принтере нет бумаги. Вставьте листы в лоток и отправьте задание ещё раз."
+                    .into(),
+            );
         }
 
         // A job that died mid-page leaves the unit reserved or a stale raster
@@ -681,8 +695,23 @@ impl Printer {
             packet.push((size & 0xff) as u8);
             packet.push((size >> 8) as u8);
             packet.extend_from_slice(&chunk);
-            self.write(&packet)
-                .map_err(|e| format!("Передача страницы: {e}"))?;
+            if let Err(e) = self.write(&packet) {
+                // An empty tray stops the engine, the print server hits a write
+                // error and the socket dies: the fault is the paper, not the
+                // network, so say that instead of the socket wording.
+                let _ = self.packet(0xE0A9, &[]);
+                if let Ok(st) = self.status() {
+                    if !st.paper_loaded() {
+                        return Err("В принтере нет бумаги. Вставьте листы в лоток и отправьте \
+                                    задание ещё раз."
+                            .into());
+                    }
+                    if let Some(fault) = st.engine_fault() {
+                        return Err(format!("Печать остановилась: {fault}."));
+                    }
+                }
+                return Err(format!("Передача страницы: {e}"));
+            }
             // A steady pace keeps the router's small USB buffer from being
             // flooded before the printer's own backpressure kicks in. At full
             // speed the print server hits a write error and closes the socket

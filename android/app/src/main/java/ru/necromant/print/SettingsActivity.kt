@@ -1,6 +1,7 @@
 package ru.necromant.print
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.res.Configuration
 import android.os.Bundle
 import android.view.View
@@ -98,7 +99,13 @@ class SettingsActivity : Activity() {
             Prefs.setMode(this, if (isDirect) "direct" else "host")
             showMode(isDirect)
             if (isDirect) {
-                toast("Проверьте адрес роутера и нажмите «Проверить»: печать пойдёт прямо на принтер.")
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.router_limits_title)
+                    .setMessage(R.string.router_limits)
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        routerEdit.requestFocus()
+                    }
+                    .show()
             }
         }
 

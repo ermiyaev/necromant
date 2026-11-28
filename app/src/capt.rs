@@ -1155,6 +1155,16 @@ pub fn open() -> Result<Printer, String> {
             // problem, and that shows up after 0xE0A5.
         }
 
+        // The tray is checked before the first byte goes out: a page sent to an
+        // empty tray ends as a broken connection, which reads as a network
+        // fault and says nothing about the paper.
+        if self.sent == 0 && !before.paper_loaded() {
+            return Err(
+                "В принтере нет бумаги. Вставьте листы в лоток и отправьте задание ещё раз."
+                    .into(),
+            );
+        }
+
         progress("Занимаю устройство", 0.03);
         // One unit claim per document, like the real driver: the printer's own
         // page counter lives inside a single job, and releasing between sheets
@@ -1300,7 +1310,24 @@ pub fn open() -> Result<Printer, String> {
             packet.push((size & 0xff) as u8);
             packet.push((size >> 8) as u8);
             packet.extend_from_slice(&chunk);
-            self.write(&packet)?;
+            if let Err(e) = self.write(&packet) {
+                let _ = self.packet(0xE0A9, &[]);
+                // The broken socket cannot say what went wrong, but a fresh
+                // look at the printer can: an empty tray is the usual reason a
+                // page stops half way.
+                let state = Self::open().ok().and_then(|mut fresh| fresh.status_paper().ok());
+                if let Some(st) = state {
+                    if !st.paper_loaded() {
+                        return Err("В принтере нет бумаги. Вставьте листы в лоток и отправьте \
+                                    задание ещё раз."
+                            .into());
+                    }
+                    if let Some(fault) = st.engine_fault() {
+                        return Err(format!("Печать остановилась: {fault}."));
+                    }
+                }
+                return Err(e);
+            }
             offset += take;
             if net && pace > 0 {
                 // A blocking write already waits for the router's buffer. The
