@@ -98,7 +98,15 @@ pub fn send_pages_with(
                 ),
                 0.40 + share * 0.55,
             );
-            printer.send_page(&rows, capt::A4_LINE_BYTES, capt::A4_ROWS, progress, cancel)?;
+            let final_sheet = done + 1 == total;
+            printer.send_page(
+                &rows,
+                capt::A4_LINE_BYTES,
+                capt::A4_ROWS,
+                final_sheet,
+                progress,
+                cancel,
+            )?;
             done += 1;
         }
     }

@@ -254,6 +254,7 @@ fn print_word_itself(
                 &rows,
                 capt::A4_LINE_BYTES,
                 capt::A4_ROWS,
+                true,
                 &mut *progress,
                 cancel,
             )?;

@@ -1005,10 +1005,12 @@ pub fn open() -> Result<Printer, String> {
         lines: &[Vec<u8>],
         line_size: usize,
         rows: usize,
+        final_sheet: bool,
         progress: &mut dyn FnMut(&str, f32),
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
-        let result = self.send_page_inner(lines, line_size, rows, progress, cancel);
+        let result =
+            self.send_page_inner(lines, line_size, rows, final_sheet, progress, cancel);
         let _ = self.packet(0xE0A9, &[]);
         result
     }
@@ -1018,6 +1020,7 @@ pub fn open() -> Result<Printer, String> {
         lines: &[Vec<u8>],
         line_size: usize,
         rows: usize,
+        final_sheet: bool,
         progress: &mut dyn FnMut(&str, f32),
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
@@ -1081,11 +1084,12 @@ pub fn open() -> Result<Printer, String> {
         // the real answer is the status: online means the command took.
         let start = Instant::now();
         let mut st = self.status()?;
-        while !st.online() && start.elapsed() < Duration::from_secs(5) {
+        let patience = if final_sheet { 5 } else { 1 };
+        while !st.online() && start.elapsed() < Duration::from_secs(patience) {
             std::thread::sleep(Duration::from_millis(300));
             st = self.status()?;
         }
-        if !st.online() {
+        if !st.online() && final_sheet {
             return Err(ONLINE_REFUSED.into());
         }
         if let Some(fault) = st.engine_fault() {
@@ -1168,6 +1172,24 @@ pub fn open() -> Result<Printer, String> {
         progress("Закрываю страницу", 0.86);
         self.cmd(0xD0A2, &[])?;
 
+        if !final_sheet {
+            // The next sheet goes out while this one is still in the engine:
+            // waiting for it to leave is what made a document print page by
+            // page with a pause of a minute between them. Only a fault stops
+            // the job here.
+            match self.status() {
+                Ok(st) => {
+                    if let Some(fault) = st.engine_fault() {
+                        return Err(format!("Печать невозможна: {fault}."));
+                    }
+                    if st.rejected() {
+                        return Err(PAGE_REJECTED.into());
+                    }
+                }
+                Err(_) => {}
+            }
+            return Ok(Status::default());
+        }
         progress("Жду, пока лист пройдёт через принтер", 0.9);
         let (last, delivered) = self.wait_print_end(progress, cancel)?;
         progress("Проверяю, ушёл ли лист", 0.97);
@@ -1722,7 +1744,7 @@ pub fn print_lines_if_lbp(
         let mut printer = Printer::open()?;
         progress("Верстаю страницу в 600 dpi", 0.01);
         let rows = rasterise(lines, margin_mm, font_pt)?;
-        let status = printer.send_page(&rows, A4_LINE_BYTES, A4_ROWS, progress, cancel)?;
+        let status = printer.send_page(&rows, A4_LINE_BYTES, A4_ROWS, true, progress, cancel)?;
         Ok(format!("принтер принял страницу напрямую по CAPT ({})", status.describe()))
     })())
 }
@@ -1742,7 +1764,7 @@ pub fn print_image_if_lbp(
         let mut printer = Printer::open()?;
         progress("Готовлю картинку к печати", 0.02);
         let rows = rasterise_image(path)?;
-        let status = printer.send_page(&rows, A4_LINE_BYTES, A4_ROWS, progress, cancel)?;
+        let status = printer.send_page(&rows, A4_LINE_BYTES, A4_ROWS, true, progress, cancel)?;
         Ok(format!(
             "принтер принял картинку напрямую по CAPT ({})",
             status.describe()
