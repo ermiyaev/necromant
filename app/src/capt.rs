@@ -509,6 +509,10 @@ pub fn encode_page(lines: &[Vec<u8>], line_size: usize) -> Vec<u8> {
 pub struct Printer {
     link: Link,
     pending: Vec<u8>,
+    /// Asked once per job: every extra round trip is load on a cheap router.
+    info: Option<PrinterInfo>,
+    /// Pages already sent in this job; the first one does the clearing.
+    sent: u32,
 }
 
 /// How the capsule talks to the printer: straight over its USB interface, or
@@ -600,6 +604,8 @@ pub fn open() -> Result<Printer, String> {
         let mut printer = Printer {
             link: Link::Net(stream),
             pending: Vec::new(),
+            info: None,
+            sent: 0,
         };
         printer.drain(250);
         // A print server may be shared with an ordinary printer (a Samsung on
@@ -644,6 +650,8 @@ pub fn open() -> Result<Printer, String> {
         let mut printer = Printer {
             link: Link::Usb(handle),
             pending: Vec::new(),
+            info: None,
+            sent: 0,
         };
         printer.drain(250);
         Ok(printer)
@@ -1054,6 +1062,9 @@ pub fn open() -> Result<Printer, String> {
         let result =
             self.send_page_inner(lines, line_size, rows, final_sheet, progress, cancel);
         let _ = self.packet(0xE0A9, &[]);
+        if result.is_ok() {
+            self.sent += 1;
+        }
         result
     }
 
@@ -1067,7 +1078,14 @@ pub fn open() -> Result<Printer, String> {
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
         progress("Спрашиваю принтер о состоянии", 0.01);
-        let info = self.info()?;
+        let info = match self.info {
+            Some(cached) => cached,
+            None => {
+                let fresh = self.info()?;
+                self.info = Some(fresh);
+                fresh
+            }
+        };
         // The printer names the raster block it wants (0xA1A1); the driver
         // never puts more than one 0x7AE0 block in a packet, so the smaller
         // limit wins — transport_take applies both.
@@ -1078,7 +1096,13 @@ pub fn open() -> Result<Printer, String> {
             // the size the printer asks for instead of a cautious 8 KB.
             block = block.min(8192);
         }
-        let before = self.status_paper()?;
+        // A continuation page needs no fresh paper status: every extra exchange
+        // is a round trip the router has to survive.
+        let before = if self.sent == 0 {
+            self.status_paper()?
+        } else {
+            Status::default()
+        };
         if before.error() {
             return Err(format!(
                 "Принтер сообщает об ошибке контроллера (basic {:#04x}). Выключите и включите его.",
@@ -1100,7 +1124,9 @@ pub fn open() -> Result<Printer, String> {
         if reserved.image_busy() {
             progress("Сбрасываю остатки прошлого задания", 0.04);
         }
-        self.clear_previous(&reserved);
+        if self.sent == 0 {
+            self.clear_previous(&reserved);
+        }
 
         // The image buffer has to drain after the discard. If it never does,
         // the controller is holding raster nobody will finish; that is handled
@@ -1318,11 +1344,19 @@ pub fn open() -> Result<Printer, String> {
     }
 
     pub fn close(&mut self) {
-        if let Link::Usb(handle) = self.link {
-            unsafe {
-                CloseHandle(handle);
+        match self.link {
+            Link::Usb(handle) => {
+                unsafe {
+                    CloseHandle(handle);
+                }
+                self.link = Link::Usb(INVALID_HANDLE_VALUE);
             }
-            self.link = Link::Usb(INVALID_HANDLE_VALUE);
+            Link::Net(ref stream) => {
+                // Port 9100 serves one client at a time and a half-open socket
+                // is the classic reason the next job waits for ever: send FIN
+                // and let Drop close the descriptor.
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
         }
     }
 }

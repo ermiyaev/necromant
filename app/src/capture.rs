@@ -44,7 +44,14 @@ pub fn send_pages(
     cancel: &AtomicBool,
 ) -> Result<usize, String> {
     let turns = vec![true; pages.len()];
-    send_pages_with(pages, &turns, capt::quality(), 1, progress, cancel)
+    // Over a print server the page has to fit through ~50 KB/s while the engine
+    // is already pulling paper; the economical pattern sends far fewer dots and
+    // keeps the controller fed.
+    let quality = match capt::transport() {
+        capt::Transport::Net(_, _) => capt::Quality::Draft,
+        _ => capt::quality(),
+    };
+    send_pages_with(pages, &turns, quality, 1, progress, cancel)
 }
 
 /// The same, with a per-job quality, a rotation choice per page and copies.
