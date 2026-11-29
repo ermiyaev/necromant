@@ -144,6 +144,47 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePrint<'local>(
 /// one document at a time, so a single slot is enough.
 static SESSION: std::sync::Mutex<Option<(String, capt::Printer)>> = std::sync::Mutex::new(None);
 
+/// Where the engine writes its exchange journal, set once from Kotlin. Without
+/// it the phone fails silently, which is how three builds were tested blind.
+static LOG: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
+
+/// Append one line to the journal (no-op when no path was given).
+pub fn log_line(text: &str) {
+    let path = match LOG.lock() {
+        Ok(slot) => slot.clone(),
+        Err(_) => None,
+    };
+    let Some(path) = path else { return };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{stamp} {text}");
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativeSetLog<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    path: JString<'local>,
+) -> jstring {
+    let path: String = match env.get_string(&path) {
+        Ok(value) => value.into(),
+        Err(_) => return answer(&mut env, "путь журнала не читается"),
+    };
+    if let Ok(mut slot) = LOG.lock() {
+        *slot = Some(std::path::PathBuf::from(path));
+    }
+    answer(&mut env, "")
+}
+
 fn session_key(host: &str, port: u16) -> String {
     format!("{}:{}", host.trim(), port)
 }

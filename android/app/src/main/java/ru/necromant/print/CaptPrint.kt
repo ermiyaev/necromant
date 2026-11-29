@@ -53,6 +53,14 @@ object CaptPrint {
         onPage: (Int, Int) -> Unit,
     ): String {
         if (pdf.isEmpty()) return "документ пуст"
+        // Exchange journal: without it a failed job says nothing about where it
+        // broke, and the phone has no console to ask.
+        val journal = java.io.File(
+            context.getExternalFilesDir(null) ?: context.filesDir,
+            "print.log",
+        )
+        journal.delete()
+        Core.nativeSetLog(journal.absolutePath)
         // A page takes a while on this printer; a dimmed screen keeps the
         // activity alive and the person informed instead of letting Android
         // freeze the job halfway.

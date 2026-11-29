@@ -374,6 +374,7 @@ impl Printer {
             job_open: false,
             page_no: 1,
         };
+        crate::log_line(&format!("open {addr}"));
         printer.drain(250);
         // Only a CAPT printer answers the status request: never pour a page
         // into an ordinary printer that happens to listen on 9100.
@@ -648,6 +649,10 @@ impl Printer {
             }
         }
 
+        crate::log_line(&format!(
+            "page {} start (sent {}, job_open {}, block {})",
+            self.page_no, self.sent, self.job_open, block
+        ));
         // One unit claim per document, like the real driver: the printer's own
         // page counter lives inside a single job, and a release between sheets
         // stops the engine.
@@ -679,12 +684,11 @@ impl Printer {
             }
             self.job_open = true;
         }
-        // Only the first sheet looks at the buffer here; the rest of the wait
-        // belongs to the block loop, as in the driver. A status exchange
-        // between sheets is what makes the print server drop the connection.
-        if self.sent == 0 {
-            let _ = self.wait_for_room(3);
-        }
+        // Matching the capsule exactly: the first sheet gets a real grace, every
+        // following page one look at the buffer, which also gives the print
+        // server half a second to drain what is already in flight.
+        let hold = if self.sent == 0 { 3 } else { 0 };
+        let _ = self.wait_for_room(hold);
 
         // 0xE0A5 goes out once per document: a second one re-arms the
         // controller and stops the engine, which is the gap this replaces.
@@ -755,7 +759,12 @@ impl Printer {
             packet.push((size & 0xff) as u8);
             packet.push((size >> 8) as u8);
             packet.extend_from_slice(&chunk);
+            let block_at = offset;
             if let Err(e) = self.write(&packet) {
+                crate::log_line(&format!(
+                    "write FAILED at {block_at} of {}: {e}",
+                    stream.len()
+                ));
                 // An empty tray stops the engine, the print server hits a write
                 // error and the socket dies: the fault is the paper, not the
                 // network, so say that instead of the socket wording.
@@ -775,6 +784,9 @@ impl Printer {
                     stream.len()
                 ));
             }
+            if offset == 0 || (offset / 8192) % 8 == 0 {
+                crate::log_line(&format!("block ok at {offset} of {}", stream.len()));
+            }
             // A steady pace keeps the router's small USB buffer from being
             // flooded before the printer's own backpressure kicks in. At full
             // speed the print server hits a write error and closes the socket
@@ -784,11 +796,25 @@ impl Printer {
         }
 
         self.cmd(0xD0A2, &[])
-            .map_err(|e| format!("Конец страницы: {e}"))?;
+            .map_err(|e| {
+                crate::log_line(&format!("D0A2 failed: {e}"));
+                format!("Конец страницы: {e}")
+            })?;
+        crate::log_line(&format!("page {} end (final {final_sheet})", page));
         if !final_sheet {
-            // The driver does not stop here: right after 0xD0A2 it sends the
-            // next page's parameters and only the data waits, gated by the
-            // block loop.
+            // The driver does not stop here: right after 0xD0A2 it stages the
+            // next page's parameters, and only the data waits. On the phone the
+            // page is smaller than the capsule's, so its data would arrive when
+            // the controller is still chewing the previous one and the print
+            // server dies on the write. A short settle keeps the cadence the
+            // capsule has by accident of its larger stream.
+            let settle: u64 = std::env::var("CAPT_SETTLE_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1200);
+            if settle > 0 {
+                std::thread::sleep(Duration::from_millis(settle));
+            }
             return Ok(Status::default());
         }
         let (last, delivered) = self

@@ -57,4 +57,7 @@ object Core {
 
     /** Close the session after a cancel or a failure. */
     external fun nativePrintEnd(host: String, port: Int): String
+
+    /** Where the engine writes its exchange journal; called once at start. */
+    external fun nativeSetLog(path: String): String
 }
