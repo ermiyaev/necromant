@@ -341,6 +341,9 @@ fn rows_from_gray(w: u32, h: u32, src: &[u8], quality: Quality) -> Vec<Vec<u8>> 
 pub struct Printer {
     stream: TcpStream,
     pending: Vec<u8>,
+    /// Asked once per document: any command while the page streams makes the
+    /// print server reset the connection, and 0xA1A1 per page did exactly that.
+    info: Option<PrinterInfo>,
     /// Pages sent in this job; the first one claims the unit and goes online.
     sent: u32,
     /// The unit is claimed once per document, as the real driver does: a
@@ -366,6 +369,7 @@ impl Printer {
         let mut printer = Printer {
             stream,
             pending: Vec::new(),
+            info: None,
             sent: 0,
             job_open: false,
             page_no: 1,
@@ -606,7 +610,14 @@ impl Printer {
         final_sheet: bool,
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
-        let info = self.info().map_err(|e| format!("Опрос принтера: {e}"))?;
+        let info = match self.info {
+            Some(cached) => cached,
+            None => {
+                let fresh = self.info().map_err(|e| format!("Опрос принтера: {e}"))?;
+                self.info = Some(fresh);
+                fresh
+            }
+        };
         let block = (info.block_size as usize).clamp(1024, 32767).min(8192);
         // Paper and engine faults are read once per document: every extra
         // exchange is a round trip the router has to survive.
@@ -669,9 +680,11 @@ impl Printer {
             self.job_open = true;
         }
         // Only the first sheet looks at the buffer here; the rest of the wait
-        // belongs to the block loop, as in the driver.
-        let hold = if self.sent == 0 { 3 } else { 0 };
-        let _ = self.wait_for_room(hold);
+        // belongs to the block loop, as in the driver. A status exchange
+        // between sheets is what makes the print server drop the connection.
+        if self.sent == 0 {
+            let _ = self.wait_for_room(3);
+        }
 
         // 0xE0A5 goes out once per document: a second one re-arms the
         // controller and stops the engine, which is the gap this replaces.
