@@ -178,13 +178,12 @@ pub fn send_pages_with(
                 ),
                 0.40 + share * 0.55,
             );
-            // One job per document was tried and is not reliable through the
-            // print server: on the second page the server drops the connection
-            // (10054) and the controller is left with an underrun, so even the
-            // next job fails until the printer is power-cycled. The proven mode
-            // is a release per sheet; CAPT_CONTINUOUS=1 brings the experiment
-            // back for a test on a clean printer.
-            let continuous = std::env::var_os("CAPT_CONTINUOUS").is_some();
+            // One job per document over the cable: measured on 29.11.2026 with
+            // five shape pages — 52.8 s, about 10.6 s per sheet, matching the
+            // official driver's 11 s. The print server cannot take it (10054 on
+            // the second page), so the network keeps a release per sheet.
+            let continuous = matches!(capt::transport(), capt::Transport::Usb)
+                || std::env::var_os("CAPT_CONTINUOUS").is_some();
             let final_sheet = !continuous || (copy == copies && index + 1 == count);
             printer.send_stream(
                 &stream,
