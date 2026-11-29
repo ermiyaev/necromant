@@ -1,5 +1,7 @@
 package ru.necromant.print
 
+import android.animation.Animator
+import android.animation.ObjectAnimator
 import android.app.Activity
 import android.app.Dialog
 import android.content.Intent
@@ -1292,6 +1294,28 @@ class PrintActivity : Activity() {
         return out.toByteArray()
     }
 
+    /** The button itself says the job is running, so nobody presses it twice. */
+    private var printPulse: Animator? = null
+
+    private fun setPrinting(on: Boolean) {
+        val button = findViewById<Button>(R.id.printNow)
+        printPulse?.cancel()
+        printPulse = null
+        button.alpha = 1f
+        button.isEnabled = !on
+        if (on) {
+            button.text = getString(R.string.print_working)
+            val pulse = ObjectAnimator.ofFloat(button, "alpha", 1f, 0.55f)
+            pulse.duration = 700
+            pulse.repeatMode = ObjectAnimator.REVERSE
+            pulse.repeatCount = ObjectAnimator.INFINITE
+            pulse.start()
+            printPulse = pulse
+        } else {
+            button.text = getString(R.string.print_now)
+        }
+    }
+
     private fun send() {
         if (!ready || busy) {
             toast(getString(R.string.print_preparing))
@@ -1341,7 +1365,7 @@ class PrintActivity : Activity() {
 
         val result = findViewById<TextView>(R.id.result)
         result.text = getString(R.string.print_sending)
-        findViewById<Button>(R.id.printNow).isEnabled = false
+        setPrinting(true)
 
         if (collageOn) {
             sendCollage(options, host)
@@ -1387,7 +1411,7 @@ class PrintActivity : Activity() {
             runOnUiThread {
                 result.text = answer
                 if (failure != null) showFailure(answer) else toast(answer)
-                findViewById<Button>(R.id.printNow).isEnabled = true
+                setPrinting(false)
             }
         }.start()
     }
@@ -1433,7 +1457,7 @@ class PrintActivity : Activity() {
         Prefs.setQuality(this, quality)
         val result = findViewById<TextView>(R.id.result)
         result.text = "Проверяю принтер $host:9100…"
-        findViewById<Button>(R.id.printNow).isEnabled = false
+        setPrinting(true)
 
         val perItemPages = if (items.size == 1 && (items[0].isPdf || items[0].isOffice)) {
             pages
@@ -1493,7 +1517,7 @@ class PrintActivity : Activity() {
             runOnUiThread {
                 result.text = answer
                 toast(answer)
-                findViewById<Button>(R.id.printNow).isEnabled = true
+                setPrinting(false)
             }
         }.start()
     }
@@ -1504,7 +1528,7 @@ class PrintActivity : Activity() {
         val layer = collagePreview.snapshot()
         if (layer.photos.isEmpty()) {
             result.text = "Ничего не отправлено"
-            findViewById<Button>(R.id.printNow).isEnabled = true
+            setPrinting(false)
             return
         }
         Thread {
@@ -1526,7 +1550,7 @@ class PrintActivity : Activity() {
             runOnUiThread {
                 result.text = answer
                 toast(answer)
-                findViewById<Button>(R.id.printNow).isEnabled = true
+                setPrinting(false)
             }
         }.start()
     }
