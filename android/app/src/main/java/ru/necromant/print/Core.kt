@@ -36,4 +36,25 @@ object Core {
 
     /** One line per model: `name|protocol|ready` or `name|protocol|planned`. */
     external fun nativeModels(): String
+
+    /**
+     * One document is one job for the printer: the session keeps the connection
+     * and the claimed unit across pages, which is what lets the engine run
+     * without stopping between sheets. Returns "" when the job may start.
+     */
+    external fun nativePrintStart(host: String, port: Int): String
+
+    /** Print one page in the open session; `last` closes the document. */
+    external fun nativePrintPage(
+        host: String,
+        port: Int,
+        gray: ByteArray,
+        width: Int,
+        height: Int,
+        quality: String,
+        last: Boolean,
+    ): String
+
+    /** Close the session after a cancel or a failure. */
+    external fun nativePrintEnd(host: String, port: Int): String
 }

@@ -139,6 +139,112 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePrint<'local>(
     }
 }
 
+/// One printing session: a document is a single job for the printer, so the
+/// connection and the claimed unit have to live across pages. The phone prints
+/// one document at a time, so a single slot is enough.
+static SESSION: std::sync::Mutex<Option<(String, capt::Printer)>> = std::sync::Mutex::new(None);
+
+fn session_key(host: &str, port: u16) -> String {
+    format!("{}:{}", host.trim(), port)
+}
+
+/// Open the printer for one document. An empty answer means the job may start.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativePrintStart<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    host: JString<'local>,
+    port: jint,
+) -> jstring {
+    let host: String = match env.get_string(&host) {
+        Ok(value) => value.into(),
+        Err(_) => return answer(&mut env, "адрес принтера не читается"),
+    };
+    let port = port.clamp(1, 65535) as u16;
+    match capt::Printer::open_net(&host, port) {
+        Ok(printer) => {
+            if let Ok(mut slot) = SESSION.lock() {
+                *slot = Some((session_key(&host, port), printer));
+            }
+            answer(&mut env, "")
+        }
+        Err(e) => answer(&mut env, &e),
+    }
+}
+
+/// Print one page in the open session. `last` says this page closes the
+/// document: the unit is released and the sheet is waited for.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativePrintPage<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    host: JString<'local>,
+    port: jint,
+    gray: JByteArray<'local>,
+    width: jint,
+    height: jint,
+    quality: JString<'local>,
+    last: jboolean,
+) -> jstring {
+    let host: String = match env.get_string(&host) {
+        Ok(value) => value.into(),
+        Err(_) => return answer(&mut env, "адрес принтера не читается"),
+    };
+    let quality: String = match env.get_string(&quality) {
+        Ok(value) => value.into(),
+        Err(_) => "text".to_string(),
+    };
+    let pixels = match env.convert_byte_array(&gray) {
+        Ok(value) => value,
+        Err(_) => return answer(&mut env, "страница не отрисована"),
+    };
+    let port = port.clamp(1, 65535) as u16;
+    let final_sheet = last != 0;
+    let key = session_key(&host, port);
+    let mut slot = match SESSION.lock() {
+        Ok(slot) => slot,
+        Err(_) => return answer(&mut env, "печать уже идёт"),
+    };
+    let stored = match slot.as_mut() {
+        Some((stored, printer)) if *stored == key => printer,
+        _ => return answer(&mut env, "соединение с принтером потеряно"),
+    };
+    let result = capt::print_page_with(
+        stored,
+        &pixels,
+        width.max(1) as u32,
+        height.max(1) as u32,
+        capt::Quality::from_name(&quality),
+        final_sheet,
+    );
+    match result {
+        Ok(()) => {
+            if final_sheet {
+                *slot = None;
+            }
+            answer(&mut env, "")
+        }
+        Err(text) => {
+            *slot = None;
+            answer(&mut env, &text)
+        }
+    }
+}
+
+/// Close the session if the job was cancelled or failed.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativePrintEnd<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    _host: JString<'local>,
+    _port: jint,
+) -> jstring {
+    if let Ok(mut slot) = SESSION.lock() {
+        *slot = None;
+    }
+    answer(&mut env, "")
+}
+
 fn answer(env: &mut JNIEnv<'_>, text: &str) -> jstring {
     match env.new_string(text) {
         Ok(value) => value.into_raw(),

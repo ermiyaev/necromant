@@ -76,16 +76,28 @@ object CaptPrint {
                     val pw = W / 2
                     val ph = H / 2
                     val gray = ByteArray(pw * ph)
-                    for ((step, index) in chosen.withIndex()) {
-                        onPage(step + 1, chosen.size)
-                        val page = renderer.openPage(index)
-                        try {
-                            renderWindow(page, gray, pw, ph, contrast)
-                        } finally {
-                            page.close()
+                    // The whole document is one job for the printer: the
+                    // session keeps the connection and the claimed unit across
+                    // pages, which is what lets the engine run without stopping
+                    // between sheets.
+                    val started = Core.nativePrintStart(host, 9100)
+                    if (started.isNotEmpty()) return started
+                    try {
+                        for ((step, index) in chosen.withIndex()) {
+                            onPage(step + 1, chosen.size)
+                            val page = renderer.openPage(index)
+                            try {
+                                renderWindow(page, gray, pw, ph, contrast)
+                            } finally {
+                                page.close()
+                            }
+                            val last = step == chosen.size - 1
+                            val answer =
+                                Core.nativePrintPage(host, 9100, gray, pw, ph, quality, last)
+                            if (answer.isNotEmpty()) return answer
                         }
-                        val answer = Core.nativePrint(host, 9100, gray, pw, ph, quality)
-                        if (answer.isNotEmpty()) return answer
+                    } finally {
+                        Core.nativePrintEnd(host, 9100)
                     }
                 }
             }

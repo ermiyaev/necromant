@@ -341,6 +341,13 @@ fn rows_from_gray(w: u32, h: u32, src: &[u8], quality: Quality) -> Vec<Vec<u8>> 
 pub struct Printer {
     stream: TcpStream,
     pending: Vec<u8>,
+    /// Pages sent in this job; the first one claims the unit and goes online.
+    sent: u32,
+    /// The unit is claimed once per document, as the real driver does: a
+    /// release between sheets stops the engine.
+    job_open: bool,
+    /// The page number the stream carries in 0xE0A5.
+    page_no: u16,
 }
 
 impl Printer {
@@ -359,6 +366,9 @@ impl Printer {
         let mut printer = Printer {
             stream,
             pending: Vec::new(),
+            sent: 0,
+            job_open: false,
+            page_no: 1,
         };
         printer.drain(250);
         // Only a CAPT printer answers the status request: never pour a page
@@ -567,15 +577,24 @@ impl Printer {
         std::thread::sleep(Duration::from_millis(250));
     }
 
+    /// Send one page. `final_sheet` tells whether this closes the document:
+    /// the unit is released only then, and between sheets nothing is polled.
     pub fn send_page(
         &mut self,
         lines: &[Vec<u8>],
         line_size: usize,
         rows: usize,
+        final_sheet: bool,
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
-        let result = self.send_page_inner(lines, line_size, rows, cancel);
-        let _ = self.packet(0xE0A9, &[]);
+        let result = self.send_page_inner(lines, line_size, rows, final_sheet, cancel);
+        if final_sheet || result.is_err() {
+            let _ = self.packet(0xE0A9, &[]);
+            self.job_open = false;
+        }
+        if result.is_ok() {
+            self.sent += 1;
+        }
         result
     }
 
@@ -584,84 +603,110 @@ impl Printer {
         lines: &[Vec<u8>],
         line_size: usize,
         rows: usize,
+        final_sheet: bool,
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
         let info = self.info().map_err(|e| format!("Опрос принтера: {e}"))?;
         let block = (info.block_size as usize).clamp(1024, 32767).min(8192);
-        let before = self.status_paper().map_err(|e| format!("Статус принтера: {e}"))?;
-        if before.error() {
-            return Err(format!(
-                "Принтер сообщает об ошибке контроллера (basic {:#04x}). Выключите и включите его.",
-                before.basic
-            ));
-        }
-        if let Some(fault) = before.engine_fault() {
-            return Err(format!("Печать невозможна: {fault}."));
-        }
-        // Said in plain words before a single byte goes out: a page sent to an
-        // empty tray ends as a broken connection, which reads as a network
-        // fault and says nothing about the paper.
-        if !before.paper_loaded() {
-            return Err(
-                "В принтере нет бумаги. Вставьте листы в лоток и отправьте задание ещё раз."
-                    .into(),
-            );
-        }
-
-        // A job that died mid-page leaves the unit reserved or a stale raster
-        // in the controller; clearing it and claiming the printer again is what
-        // a reboot does, minus the reboot.
-        let reserved = match self.reserve() {
-            Ok(st) => st,
-            Err(first) => {
-                let st = self.status().unwrap_or_default();
-                self.clear_previous(&st);
-                std::thread::sleep(Duration::from_millis(300));
-                match self.reserve() {
-                    Ok(st) => st,
-                    Err(_) => return Err(format!("Занять устройство: {first}")),
-                }
-            }
+        // Paper and engine faults are read once per document: every extra
+        // exchange is a round trip the router has to survive.
+        let before = if self.sent == 0 {
+            self.status_paper()
+                .map_err(|e| format!("Статус принтера: {e}"))?
+        } else {
+            Status::default()
         };
-        // Four round trips are worth skipping when nothing was left behind.
-        // Basic bit 0x08 is set on an idle printer too, so it proves nothing.
-        if reserved.controller & 0x10 != 0
-            || reserved.engine & 0x00c0 != 0
-            || reserved.video_fault().is_some()
-            || reserved.rejected()
-        {
-            self.clear_previous(&reserved);
+        if self.sent == 0 {
+            if before.error() {
+                return Err(format!(
+                    "Принтер сообщает об ошибке контроллера (basic {:#04x}). Выключите и включите его.",
+                    before.basic
+                ));
+            }
+            if let Some(fault) = before.engine_fault() {
+                return Err(format!("Печать невозможна: {fault}."));
+            }
+            // Said in plain words before a single byte goes out: a page sent to
+            // an empty tray ends as a broken connection, which reads as a
+            // network fault and says nothing about the paper.
+            if !before.paper_loaded() {
+                return Err(
+                    "В принтере нет бумаги. Вставьте листы в лоток и отправьте задание ещё раз."
+                        .into(),
+                );
+            }
         }
-        let _ = self.wait_for_room(3);
 
-        let page = reserved.printed.wrapping_add(1);
-        let online = [
-            0xee,
-            0xdb,
-            0xea,
-            0xad,
-            (page & 0xff) as u8,
-            (page >> 8) as u8,
-            0,
-            0,
-        ];
-        self.packet(0xE0A5, &online)
-            .map_err(|e| format!("Перевод в онлайн: {e}"))?;
-        let start = Instant::now();
-        let mut st = self
-            .status()
-            .map_err(|e| format!("Статус после онлайна: {e}"))?;
-        while !st.online() && start.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(300));
+        // One unit claim per document, like the real driver: the printer's own
+        // page counter lives inside a single job, and a release between sheets
+        // stops the engine.
+        if !self.job_open {
+            // A job that died mid-page leaves the unit reserved or a stale
+            // raster in the controller; clearing it and claiming the printer
+            // again is what a reboot does, minus the reboot.
+            let reserved = match self.reserve() {
+                Ok(st) => st,
+                Err(first) => {
+                    let st = self.status().unwrap_or_default();
+                    self.clear_previous(&st);
+                    std::thread::sleep(Duration::from_millis(300));
+                    match self.reserve() {
+                        Ok(st) => st,
+                        Err(_) => return Err(format!("Занять устройство: {first}")),
+                    }
+                }
+            };
+            self.page_no = reserved.printed.wrapping_add(1);
+            // Four round trips are worth skipping when nothing was left behind.
+            // Basic bit 0x08 is set on an idle printer too, so it proves nothing.
+            if reserved.controller & 0x10 != 0
+                || reserved.engine & 0x00c0 != 0
+                || reserved.video_fault().is_some()
+                || reserved.rejected()
+            {
+                self.clear_previous(&reserved);
+            }
+            self.job_open = true;
+        }
+        // Only the first sheet looks at the buffer here; the rest of the wait
+        // belongs to the block loop, as in the driver.
+        let hold = if self.sent == 0 { 3 } else { 0 };
+        let _ = self.wait_for_room(hold);
+
+        // 0xE0A5 goes out once per document: a second one re-arms the
+        // controller and stops the engine, which is the gap this replaces.
+        let page = self.page_no;
+        self.page_no = self.page_no.wrapping_add(1);
+        let mut st = Status::default();
+        if self.sent == 0 {
+            let online = [
+                0xee,
+                0xdb,
+                0xea,
+                0xad,
+                (page & 0xff) as u8,
+                (page >> 8) as u8,
+                0,
+                0,
+            ];
+            self.packet(0xE0A5, &online)
+                .map_err(|e| format!("Перевод в онлайн: {e}"))?;
+            let start = Instant::now();
             st = self
                 .status()
                 .map_err(|e| format!("Статус после онлайна: {e}"))?;
-        }
-        if !st.online() {
-            return Err(ONLINE_REFUSED.into());
-        }
-        if let Some(fault) = st.engine_fault() {
-            return Err(format!("Печать невозможна: {fault}."));
+            while !st.online() && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(300));
+                st = self
+                    .status()
+                    .map_err(|e| format!("Статус после онлайна: {e}"))?;
+            }
+            if !st.online() {
+                return Err(ONLINE_REFUSED.into());
+            }
+            if let Some(fault) = st.engine_fault() {
+                return Err(format!("Печать невозможна: {fault}."));
+            }
         }
 
         let params = page_params(line_size, rows);
@@ -727,6 +772,12 @@ impl Printer {
 
         self.cmd(0xD0A2, &[])
             .map_err(|e| format!("Конец страницы: {e}"))?;
+        if !final_sheet {
+            // The driver does not stop here: right after 0xD0A2 it sends the
+            // next page's parameters and only the data waits, gated by the
+            // block loop.
+            return Ok(Status::default());
+        }
         let (last, delivered) = self
             .wait_print_end(cancel)
             .map_err(|e| format!("Ожидание листа: {e}"))?;
@@ -865,7 +916,27 @@ pub fn print_page(
     let mut printer = Printer::open_net(host, port)?;
     let cancel = AtomicBool::new(false);
     printer
-        .send_page(&rows, A4_LINE_BYTES, A4_ROWS, &cancel)
+        .send_page(&rows, A4_LINE_BYTES, A4_ROWS, true, &cancel)
+        .map(|_| ())
+}
+
+/// Print one page on an already open session. `final_sheet` closes the
+/// document: the unit is released and the last sheet is waited for.
+pub fn print_page_with(
+    printer: &mut Printer,
+    gray: &[u8],
+    width: u32,
+    height: u32,
+    quality: Quality,
+    final_sheet: bool,
+) -> Result<(), String> {
+    if width == 0 || height == 0 || gray.len() < width as usize * height as usize {
+        return Err("Страница не отрисована.".into());
+    }
+    let rows = rows_from_gray(width, height, gray, quality);
+    let cancel = AtomicBool::new(false);
+    printer
+        .send_page(&rows, A4_LINE_BYTES, A4_ROWS, final_sheet, &cancel)
         .map(|_| ())
 }
 
