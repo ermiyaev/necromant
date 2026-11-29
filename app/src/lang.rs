@@ -294,14 +294,17 @@ fn en(ru: &str) -> Option<&'static str> {
             "Printing through the router is slower: a sheet takes 15–30 s and a document \
              prints sheet by sheet."
         }
-        "Скорость здесь задаёт принт-сервер роутера: лист идёт 15–30 с, документ \
-         печатается по листу с остановкой между листами. На слабом роутере или \
-         большом документе печать может замедлиться и оборваться — отправьте \
-         задание заново; если порт принтера пропал, перезагрузите роутер." => {
-            "The router's print server sets the pace here: one sheet takes 15–30 s, and a \
+        "Скорость здесь задаёт принт-сервер роутера: 2–3 страницы в минуту, \
+         документ печатается по листу с остановкой между листами. На слабом \
+         роутере или большом документе печать может замедлиться и оборваться — \
+         отправьте задание заново; если порт принтера пропал, перезагрузите \
+         роутер. Быстро, 5–6 страниц в минуту, печатает компьютер с принтером \
+         на USB." => {
+            "The router's print server sets the pace here: 2–3 pages a minute, and a \
              document prints sheet by sheet with a stop in between. On a weak router or a \
              big document printing can slow down and break off — send the job again; if the \
-             printer port is gone, reboot the router."
+             printer port is gone, reboot the router. A computer with the printer on USB \
+             prints fast, 5–6 pages a minute."
         }
 
         _ => return None,
