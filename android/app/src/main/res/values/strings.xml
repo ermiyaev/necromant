@@ -213,6 +213,9 @@
     <string name="queue_empty">пусто — добавьте файлы заранее</string>
     <string name="queue_add">Файл</string>
     <string name="queue_pdf">В PDF</string>
+    <string name="queue_delete">Удалить</string>
+    <string name="queue_cancel">Отмена</string>
+    <string name="queue_clear">Очистить очередь</string>
     <string name="queue_add_hint">Поставить задание в очередь печати</string>
     <string name="queue_offer_title">Принтер недоступен</string>
     <string name="queue_offer_add">В очередь</string>

@@ -19,8 +19,8 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Очередь печати в том же оформлении, что и допечатный просмотр: карточки с
- * предпросмотром, внизу маленькие кнопки-иконки и большая «НАПЕЧАТАТЬ».
+ * Очередь печати: карточки с предпросмотром, выбор долгим нажатием и большая
+ * кнопка печати — в том же оформлении, что и допечатный просмотр.
  */
 class QueueActivity : Activity() {
 
@@ -28,17 +28,23 @@ class QueueActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var progress: TextView
     private lateinit var printButton: TextView
+    private lateinit var selectionBar: LinearLayout
+    private lateinit var selectionText: TextView
+    private val selected = linkedSetOf<String>()
     private var busy = false
+    private var items: List<QueueStore.Item> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(surface())
+            setBackgroundColor(if (night()) Color.BLACK else Color.WHITE)
         }
         root.addView(header())
         root.addView(body(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        selectionBar = selectionBar()
+        root.addView(selectionBar)
         root.addView(bottomBar())
         setContentView(root)
         refresh()
@@ -64,19 +70,23 @@ class QueueActivity : Activity() {
         (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
 
-    private fun surface(): Int = if (night()) Color.BLACK else Color.WHITE
-
     private fun accent(): Int = attr(R.attr.accent, Color.GRAY)
 
     private fun muted(): Int = attr(R.attr.muted, Color.GRAY)
 
+    private fun text(): Int = if (night()) Color.WHITE else Color.BLACK
+
     private fun attr(id: Int, fallback: Int): Int {
         val value = TypedValue()
-        return if (theme.resolveAttribute(id, value, true)) {
-            if (value.type == TypedValue.TYPE_REFERENCE) {
-                resources.getColor(value.resourceId, theme)
-            } else {
+        return if (theme.resolveAttribute(id, value, true) && value.type != TypedValue.TYPE_NULL) {
+            if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT && value.type <= TypedValue.TYPE_LAST_COLOR_INT) {
                 value.data
+            } else {
+                try {
+                    resources.getColorStateList(value.resourceId, theme).defaultColor
+                } catch (e: Exception) {
+                    fallback
+                }
             }
         } else {
             fallback
@@ -90,7 +100,7 @@ class QueueActivity : Activity() {
     private fun header(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(14), dp(12), dp(16), dp(6))
+        setPadding(dp(12), dp(10), dp(10), dp(4))
         addView(
             ImageView(this@QueueActivity).apply {
                 setImageResource(R.drawable.ic_chevron_left)
@@ -104,9 +114,20 @@ class QueueActivity : Activity() {
             TextView(this@QueueActivity).apply {
                 text = getString(R.string.queue_title)
                 textSize = 22f
-                setTextColor(attr(android.R.attr.textColorPrimary, Color.BLACK))
-                setPadding(dp(6), 0, 0, 0)
+                setTextColor(text())
+                setPadding(dp(4), 0, 0, 0)
             },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        addView(
+            ImageView(this@QueueActivity).apply {
+                setImageResource(R.drawable.ic_trash)
+                setColorFilter(muted())
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                contentDescription = getString(R.string.queue_clear)
+                setOnClickListener { confirmClear() }
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44)),
         )
     }
 
@@ -119,13 +140,13 @@ class QueueActivity : Activity() {
         status = TextView(this).apply {
             textSize = 12.5f
             setTextColor(muted())
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(6))
         }
         column.addView(status)
         progress = TextView(this).apply {
             textSize = 12f
             setTextColor(muted())
-            setPadding(0, 0, 0, dp(8))
+            setPadding(0, 0, 0, dp(6))
         }
         column.addView(progress)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -133,6 +154,31 @@ class QueueActivity : Activity() {
         scroll.addView(column)
         return scroll
     }
+
+    private fun selectionBar(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(4), dp(16), dp(4))
+        visibility = View.GONE
+        selectionText = TextView(this@QueueActivity).apply {
+            textSize = 13f
+            setTextColor(text())
+        }
+        addView(selectionText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(textButton(getString(R.string.queue_delete)) { deleteSelected() })
+        addView(textButton(getString(R.string.queue_pdf)) { mergeSelected() })
+        addView(textButton(getString(R.string.queue_cancel)) { clearSelection() })
+    }
+
+    private fun textButton(label: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 13f
+            setTextColor(accent())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            isClickable = true
+            setOnClickListener { if (!busy) action() }
+        }
 
     private fun bottomBar(): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
@@ -147,7 +193,7 @@ class QueueActivity : Activity() {
                 marginEnd = dp(8)
             },
         )
-        addView(iconPill(R.drawable.ic_save_pdf, getString(R.string.queue_pdf)) { merge() })
+        addView(iconPill(R.drawable.ic_save_pdf, getString(R.string.queue_pdf)) { mergeAll() })
     }
 
     private fun iconPill(icon: Int, label: String, action: () -> Unit): View =
@@ -193,10 +239,12 @@ class QueueActivity : Activity() {
     // ---- data --------------------------------------------------------------
 
     private fun refresh() {
+        items = QueueStore.items(this)
+        selected.retainAll(items.map { it.id }.toSet())
         status.text = "Источник: ${QueuePrinter.source(this)}"
         list.removeAllViews()
-        val items = QueueStore.items(this)
         if (items.isEmpty()) {
+            selectionBar.visibility = View.GONE
             list.addView(
                 TextView(this).apply {
                     text = getString(R.string.queue_empty)
@@ -210,17 +258,21 @@ class QueueActivity : Activity() {
         items.forEach { item ->
             list.addView(
                 row(item),
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { bottomMargin = dp(8) },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(8) },
             )
         }
+        updateSelectionBar()
     }
 
     private fun row(item: QueueStore.Item): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundResource(R.drawable.card)
-        setPadding(dp(12), dp(10), dp(10), dp(10))
+        setPadding(dp(10), dp(10), dp(8), dp(10))
+        if (item.id in selected) setBackgroundColor(attr(R.attr.accentSoft, Color.LTGRAY))
         addView(
             ImageView(this@QueueActivity).apply {
                 val preview = thumbnail(item)
@@ -230,17 +282,31 @@ class QueueActivity : Activity() {
                 } else {
                     setImageResource(R.drawable.ic_file)
                     setColorFilter(muted())
-                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    setPadding(dp(10), dp(10), dp(10), dp(10))
                 }
             },
-            LinearLayout.LayoutParams(dp(46), dp(64)),
+            LinearLayout.LayoutParams(dp(60), dp(84)),
         )
         addView(
-            TextView(this@QueueActivity).apply {
-                text = "${item.name}\nстр. ${item.pages}"
-                textSize = 14f
-                setTextColor(attr(android.R.attr.textColorPrimary, Color.BLACK))
+            LinearLayout(this@QueueActivity).apply {
+                orientation = LinearLayout.VERTICAL
                 setPadding(dp(12), 0, dp(8), 0)
+                addView(
+                    TextView(this@QueueActivity).apply {
+                        text = item.name
+                        textSize = 14.5f
+                        setTextColor(text())
+                        maxLines = 3
+                    },
+                )
+                addView(
+                    TextView(this@QueueActivity).apply {
+                        text = "страниц: ${item.pages}"
+                        textSize = 12f
+                        setTextColor(muted())
+                        setPadding(0, dp(3), 0, 0)
+                    },
+                )
             },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
@@ -249,16 +315,19 @@ class QueueActivity : Activity() {
                 setImageResource(R.drawable.ic_minus)
                 setColorFilter(muted())
                 setPadding(dp(10), dp(10), dp(10), dp(10))
-                setOnClickListener {
-                    QueueStore.remove(item)
-                    refresh()
-                }
+                setOnClickListener { if (!selecting()) removeOne(item) }
             },
             LinearLayout.LayoutParams(dp(44), dp(44)),
         )
+        setOnClickListener {
+            if (selecting()) toggle(item) else toast("Долгое нажатие — выбрать несколько")
+        }
+        setOnLongClickListener {
+            toggle(item)
+            true
+        }
     }
 
-    /** The first page of the file, so the queue reads like a stack of paper. */
     private fun thumbnail(item: QueueStore.Item): Bitmap? = try {
         ParcelFileDescriptor.open(item.file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             PdfRenderer(pfd).use { renderer ->
@@ -266,12 +335,9 @@ class QueueActivity : Activity() {
                     null
                 } else {
                     renderer.openPage(0).use { page ->
-                        val scale = 46f / page.width
-                        val bitmap = Bitmap.createBitmap(
-                            46,
-                            (page.height * scale).toInt().coerceAtLeast(1),
-                            Bitmap.Config.ARGB_8888,
-                        )
+                        val width = dp(60)
+                        val height = (page.height * (width.toFloat() / page.width)).toInt()
+                        val bitmap = Bitmap.createBitmap(width, height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
                         bitmap.eraseColor(Color.WHITE)
                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         bitmap
@@ -281,6 +347,69 @@ class QueueActivity : Activity() {
         }
     } catch (e: Exception) {
         null
+    }
+
+    // ---- selection ---------------------------------------------------------
+
+    private fun selecting(): Boolean = selected.isNotEmpty()
+
+    private fun toggle(item: QueueStore.Item) {
+        if (!selected.remove(item.id)) selected.add(item.id)
+        refresh()
+    }
+
+    private fun clearSelection() {
+        selected.clear()
+        refresh()
+    }
+
+    private fun updateSelectionBar() {
+        selectionBar.visibility = if (selecting()) View.VISIBLE else View.GONE
+        selectionText.text = "Выбрано: ${selected.size}"
+    }
+
+    private fun selectedItems(): List<QueueStore.Item> = items.filter { it.id in selected }
+
+    private fun removeOne(item: QueueStore.Item) {
+        android.app.AlertDialog.Builder(this)
+            .setMessage("Убрать «${item.name}» из очереди?")
+            .setPositiveButton(R.string.queue_delete) { _, _ ->
+                QueueStore.remove(item)
+                refresh()
+            }
+            .setNegativeButton(R.string.queue_cancel, null)
+            .show()
+    }
+
+    private fun deleteSelected() {
+        val list = selectedItems()
+        if (list.isEmpty()) return
+        android.app.AlertDialog.Builder(this)
+            .setMessage("Убрать выбранные (${list.size}) из очереди?")
+            .setPositiveButton(R.string.queue_delete) { _, _ ->
+                list.forEach { QueueStore.remove(it) }
+                selected.clear()
+                refresh()
+            }
+            .setNegativeButton(R.string.queue_cancel, null)
+            .show()
+    }
+
+    private fun confirmClear() {
+        if (items.isEmpty()) {
+            toast("Очередь пуста")
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.queue_clear)
+            .setMessage("Очистить очередь: ${items.size} задани(й)? Файлы будут удалены.")
+            .setPositiveButton(R.string.queue_delete) { _, _ ->
+                QueueStore.clear(this)
+                selected.clear()
+                refresh()
+            }
+            .setNegativeButton(R.string.queue_cancel, null)
+            .show()
     }
 
     // ---- actions -----------------------------------------------------------
@@ -315,7 +444,6 @@ class QueueActivity : Activity() {
     }
 
     private fun printQueue() {
-        val items = QueueStore.items(this)
         if (items.isEmpty()) {
             toast("Очередь пуста")
             return
@@ -351,16 +479,24 @@ class QueueActivity : Activity() {
             .show()
     }
 
-    private fun merge() {
-        val items = QueueStore.items(this)
-        val file = QueueStore.merge(this, items)
+    private fun mergeAll() = saveMerged(items, "очередь.pdf")
+
+    private fun mergeSelected() {
+        val chosen = selectedItems()
+        if (chosen.isEmpty()) return
+        saveMerged(chosen, "выбранное.pdf")
+        clearSelection()
+    }
+
+    private fun saveMerged(chosen: List<QueueStore.Item>, fileName: String) {
+        val file = QueueStore.merge(this, chosen)
         if (file == null) {
             toast("Не удалось собрать PDF")
             return
         }
-        val target = java.io.File(getExternalFilesDir(null) ?: filesDir, "очередь.pdf")
+        val target = java.io.File(getExternalFilesDir(null) ?: filesDir, fileName)
         file.copyTo(target, overwrite = true)
-        progress.text = "Один файл: ${target.absolutePath} · ${items.sumOf { it.pages }} стр."
+        progress.text = "Один файл: ${target.absolutePath} · ${chosen.sumOf { it.pages }} стр."
         toast("PDF сохранён")
     }
 
