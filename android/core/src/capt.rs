@@ -759,14 +759,28 @@ impl Printer {
 
         let stream = encode_page(lines, line_size);
         let mut offset = 0;
-        // The print server is a byte pump, not a CAPT device: its TCP window,
-        // and the printer's USB NAK behind it, are the flow control. Asking the
-        // printer for status between blocks is what made the page start and
-        // then stop when the router could not answer while it was busy.
+        // Through the router the TCP window is the flow control: asking for a
+        // status between blocks makes the print server drop the link. On the
+        // cable there is no such proxy, so the printer's own buffer bit is the
+        // gate — the same one the official driver waits on — and without it the
+        // endpoint simply NAKs and the transfer fails at the second page.
+        let cable = matches!(self.wire, Wire::Usb);
         while offset < stream.len() {
             if cancel.load(Ordering::Relaxed) {
                 self.clear_previous(&st);
                 return Err(CANCELLED.into());
+            }
+            if cable {
+                let wait = if offset == 0 { 40 } else { 30 };
+                if let Err(e) = self.wait_for_room(wait) {
+                    if e == BUFFER_STUCK {
+                        return Err("Принтер не принял страницу: контроллер так и не \
+                                    освободил буфер. Выключите принтер кнопкой, подождите \
+                                    пять секунд и включите снова."
+                            .into());
+                    }
+                    return Err(e);
+                }
             }
             let take = if offset == 0 {
                 stream.len().min(2048)

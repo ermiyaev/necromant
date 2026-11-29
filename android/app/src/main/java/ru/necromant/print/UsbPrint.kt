@@ -31,7 +31,7 @@ object UsbPrint {
         private val out: UsbEndpoint,
         private val back: UsbEndpoint?,
     ) {
-        fun write(data: ByteArray): Int = connection.bulkTransfer(out, data, data.size, 5000)
+        fun write(data: ByteArray): Int = connection.bulkTransfer(out, data, data.size, 20000)
 
         fun read(timeoutMs: Int): ByteArray {
             val ep = back ?: return ByteArray(0)
