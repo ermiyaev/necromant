@@ -1011,7 +1011,14 @@ pub fn open() -> Result<Printer, String> {
             }
             let (basic, _) = self.basic_status()?;
             if basic & 0x02 != 0 {
-                return Err("Принтер не готов принимать данные (бит 0x02 в статусе).".into());
+                // Bit 0x02 flashes for a moment while the controller moves from
+                // one sheet to the next (seen as 0x1a right after 0xD0A2). Only a
+                // refusal that stays is a real one.
+                if start.elapsed() > Duration::from_secs(5) {
+                    return Err("Принтер не готов принимать данные (бит 0x02 в статусе).".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
             }
             if basic & 0x08 == 0 {
                 return Ok(());
@@ -1201,51 +1208,64 @@ pub fn open() -> Result<Printer, String> {
             self.job_open = true;
         }
 
-        // The image buffer has to drain after the discard. If it never does,
-        // the controller is holding raster nobody will finish; that is handled
-        // below by starting the page, which makes the controller consume it.
-        let _ = self.wait_for_room(3, progress, cancel);
+        // The image buffer has to drain after the discard; the driver spends no
+        // time on it at all (0xA2A0 → 0xE0A5 → first block in 60 ms), so this is
+        // only a short courtesy look. The real gate is 0xE0A0 inside the block
+        // loop, which waits for the controller honestly.
+        let hold = 3;
+        let started = Instant::now();
+        if let Err(e) = self.wait_for_room(hold, progress, cancel) {
+            if e != BUFFER_STUCK {
+                return Err(e);
+            }
+        }
+        if std::env::var_os("CAPT_DEBUG").is_some() {
+            eprintln!(
+                "  buffer after {:.1}s (hold {hold}s, sheet {})",
+                started.elapsed().as_secs_f32(),
+                self.sent + 1
+            );
+        }
 
-        progress("Перевожу принтер в онлайн", 0.07);
+        // 0xE0A5 goes out once per document, not once per sheet. The capture of
+        // the official driver (29.11.2026) shows a single 0xE0A5 for a
+        // three-page job and a single 0xE0A9 at the end: the unit stays claimed,
+        // each following sheet starts with 0xD0A0/0xD0A1 alone. Sending 0xE0A5
+        // again re-arms the controller and stops the engine, which is the long
+        // gap this replaces.
         let page = self.page_no;
         self.page_no = self.page_no.wrapping_add(1);
-        let online = [
-            0xee,
-            0xdb,
-            0xea,
-            0xad,
-            (page & 0xff) as u8,
-            (page >> 8) as u8,
-            0,
-            0,
-        ];
-        let reply = self.packet(0xE0A5, &online)?;
-        if std::env::var_os("CAPT_DEBUG").is_some() {
-            eprintln!("  0xE0A5 <- {:?}", reply);
-        }
-        // The reply byte mirrors the printer's own state on this firmware, so
-        // the real answer is the status: online means the command took. On a
-        // continuation page that second round trip buys nothing — half a second
-        // over a print server — and a real fault surfaces at the sheet wait.
-        let start = Instant::now();
-        // The first page of a job proves the printer went online; repetition on
-        // the next pages costs a round trip each, and a real fault still shows
-        // up at the sheet wait.
-        let mut st = if self.sent == 0 {
-            self.status()?
-        } else {
-            Status::default()
-        };
-        let patience = if self.sent == 0 { 5 } else { 0 };
-        while !st.online() && start.elapsed() < Duration::from_secs(patience) {
-            std::thread::sleep(Duration::from_millis(300));
+        let mut st = Status::default();
+        if self.sent == 0 {
+            progress("Перевожу принтер в онлайн", 0.07);
+            let online = [
+                0xee,
+                0xdb,
+                0xea,
+                0xad,
+                (page & 0xff) as u8,
+                (page >> 8) as u8,
+                0,
+                0,
+            ];
+            let reply = self.packet(0xE0A5, &online)?;
+            if std::env::var_os("CAPT_DEBUG").is_some() {
+                eprintln!("  0xE0A5 <- {:?}", reply);
+            }
+            // The reply byte mirrors the printer's own state on this firmware,
+            // so the real answer is the status: online means the command took.
+            let start = Instant::now();
             st = self.status()?;
-        }
-        if !st.online() && final_sheet {
-            return Err(ONLINE_REFUSED.into());
-        }
-        if let Some(fault) = st.engine_fault() {
-            return Err(format!("Печать невозможна: {fault}."));
+            while !st.online() && start.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(300));
+                st = self.status()?;
+            }
+            if !st.online() && final_sheet {
+                return Err(ONLINE_REFUSED.into());
+            }
+            if let Some(fault) = st.engine_fault() {
+                return Err(format!("Печать невозможна: {fault}."));
+            }
         }
 
         // 34-byte page-parameter block of the LBP-810 driver (0xD0A0).
@@ -1260,33 +1280,42 @@ pub fn open() -> Result<Printer, String> {
             .unwrap_or(20);
         let mut offset = 0;
         let net = matches!(&self.link, Link::Net(_));
-        // A previous job can leave its raster in the controller: the unit was
-        // released but the buffer still reports `IM_DATA_BUSY` and no command
-        // empties it. Starting a new page is what makes the controller consume
-        // it, so the first small block goes out after a short grace and every
-        // later block waits for the buffer properly.
+        // The official driver never writes into a busy controller: before every
+        // block it asks 0xE0A0 and waits for the image-data bit to clear — every
+        // 0.2 s between sheets, every 31 ms while the page streams. Writing the
+        // first block "on grace" (what this code did) is what put raster into a
+        // controller that was still finishing the previous sheet: blank first
+        // page, and the long stall that followed.
         //
         // Over a print server the status bit cannot be asked for between
         // blocks: the router often cannot answer while it is pumping bytes,
         // and the page then starts and stops. There, the TCP window and the
         // printer's USB NAK are the flow control, and a steady pace keeps the
         // router's small buffer from being flooded.
-        let mut grace = true;
         while offset < stream.len() {
             if cancel.load(Ordering::Relaxed) {
                 self.clear_previous(&st);
                 return Err(CANCELLED.into());
             }
             if !net {
-                let wait = if grace { 2 } else { 30 };
-                match self.wait_for_room(wait, progress, cancel) {
-                    Ok(()) => {}
-                    Err(e) if grace && e == BUFFER_STUCK => {
-                        progress("Принтер не отдал старый буфер — начинаю страницу поверх", 0.14);
+                // A page is waited for honestly; the first block of a document
+                // gets longer, because a previous job's raster may still be
+                // draining in the controller.
+                let wait = if offset == 0 {
+                    if self.sent == 0 { 40 } else { 30 }
+                } else {
+                    30
+                };
+                if let Err(e) = self.wait_for_room(wait, progress, cancel) {
+                    if e == BUFFER_STUCK {
+                        progress("Принтер не освободил буфер — страница не начата", 0.14);
+                        return Err("Принтер не принял страницу: контроллер так и не \
+                                    освободил буфер. Выключите принтер кнопкой, подождите \
+                                    пять секунд и включите снова."
+                            .into());
                     }
-                    Err(e) => return Err(e),
+                    return Err(e);
                 }
-                grace = false;
             }
             // The driver hands the stream over in blocks of at most 0x7AE0
             // bytes (0x403852) and pads an odd block with 0x40 (a NOP) so the
@@ -1350,36 +1379,12 @@ pub fn open() -> Result<Printer, String> {
         self.cmd(0xD0A2, &[])?;
 
         if !final_sheet {
-            // The unit stays ours, and on the cable the status is live: wait for
-            // the engine to finish this sheet before the next one starts. On
-            // the print server this branch is not reached (every sheet is last
-            // there), but the wait is the same idea.
-            let start = Instant::now();
-            loop {
-                match self.status() {
-                    Ok(st) => {
-                        if let Some(fault) = st.engine_fault() {
-                            return Err(format!("Печать невозможна: {fault}."));
-                        }
-                        if st.rejected() {
-                            return Err(PAGE_REJECTED.into());
-                        }
-                        let calm = st.aux & 0x06 == 0 && start.elapsed() > Duration::from_secs(2);
-                        if calm || start.elapsed() > Duration::from_secs(40) {
-                            break;
-                        }
-                    }
-                    Err(e) => {
-                        if start.elapsed() > Duration::from_secs(40) {
-                            return Err(format!("Принтер не ответил между листами: {e}"));
-                        }
-                    }
-                }
-                if cancel.load(Ordering::Relaxed) {
-                    return Err(CANCELLED.into());
-                }
-                std::thread::sleep(Duration::from_millis(200));
-            }
+            // The driver does not stop here: right after 0xD0A2 it sends the
+            // next page's parameters and only the data waits. The gate for that
+            // data is 0xE0A0 inside the block loop, so nothing is polled between
+            // sheets — the frozen 0xA0A0 snapshot made this wait cost the whole
+            // deadline (30 s per sheet) without telling anything about the
+            // engine.
             return Ok(Status::default());
         }
         progress("Жду, пока лист пройдёт через принтер", 0.9);
@@ -1487,6 +1492,15 @@ pub fn open() -> Result<Printer, String> {
                 return Ok((last, delivered));
             }
             std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// Give the unit back between documents: 0xE0A9 and forget the claim, so a
+    /// cancelled job does not leave the printer reserved.
+    pub fn release(&mut self) {
+        if self.job_open {
+            let _ = self.packet(0xE0A9, &[]);
+            self.job_open = false;
         }
     }
 
