@@ -632,7 +632,7 @@
                     android:layout_width="22dp"
                     android:layout_height="22dp"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/ic_file_clock"
+                    android:src="@drawable/ic_queue_clock"
                     android:tint="?attr/accent" />
 
                 <TextView
@@ -649,6 +649,7 @@
                 android:id="@+id/savePdf"
                 android:layout_width="72dp"
                 android:layout_height="60dp"
+                android:layout_marginStart="8dp"
                 android:background="@drawable/pill_outline"
                 android:clickable="true"
                 android:focusable="true"
