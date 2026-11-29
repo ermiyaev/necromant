@@ -70,6 +70,8 @@
     <string name="print_orientation_landscape">Альбомная</string>
     <string name="print_now">Напечатать</string>
     <string name="print_working">Печатаю…</string>
+    <string name="usb_section">Кабель USB (OTG)</string>
+    <string name="usb_allow">Разрешить доступ к принтеру</string>
     <string name="print_scale">Масштаб</string>
     <string name="print_reset">Сбросить масштаб и положение</string>
     <string name="print_rotate">Повернуть на 90°</string>

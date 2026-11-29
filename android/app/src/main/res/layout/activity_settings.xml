@@ -345,6 +345,37 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:text="@string/usb_section"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/usbStatus"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:textColor="?attr/muted"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/usbAllow"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/pill_outline"
+                android:elevation="0dp"
+                android:stateListAnimator="@null"
+                android:text="@string/usb_allow"
+                android:textColor="?attr/accent" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
                 android:text="@string/theme"
                 android:textStyle="bold" />
 

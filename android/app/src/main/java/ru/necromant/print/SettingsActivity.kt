@@ -77,6 +77,40 @@ class SettingsActivity : Activity() {
         schemeHost.direct = false
         schemeDirect.direct = true
 
+        // Кабель OTG: показываем, что принтер найден и разрешён ли доступ.
+        val usbStatus = findViewById<TextView>(R.id.usbStatus)
+        fun showUsb() {
+            val device = UsbPrint.attached(this)
+            usbStatus.text = when {
+                device == null ->
+                    "Кабель не подключён. Вставьте принтер в телефон через OTG-переходник — " +
+                        "печать пойдёт по кабелю, около 11 секунд на лист."
+                UsbPrint.hasPermission(this, device) ->
+                    "Найден: ${UsbPrint.describe(device)}. Доступ разрешён, печать пойдёт по кабелю."
+                else ->
+                    "Найден: ${UsbPrint.describe(device)}. Нужно разрешение — нажмите кнопку ниже."
+            }
+        }
+        showUsb()
+        findViewById<Button>(R.id.usbAllow).setOnClickListener {
+            val device = UsbPrint.attached(this)
+            if (device == null) {
+                toast("Принтер не подключён кабелем")
+                return@setOnClickListener
+            }
+            Thread {
+                val (session, reason) = UsbPrint.open(this, device)
+                runOnUiThread {
+                    session?.close()
+                    showUsb()
+                    toast(
+                        if (session != null) "Доступ разрешён"
+                        else "Доступ не получен: $reason",
+                    )
+                }
+            }.start()
+        }
+
         val computerCard = findViewById<View>(R.id.computerCard)
         val routerCard = findViewById<View>(R.id.routerCard)
         val routerEdit = findViewById<EditText>(R.id.routerHostSettings)

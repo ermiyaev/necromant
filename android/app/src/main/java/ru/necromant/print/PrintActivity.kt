@@ -258,6 +258,21 @@ class PrintActivity : Activity() {
 
         findViewById<Button>(R.id.printNow).setOnClickListener { send() }
         showItem(0)
+        showCableHint()
+    }
+
+    /** The print screen says at once when the printer is on the phone's cable. */
+    private fun showCableHint() {
+        val device = UsbPrint.attached(this) ?: return
+        val allowed = UsbPrint.hasPermission(this, device)
+        findViewById<TextView>(R.id.result).text =
+            if (allowed) "Принтер на кабеле: ${UsbPrint.describe(device)}"
+            else "Принтер на кабеле: ${UsbPrint.describe(device)} · разрешите доступ в настройках"
+    }
+
+    override fun onResume() {
+        super.onResume()
+        showCableHint()
     }
 
     /** The name the file has in its own folder, not the content:// id. */
@@ -1474,10 +1489,16 @@ class PrintActivity : Activity() {
         Thread {
             var sent = 0
             var failure: String? = null
-            val session = if (usbDevice != null) UsbPrint.open(this, usbDevice) else null
+            var opened: UsbPrint.Session? = null
+            var openError = ""
+            if (usbDevice != null) {
+                val (session, reason) = UsbPrint.open(this, usbDevice)
+                opened = session
+                openError = reason
+            }
+            val session = opened
             if (usbDevice != null && session == null) {
-                failure = "Принтер на кабеле не открылся. Проверьте, что телефон видит его " +
-                    "(и что подключён OTG-переходник)."
+                failure = "Принтер на кабеле не открылся: $openError."
             } else if (usbDevice == null && !Core.nativePresent(host, 9100)) {
                 failure = "По адресу $host:9100 не отвечает принтер. Проверьте, что он включён " +
                     "и что принт-сервер на роутере работает."

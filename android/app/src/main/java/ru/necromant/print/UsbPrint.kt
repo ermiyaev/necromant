@@ -55,6 +55,19 @@ object UsbPrint {
         return manager.deviceList.values.firstOrNull { isPrinter(it) }
     }
 
+    /** Разрешён ли уже доступ к устройству (диалог показывается один раз). */
+    fun hasPermission(context: Context, device: UsbDevice): Boolean {
+        val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
+        return manager.hasPermission(device)
+    }
+
+    /** Как назвать устройство человеку. */
+    fun describe(device: UsbDevice): String {
+        val name = device.productName?.takeIf { it.isNotBlank() } ?: "USB-принтер"
+        val vendor = device.manufacturerName?.takeIf { it.isNotBlank() }
+        return if (vendor != null) "$name · $vendor" else name
+    }
+
     private fun isPrinter(device: UsbDevice): Boolean =
         (0 until device.interfaceCount).any {
             device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_PRINTER
@@ -62,22 +75,30 @@ object UsbPrint {
 
     /**
      * Открыть устройство, при необходимости спросив разрешение. Вызывать не из
-     * главного потока: диалог разрешения ждём здесь же.
+     * главного потока: диалог разрешения ждём здесь же. Второй элемент пары —
+     * причина отказа, чтобы приложение сказало её человеку.
      */
-    fun open(context: Context, device: UsbDevice): Session? {
+    fun open(context: Context, device: UsbDevice): Pair<Session?, String> {
         val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
-        if (!manager.hasPermission(device)) {
-            val granted = askPermission(context, manager, device)
-            if (!granted) return null
+        var target = device
+        if (!manager.hasPermission(target)) {
+            if (!askPermission(context, manager, target)) {
+                return null to "доступ к устройству USB не разрешён"
+            }
+            // After the grant Android re-enumerates the device: the object we
+            // asked about is stale, so the real one is looked up by id.
+            target = manager.deviceList.values.firstOrNull { it.deviceId == device.deviceId }
+                ?: return null to "после разрешения телефон не видит принтер"
         }
-        val connection = manager.openDevice(device) ?: return null
-        val iface = (0 until device.interfaceCount)
-            .map { device.getInterface(it) }
+        val connection = manager.openDevice(target)
+            ?: return null to "система не отдала устройство (оно занято другим приложением)"
+        val iface = (0 until target.interfaceCount)
+            .map { target.getInterface(it) }
             .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_PRINTER }
-            ?: device.getInterface(0)
+            ?: target.getInterface(0)
         if (!connection.claimInterface(iface, true)) {
             connection.close()
-            return null
+            return null to "интерфейс принтера занят другим приложением"
         }
         var out: UsbEndpoint? = null
         var back: UsbEndpoint? = null
@@ -91,12 +112,13 @@ object UsbPrint {
                 back = ep
             }
         }
-        if (out == null) {
+        val write = out
+        if (write == null) {
             connection.releaseInterface(iface)
             connection.close()
-            return null
+            return null to "у устройства нет канала передачи данных"
         }
-        return Session(device, connection, iface, out, back)
+        return Session(target, connection, iface, write, back) to ""
     }
 
     private fun askPermission(context: Context, manager: UsbManager, device: UsbDevice): Boolean {
