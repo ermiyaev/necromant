@@ -34,6 +34,7 @@ class QueueViewerActivity : Activity() {
     private var page = 0
     private var count = 0
     private lateinit var gestures: GestureDetector
+    private lateinit var stage: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
@@ -59,15 +60,15 @@ class QueueViewerActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
+        this.stage = stage
         stage.addView(arrow(R.drawable.ic_chevron_left) { show(page - 1) })
         pageView = ImageView(this).apply {
+            // The white sheet is exactly the page: its own proportions, not the
+            // whole screen. Anything else looks like a stretched sheet.
             scaleType = ImageView.ScaleType.FIT_CENTER
             setBackgroundColor(Color.WHITE)
         }
-        stage.addView(
-            pageView,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f),
-        )
+        stage.addView(pageView)
         stage.addView(arrow(R.drawable.ic_chevron_right) { show(page + 1) })
         root.addView(stage, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         root.addView(bottomBar())
@@ -181,21 +182,40 @@ class QueueViewerActivity : Activity() {
         if (count == 0) return
         page = index.coerceIn(0, count - 1)
         counter.text = "стр. ${page + 1} / $count"
+        // The stage may not be measured on the first call: wait for it, then
+        // fit the page into the space that is actually there.
+        if (stage.width == 0 || stage.height == 0) {
+            stage.post { show(page) }
+            return
+        }
         val bitmap = render(page)
-        if (bitmap != null) pageView.setImageBitmap(bitmap)
+        if (bitmap != null) {
+            pageView.setImageBitmap(bitmap)
+            pageView.layoutParams = LinearLayout.LayoutParams(bitmap.width, bitmap.height)
+            pageView.invalidate()
+        }
     }
 
-    private fun render(index: Int): Bitmap? = try {
-        renderer?.openPage(index)?.use { p ->
-            val width = (resources.displayMetrics.widthPixels * 0.86f).toInt()
-            val height = (p.height * (width.toFloat() / p.width)).toInt().coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bitmap.eraseColor(Color.WHITE)
-            p.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            bitmap
+    /** Fit the page into the stage, keeping the page's own proportions. */
+    private fun render(index: Int): Bitmap? {
+        val availableWidth = (stage.width - dp(96)).coerceAtLeast(dp(120))
+        val availableHeight = (stage.height - dp(8)).coerceAtLeast(dp(120))
+        return try {
+            renderer?.openPage(index)?.use { p ->
+                val scale = minOf(
+                    availableWidth.toFloat() / p.width,
+                    availableHeight.toFloat() / p.height,
+                )
+                val width = (p.width * scale).toInt().coerceAtLeast(1)
+                val height = (p.height * scale).toInt().coerceAtLeast(1)
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap.eraseColor(Color.WHITE)
+                p.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                bitmap
+            }
+        } catch (e: Exception) {
+            null
         }
-    } catch (e: Exception) {
-        null
     }
 
     /** Только этот документ — в допечатную подготовку, с пометкой для очереди. */
