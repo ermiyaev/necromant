@@ -35,19 +35,6 @@
                 android:textStyle="bold" />
 
             <ImageView
-                android:id="@+id/queueAdd"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_marginStart="8dp"
-                android:background="@drawable/pill_outline"
-                android:clickable="true"
-                android:contentDescription="@string/queue_add_hint"
-                android:focusable="true"
-                android:padding="11dp"
-                android:src="@drawable/ic_file_clock"
-                android:tint="?attr/accent" />
-
-            <ImageView
                 android:id="@+id/lock"
                 android:layout_width="44dp"
                 android:layout_height="44dp"
@@ -630,18 +617,33 @@
                     android:textSize="9.5sp" />
             </LinearLayout>
 
-            <Button
-                android:id="@+id/printNow"
-                android:layout_width="0dp"
+            <LinearLayout
+                android:id="@+id/queueSend"
+                android:layout_width="72dp"
                 android:layout_height="60dp"
                 android:layout_marginStart="8dp"
-                android:layout_marginEnd="8dp"
-                android:layout_weight="1"
-                android:background="@drawable/pill_accent"
-                android:elevation="0dp"
-                android:stateListAnimator="@null"
-                android:text="@string/print_now"
-                android:textColor="?attr/onAccent" />
+                android:background="@drawable/pill_outline"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="vertical">
+
+                <ImageView
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_file_clock"
+                    android:tint="?attr/accent" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="3dp"
+                    android:singleLine="true"
+                    android:text="@string/queue_send_short"
+                    android:textColor="?attr/accent"
+                    android:textSize="9.5sp" />
+            </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/savePdf"
@@ -669,6 +671,20 @@
                     android:textColor="?attr/accent"
                     android:textSize="9.5sp" />
             </LinearLayout>
+
+            <Button
+                android:id="@+id/printNow"
+                android:layout_width="wrap_content"
+                android:layout_height="60dp"
+                android:layout_marginStart="10dp"
+                android:background="@drawable/pill_accent"
+                android:elevation="0dp"
+                android:minWidth="132dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:stateListAnimator="@null"
+                android:text="@string/print_now"
+                android:textColor="?attr/onAccent" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

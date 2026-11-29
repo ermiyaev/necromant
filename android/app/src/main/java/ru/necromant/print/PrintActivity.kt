@@ -259,7 +259,7 @@ class PrintActivity : Activity() {
             else -> quality.check(R.id.qualityPhoto)
         }
 
-        findViewById<ImageView>(R.id.queueAdd).setOnClickListener { queueCurrent() }
+        findViewById<android.view.View>(R.id.queueSend).setOnClickListener { queueCurrent() }
         findViewById<Button>(R.id.printNow).setOnClickListener { send() }
         showItem(0)
         showCableHint()
