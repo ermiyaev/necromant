@@ -779,6 +779,14 @@ class ScanCropView @JvmOverloads constructor(
             val c = pixels[i]
             gray[i] = (299 * Color.red(c) + 587 * Color.green(c) + 114 * Color.blue(c)) / 1000
         }
+        // A dark page is inverted up front: ink on a screen or on dark paper is
+        // lighter than its background, and both filters below assume the usual
+        // "dark ink on light paper".
+        var total = 0L
+        for (v in gray) total += v
+        if (total / (w.toLong() * h) < 100) {
+            for (i in gray.indices) gray[i] = 255 - gray[i]
+        }
         // Integral images of the value and of its square: one subtraction each
         // gives the mean and the deviation of any window.
         val stride = w + 1
@@ -798,6 +806,7 @@ class ScanCropView @JvmOverloads constructor(
         // A window of about 1/16 of the page is large enough to see the paper
         // behind the text and small enough to follow a shadow.
         val radius = (min(w, h) / 16).coerceAtLeast(12)
+        var black = 0L
         for (y in 0 until h) {
             val y0 = (y - radius).coerceAtLeast(0)
             val y1 = (y + radius).coerceAtMost(h - 1)
@@ -822,6 +831,7 @@ class ScanCropView @JvmOverloads constructor(
                     // Sauvola: threshold sinks in flat areas and rises on edges.
                     val threshold = mean * (1.0 + 0.25 * (deviation / 128.0 - 1.0))
                     out = if (v > threshold) 255 else 0
+                    if (out == 0) black++
                 } else {
                     val lifted = (v * 235 / mean).coerceIn(0, 255)
                     val stretched = when {
@@ -832,6 +842,16 @@ class ScanCropView @JvmOverloads constructor(
                     out = stretched
                 }
                 pixels[y * w + x] = Color.rgb(out, out, out)
+            }
+        }
+        // A photographed screen or a dark surface has light text on a dark
+        // background: Sauvola keeps that polarity, so the page would print as a
+        // black sheet. Text is always the minority of a page, so a result that
+        // is mostly black is inverted — the person gets black text on white.
+        if (hard && black * 100 / (w.toLong() * h) > 55) {
+            for (i in pixels.indices) {
+                val c = Color.red(pixels[i])
+                pixels[i] = Color.rgb(255 - c, 255 - c, 255 - c)
             }
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
