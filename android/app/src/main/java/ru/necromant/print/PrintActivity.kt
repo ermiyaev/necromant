@@ -82,6 +82,8 @@ class PrintActivity : Activity() {
     private var syncing = false
     /** A sheet is being laid out again; nothing may be sent meanwhile. */
     private var busy = false
+    /** When the job came from the print queue, a good print removes it there. */
+    private var queueId: String = ""
 
     /** Photos of one queue can become a single page instead of one page each. */
     private lateinit var collagePreview: CollageView
@@ -102,6 +104,7 @@ class PrintActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_print)
 
+        queueId = intent.getStringExtra("queue_id").orEmpty()
         val uris = intent.getParcelableArrayListExtra<Uri>("uris")
             ?: listOfNotNull(intent.data)
         if (uris.isEmpty()) {
@@ -1591,6 +1594,11 @@ class PrintActivity : Activity() {
             Prefs.setLastResult(this, answer)
             runOnUiThread {
                 result.text = answer
+                if (failure == null && sent > 0 && queueId.isNotEmpty()) {
+                    // A job that really printed leaves the queue.
+                    QueueStore.removeById(this, queueId)
+                    queueId = ""
+                }
                 if (failure != null && pendingPdf != null) {
                     offerQueue(pendingPdf!!, pendingName, answer)
                 } else {

@@ -101,6 +101,11 @@ object QueueStore {
         item.file.delete()
     }
 
+    /** A job that printed leaves the queue by its id. */
+    fun removeById(context: Context, id: String) {
+        items(context).firstOrNull { it.id == id }?.let { it.file.delete() }
+    }
+
     fun clear(context: Context) {
         dir(context).listFiles()?.forEach { it.delete() }
     }

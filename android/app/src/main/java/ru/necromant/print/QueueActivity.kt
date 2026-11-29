@@ -320,12 +320,22 @@ class QueueActivity : Activity() {
             LinearLayout.LayoutParams(dp(44), dp(44)),
         )
         setOnClickListener {
-            if (selecting()) toggle(item) else toast("Долгое нажатие — выбрать несколько")
+            if (selecting()) toggle(item) else open(item)
         }
         setOnLongClickListener {
             toggle(item)
             true
         }
+    }
+
+    /** Full screen: pages, swipes and «в допечатную подготовку» for this file. */
+    private fun open(item: QueueStore.Item) {
+        startActivity(
+            Intent(this, QueueViewerActivity::class.java)
+                .putExtra("file", item.file.absolutePath)
+                .putExtra("queue_id", item.id)
+                .putExtra("name", item.name),
+        )
     }
 
     private fun thumbnail(item: QueueStore.Item): Bitmap? = try {
