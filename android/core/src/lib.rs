@@ -8,7 +8,7 @@
 mod capt;
 mod detect;
 
-use jni::objects::{JByteArray, JClass, JString};
+use jni::objects::{JByteArray, JClass, JObject, JString};
 use jni::sys::{jboolean, jfloatArray, jint, jstring};
 use jni::JNIEnv;
 
@@ -144,6 +144,106 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePrint<'local>(
 /// one document at a time, so a single slot is enough.
 static SESSION: std::sync::Mutex<Option<(String, capt::Printer)>> = std::sync::Mutex::new(None);
 
+/// The phone's USB session: a Kotlin object with `write(ByteArray): Int` and
+/// `read(Int): ByteArray`. The protocol stays in Rust; only the pipe differs.
+static USB_JVM: std::sync::Mutex<Option<std::sync::Arc<jni::JavaVM>>> =
+    std::sync::Mutex::new(None);
+static USB_SESSION: std::sync::Mutex<Option<jni::objects::GlobalRef>> =
+    std::sync::Mutex::new(None);
+
+/// Send bytes out over the cable. Called from the CAPT engine.
+pub fn usb_write(data: &[u8]) -> Result<(), String> {
+    let jvm = USB_JVM
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().cloned())
+        .ok_or_else(|| "Кабель не открыт.".to_string())?;
+    let session = USB_SESSION
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().cloned())
+        .ok_or_else(|| "Кабель не открыт.".to_string())?;
+    let mut env = jvm
+        .attach_current_thread()
+        .map_err(|e| format!("Поток не подключился к Java: {e}"))?;
+    let array = env
+        .byte_array_from_slice(data)
+        .map_err(|e| format!("Пакет не передан: {e}"))?;
+    let written = env
+        .call_method(session.as_obj(), "write", "([B)I", &[(&array).into()])
+        .and_then(|value| value.i())
+        .map_err(|e| format!("Кабель не принял данные: {e}"))?;
+    if written < 0 {
+        return Err("Кабель не принял данные: принтер не отвечает.".into());
+    }
+    Ok(())
+}
+
+/// Read whatever the printer sent back, waiting up to `ms`.
+pub fn usb_read(ms: u64) -> Vec<u8> {
+    let Some(jvm) = USB_JVM.lock().ok().and_then(|slot| slot.as_ref().cloned()) else {
+        return Vec::new();
+    };
+    let Some(session) = USB_SESSION.lock().ok().and_then(|slot| slot.as_ref().cloned()) else {
+        return Vec::new();
+    };
+    let Ok(mut env) = jvm.attach_current_thread() else {
+        return Vec::new();
+    };
+    let timeout = (ms.min(u32::MAX as u64) as i32).into();
+    let Ok(answer) = env.call_method(session.as_obj(), "read", "(I)[B", &[timeout]) else {
+        return Vec::new();
+    };
+    let Ok(array) = answer.l() else {
+        return Vec::new();
+    };
+    let array = jni::objects::JByteArray::from(array);
+    env.convert_byte_array(&array).unwrap_or_default()
+}
+
+/// Open the cable for one document: the Kotlin side already has the device
+/// open, this binds the engine to it.
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativePrintStartUsb<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    session: JObject<'local>,
+) -> jstring {
+    let vm = match env.get_java_vm() {
+        Ok(vm) => vm,
+        Err(e) => return answer(&mut env, &format!("Кабель не открыт: {e}")),
+    };
+    let global = match env.new_global_ref(&session) {
+        Ok(value) => value,
+        Err(e) => return answer(&mut env, &format!("Кабель не открыт: {e}")),
+    };
+    if let Ok(mut slot) = USB_JVM.lock() {
+        *slot = Some(std::sync::Arc::new(vm));
+    }
+    if let Ok(mut slot) = USB_SESSION.lock() {
+        *slot = Some(global);
+    }
+    if let Ok(mut slot) = SESSION.lock() {
+        *slot = Some(("usb:0".to_string(), capt::Printer::open_usb()));
+    }
+    answer(&mut env, "")
+}
+
+/// Release the cable after the document (or a failure).
+#[no_mangle]
+pub extern "system" fn Java_ru_necromant_print_Core_nativePrintEndUsb<'local>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) -> jstring {
+    if let Ok(mut slot) = SESSION.lock() {
+        *slot = None;
+    }
+    if let Ok(mut slot) = USB_SESSION.lock() {
+        *slot = None;
+    }
+    answer(&mut env, "")
+}
+
 /// Where the engine writes its exchange journal, set once from Kotlin. Without
 /// it the phone fails silently, which is how three builds were tested blind.
 static LOG: std::sync::Mutex<Option<std::path::PathBuf>> = std::sync::Mutex::new(None);
@@ -250,10 +350,16 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePrintPage<'local>(
     // connection; the shared session is only needed for one job per document.
     let mut printer = match slot.take() {
         Some((stored, printer)) if stored == key => printer,
-        _ => match capt::Printer::open_net(&host, port) {
-            Ok(printer) => printer,
-            Err(e) => return answer(&mut env, &e),
-        },
+        _ => {
+            if host.trim() == "usb" {
+                capt::Printer::open_usb()
+            } else {
+                match capt::Printer::open_net(&host, port) {
+                    Ok(printer) => printer,
+                    Err(e) => return answer(&mut env, &e),
+                }
+            }
+        }
     };
     let result = capt::print_page_with(
         &mut printer,

@@ -58,6 +58,12 @@ object Core {
     /** Close the session after a cancel or a failure. */
     external fun nativePrintEnd(host: String, port: Int): String
 
+    /** Open the cable for one document (the Kotlin side already has the device). */
+    external fun nativePrintStartUsb(session: Any): String
+
+    /** Release the cable after the document. */
+    external fun nativePrintEndUsb(): String
+
     /** Where the engine writes its exchange journal; called once at start. */
     external fun nativeSetLog(path: String): String
 }

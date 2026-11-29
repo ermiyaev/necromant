@@ -338,8 +338,15 @@ fn rows_from_gray(w: u32, h: u32, src: &[u8], quality: Quality) -> Vec<Vec<u8>> 
     rows
 }
 
+/// How the bytes reach the printer: over the router's print server, or over
+/// the cable through the USB bridge in the app.
+enum Wire {
+    Net(TcpStream),
+    Usb,
+}
+
 pub struct Printer {
-    stream: TcpStream,
+    wire: Wire,
     pending: Vec<u8>,
     /// Asked once per document: any command while the page streams makes the
     /// print server reset the connection, and 0xA1A1 per page did exactly that.
@@ -354,6 +361,19 @@ pub struct Printer {
 }
 
 impl Printer {
+    /// A printer on the phone's OTG cable: the protocol is the same, only the
+    /// transport differs (two bulk pipes instead of a socket).
+    pub fn open_usb() -> Printer {
+        Printer {
+            wire: Wire::Usb,
+            pending: Vec::new(),
+            info: None,
+            sent: 0,
+            job_open: false,
+            page_no: 1,
+        }
+    }
+
     pub fn open_net(host: &str, port: u16) -> Result<Printer, String> {
         if host.trim().is_empty() {
             return Err("Не указан адрес роутера с принтером.".into());
@@ -367,7 +387,7 @@ impl Printer {
         stream.set_write_timeout(Some(Duration::from_secs(20))).ok();
         stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
         let mut printer = Printer {
-            stream,
+            wire: Wire::Net(stream),
             pending: Vec::new(),
             info: None,
             sent: 0,
@@ -390,15 +410,21 @@ impl Printer {
     }
 
     fn write(&mut self, data: &[u8]) -> Result<(), String> {
-        self.stream
-            .write_all(data)
-            .map_err(|e| format!("Принт-сервер не принял данные: {e}"))
+        match &mut self.wire {
+            Wire::Net(stream) => stream
+                .write_all(data)
+                .map_err(|e| format!("Принт-сервер не принял данные: {e}")),
+            Wire::Usb => crate::usb_write(data),
+        }
     }
 
     fn read_some(&mut self, ms: u64) -> Option<Vec<u8>> {
-        self.stream.set_read_timeout(Some(Duration::from_millis(ms))).ok();
+        let Wire::Net(stream) = &mut self.wire else {
+            return Some(crate::usb_read(ms));
+        };
+        stream.set_read_timeout(Some(Duration::from_millis(ms))).ok();
         let mut buf = vec![0u8; 1024];
-        match self.stream.read(&mut buf) {
+        match stream.read(&mut buf) {
             Ok(0) => Some(Vec::new()),
             Ok(n) => {
                 buf.truncate(n);

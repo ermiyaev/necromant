@@ -50,6 +50,7 @@ object CaptPrint {
         pages: List<IntRange>?,
         quality: String,
         contrast: Int = 100,
+        usb: UsbPrint.Session? = null,
         onPage: (Int, Int) -> Unit,
     ): String {
         if (pdf.isEmpty()) return "документ пуст"
@@ -84,11 +85,13 @@ object CaptPrint {
                     val pw = W / 2
                     val ph = H / 2
                     val gray = ByteArray(pw * ph)
-                    // The whole document is one job for the printer: the
-                    // session keeps the connection and the claimed unit across
-                    // pages, which is what lets the engine run without stopping
-                    // between sheets.
-                    val started = Core.nativePrintStart(host, 9100)
+                    // Over the cable the document is one job, as the official
+                    // driver does it, so the engine keeps running between
+                    // sheets. Through the router every sheet is its own job:
+                    // the print server drops the link otherwise.
+                    val started =
+                        if (usb != null) Core.nativePrintStartUsb(usb)
+                        else Core.nativePrintStart(host, 9100)
                     if (started.isNotEmpty()) return started
                     try {
                         for ((step, index) in chosen.withIndex()) {
@@ -99,17 +102,18 @@ object CaptPrint {
                             } finally {
                                 page.close()
                             }
-                    // One job per document is not reliable through the print
-                    // server (10054 on the second page). The session API stays
-                    // for the experiment, but every page closes its job by
-                    // default: CAPT_CONTINUOUS=1 on the capsule re-enables it.
-                    val last = true
+                            val last = (usb != null && step == chosen.size - 1) || usb == null
                             val answer =
-                                Core.nativePrintPage(host, 9100, gray, pw, ph, quality, last)
+                                if (usb != null) {
+                                    Core.nativePrintPage("usb", 0, gray, pw, ph, quality, last)
+                                } else {
+                                    Core.nativePrintPage(host, 9100, gray, pw, ph, quality, last)
+                                }
                             if (answer.isNotEmpty()) return answer
                         }
                     } finally {
-                        Core.nativePrintEnd(host, 9100)
+                        if (usb != null) Core.nativePrintEndUsb()
+                        else Core.nativePrintEnd(host, 9100)
                     }
                 }
             }

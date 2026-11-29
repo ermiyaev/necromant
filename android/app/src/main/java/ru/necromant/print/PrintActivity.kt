@@ -1430,11 +1430,14 @@ class PrintActivity : Activity() {
             .show()
     }
 
-    /** A page straight to the printer in the router's USB port, no computer. */
+    /** A page straight to the printer: by cable (OTG) if it is plugged into the phone, else through the router. */
     private fun sendDirect() {
         val cv = Prefs.contrast(this)
         val host = Prefs.routerHost(this)
-        if (host.isBlank()) {
+        // A printer on the phone's own cable wins: it answers, so the engine can
+        // print without stopping between sheets, and no network is involved.
+        val usbDevice = UsbPrint.attached(this)
+        if (usbDevice == null && host.isBlank()) {
             val text = "Сначала укажите адрес роутера с принтером в настройках."
             findViewById<TextView>(R.id.result).text = text
             toast(text)
@@ -1456,7 +1459,9 @@ class PrintActivity : Activity() {
         }
         Prefs.setQuality(this, quality)
         val result = findViewById<TextView>(R.id.result)
-        result.text = "Проверяю принтер $host:9100…"
+        result.text =
+            if (usbDevice != null) "Открываю принтер на кабеле…"
+            else "Проверяю принтер $host:9100…"
         setPrinting(true)
 
         val perItemPages = if (items.size == 1 && (items[0].isPdf || items[0].isOffice)) {
@@ -1469,7 +1474,11 @@ class PrintActivity : Activity() {
         Thread {
             var sent = 0
             var failure: String? = null
-            if (!Core.nativePresent(host, 9100)) {
+            val session = if (usbDevice != null) UsbPrint.open(this, usbDevice) else null
+            if (usbDevice != null && session == null) {
+                failure = "Принтер на кабеле не открылся. Проверьте, что телефон видит его " +
+                    "(и что подключён OTG-переходник)."
+            } else if (usbDevice == null && !Core.nativePresent(host, 9100)) {
                 failure = "По адресу $host:9100 не отвечает принтер. Проверьте, что он включён " +
                     "и что принт-сервер на роутере работает."
             } else {
@@ -1479,9 +1488,10 @@ class PrintActivity : Activity() {
                             failure = "Ничего не отправлено"
                         } else {
                             val pdf = composeCollage(collage)
-                            val answer = CaptPrint.printPdf(this, pdf, host, emptyList(), quality, cv) { n, total ->
-                                runOnUiThread { result.text = "Печатаю коллаж: страница $n из $total…" }
-                            }
+                            val answer =
+                                CaptPrint.printPdf(this, pdf, host, emptyList(), quality, cv, session) { n, total ->
+                                    runOnUiThread { result.text = "Печатаю коллаж: страница $n из $total…" }
+                                }
                             if (answer.isNotEmpty()) failure = answer else sent = 1
                         }
                     } else for ((index, item) in items.withIndex()) {
@@ -1493,11 +1503,12 @@ class PrintActivity : Activity() {
                             item.isImage -> composeSheet(index)
                             else -> throw IllegalStateException("этот формат пока не печатается")
                         }
-                        val answer = CaptPrint.printPdf(this, pdf, host, perItemPages, quality, cv) { n, total ->
-                            runOnUiThread {
-                                result.text = "Печатаю «${item.name}»: страница $n из $total…"
+                        val answer =
+                            CaptPrint.printPdf(this, pdf, host, perItemPages, quality, cv, session) { n, total ->
+                                runOnUiThread {
+                                    result.text = "Печатаю «${item.name}»: страница $n из $total…"
+                                }
                             }
-                        }
                         if (answer.isNotEmpty()) {
                             failure = "${item.name}: $answer"
                             break
@@ -1508,6 +1519,7 @@ class PrintActivity : Activity() {
                     failure = e.message ?: "ошибка"
                 }
             }
+            session?.close()
             val answer = failure ?: when {
                 sent > 1 -> "Отправлено файлов: $sent"
                 sent == 1 -> "Отправлено"
