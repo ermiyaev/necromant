@@ -44,7 +44,7 @@
                 android:contentDescription="@string/queue_add_hint"
                 android:focusable="true"
                 android:padding="11dp"
-                android:src="@drawable/ic_file_plus"
+                android:src="@drawable/ic_file_clock"
                 android:tint="?attr/accent" />
 
             <ImageView

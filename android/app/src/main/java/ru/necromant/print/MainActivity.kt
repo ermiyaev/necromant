@@ -61,6 +61,19 @@ class MainActivity : Activity() {
         findViewById<android.view.View>(R.id.queueCard).setOnClickListener {
             startActivity(Intent(this, QueueActivity::class.java))
         }
+        // The home page has to fit without scrolling on any phone: the hero and
+        // the three tiles take a share of the screen instead of fixed dp.
+        val screenHeight = resources.displayMetrics.heightPixels
+        val density = resources.displayMetrics.density
+        fun share(fraction: Float, min: Int, max: Int): Int =
+            (screenHeight * fraction).toInt().coerceIn((min * density).toInt(), (max * density).toInt())
+        findViewById<ImageView>(R.id.hero).let {
+            it.layoutParams = it.layoutParams.apply { height = share(0.19f, 96, 168) }
+        }
+        listOf(R.id.pickFile, R.id.pickPhoto, R.id.pickScan).forEach { id ->
+            val tile = findViewById<android.view.View>(id)
+            tile.layoutParams = tile.layoutParams.apply { height = share(0.155f, 96, 140) }
+        }
         applyStatus(4)
 
         findViewById<Button>(R.id.enableService).setOnClickListener {
