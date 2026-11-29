@@ -204,11 +204,13 @@
 
     <string name="mode">Режим</string>
     <string name="mode_host">Через компьютер</string>
-    <string name="mode_host_hint">Телефон → роутер → компьютер с «Некромантом» → принтер</string>
+    <string name="mode_host_hint">Телефон → роутер → компьютер с «Некромантом» → принтер. Принтер на USB у компьютера печатает около 11 секунд на лист</string>
     <string name="mode_direct">Прямая печать</string>
-    <string name="mode_direct_hint">Принтер в USB-порту роутера; печать прямо с телефона</string>
+    <string name="mode_direct_hint">Принтер в USB-порту роутера. Роутер задаёт темп: 20–25 секунд на лист, постранично, непрерывной печати нет</string>
     <string name="mode_usb">Кабель USB (OTG)</string>
     <string name="mode_usb_hint">Телефон → OTG-переходник → кабель → принтер. Быстрее всего: около 11 секунд на лист</string>
+    <string name="queue_title">Очередь печати</string>
+    <string name="queue_empty">пусто — добавьте файлы заранее</string>
 
     <string name="computer">Компьютер</string>
     <string name="host_hint">192.168.1.39</string>

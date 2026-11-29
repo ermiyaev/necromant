@@ -56,6 +56,11 @@ class MainActivity : Activity() {
         findViewById<android.view.View>(R.id.statusCard).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
+        findViewById<TextView>(R.id.appVersion).text =
+            "версия ${packageManager.getPackageInfo(packageName, 0).versionName}"
+        findViewById<android.view.View>(R.id.queueCard).setOnClickListener {
+            startActivity(Intent(this, QueueActivity::class.java))
+        }
         applyStatus(4)
 
         findViewById<Button>(R.id.enableService).setOnClickListener {
@@ -232,6 +237,10 @@ class MainActivity : Activity() {
         readyHandler.removeCallbacks(readyPoll)
         readyPoll.run()
         showLast()
+        val count = QueueStore.items(this).size
+        findViewById<TextView>(R.id.queueHint).text =
+            if (count == 0) getString(R.string.queue_empty)
+            else "$count · ${QueuePrinter.source(this)}"
     }
 
     override fun onPause() {

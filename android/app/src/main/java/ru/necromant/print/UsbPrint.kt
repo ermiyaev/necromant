@@ -81,14 +81,27 @@ object UsbPrint {
     fun open(context: Context, device: UsbDevice): Pair<Session?, String> {
         val manager = context.getSystemService(Context.USB_SERVICE) as UsbManager
         var target = device
-        if (!manager.hasPermission(target)) {
+        // Android occasionally reports the grant only after a second ask (the
+        // dialog is shown, the answer is dropped). Asking again is harmless and
+        // saves the person a second press of the same button.
+        var granted = manager.hasPermission(target)
+        var round = 0
+        while (!granted && round < 2) {
+            round++
             if (!askPermission(context, manager, target)) {
-                return null to "доступ к устройству USB не разрешён"
+                // Re-resolve and try once more: the answer may have come for a
+                // stale device object.
+                target = manager.deviceList.values
+                    .firstOrNull { it.deviceId == device.deviceId } ?: target
+                granted = manager.hasPermission(target)
+                continue
             }
-            // After the grant Android re-enumerates the device: the object we
-            // asked about is stale, so the real one is looked up by id.
-            target = manager.deviceList.values.firstOrNull { it.deviceId == device.deviceId }
-                ?: return null to "после разрешения телефон не видит принтер"
+            target = manager.deviceList.values
+                .firstOrNull { it.deviceId == device.deviceId } ?: target
+            granted = manager.hasPermission(target)
+        }
+        if (!granted) {
+            return null to "доступ к устройству USB не разрешён"
         }
         val connection = manager.openDevice(target)
             ?: return null to "система не отдала устройство (оно занято другим приложением)"

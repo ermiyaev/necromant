@@ -102,6 +102,11 @@
             android:theme="@style/AppTheme" />
 
         <activity
+            android:name=".QueueActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme" />
+
+        <activity
             android:name=".HelpActivity"
             android:exported="false"
             android:theme="@style/AppTheme" />
