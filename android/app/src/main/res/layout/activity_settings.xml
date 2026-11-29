@@ -99,6 +99,28 @@
                     android:text="@string/mode_direct_hint"
                     android:textSize="12sp"
                     android:textColor="?attr/muted"
+                    android:paddingStart="36dp"
+                    android:paddingBottom="6dp" />
+
+                <RadioButton
+                    android:id="@+id/modeUsb"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/mode_usb" />
+
+                <ru.necromant.print.ModeSchemeView
+                    android:id="@+id/schemeUsb"
+                    android:layout_width="match_parent"
+                    android:layout_height="92dp"
+                    android:layout_marginBottom="10dp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/mode_usb_hint"
+                    android:textSize="12sp"
+                    android:textColor="?attr/muted"
                     android:paddingStart="36dp" />
             </RadioGroup>
         </LinearLayout>
@@ -338,6 +360,7 @@
         </LinearLayout>
 
         <LinearLayout style="@style/Card"
+            android:id="@+id/usbCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">

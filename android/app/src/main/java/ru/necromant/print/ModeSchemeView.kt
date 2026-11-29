@@ -25,6 +25,13 @@ class ModeSchemeView @JvmOverloads constructor(
             invalidate()
         }
 
+    /** The cable route: phone, OTG adapter, printer. */
+    var usb: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     /** The chosen route is drawn bright, the other one faded. */
     var active: Boolean = true
         set(value) {
@@ -47,7 +54,7 @@ class ModeSchemeView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
     }
 
-    private enum class Kind { PHONE, ROUTER, COMPUTER, PRINTER }
+    private enum class Kind { PHONE, OTG, ROUTER, COMPUTER, PRINTER }
 
     private fun dp(value: Float): Float = value * resources.displayMetrics.density
 
@@ -73,7 +80,9 @@ class ModeSchemeView @JvmOverloads constructor(
         link.color = muted
         link.alpha = alpha
 
-        val nodes = if (direct) {
+        val nodes = if (usb) {
+            listOf(Kind.PHONE to "Телефон", Kind.OTG to "OTG", Kind.PRINTER to "Принтер")
+        } else if (direct) {
             listOf(Kind.PHONE to "Телефон", Kind.ROUTER to "Роутер", Kind.PRINTER to "Принтер")
         } else {
             listOf(
@@ -103,7 +112,7 @@ class ModeSchemeView @JvmOverloads constructor(
             if (index < nodes.size - 1) {
                 val fromX = box.right + dp(2f)
                 val toX = fromX + gap - dp(4f)
-                val wireless = kind == Kind.PHONE
+                val wireless = kind == Kind.PHONE && !usb
                 if (wireless) {
                     val dash = dp(2.5f)
                     var xx = fromX
@@ -158,6 +167,18 @@ class ModeSchemeView @JvmOverloads constructor(
                 )
                 canvas.drawLine(cx, cy + h / 2 - dp(2f), cx, cy + h / 2 + dp(1f), stroke)
                 canvas.drawLine(cx - dp(4f), cy + h / 2 + dp(1f), cx + dp(4f), cy + h / 2 + dp(1f), stroke)
+            }
+            Kind.OTG -> {
+                // A short adapter: a body with a plug on one side and a socket
+                // on the other.
+                val w = dp(16f)
+                val h = dp(9f)
+                canvas.drawRoundRect(
+                    RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2),
+                    dp(2f), dp(2f), stroke,
+                )
+                canvas.drawLine(cx - w / 2, cy, cx - w / 2 - dp(4f), cy, stroke)
+                canvas.drawRect(cx + w / 2, cy - h / 4, cx + w / 2 + dp(4f), cy + h / 4, stroke)
             }
             Kind.PRINTER -> {
                 val w = dp(20f)

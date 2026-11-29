@@ -117,21 +117,43 @@ class SettingsActivity : Activity() {
         val routerResult = findViewById<TextView>(R.id.routerResult)
         routerEdit.setText(Prefs.routerHost(this))
 
-        fun showMode(isDirect: Boolean) {
-            schemeHost.active = !isDirect
-            schemeDirect.active = isDirect
-            computerCard.visibility = if (isDirect) View.GONE else View.VISIBLE
-            routerCard.visibility = if (isDirect) View.VISIBLE else View.GONE
+        val schemeUsb = findViewById<ModeSchemeView>(R.id.schemeUsb)
+        schemeUsb.direct = false
+        schemeUsb.usb = true
+        val usbCard = findViewById<View>(R.id.usbCard)
+
+        fun showMode(mode: String) {
+            schemeHost.active = mode == "host"
+            schemeDirect.active = mode == "direct"
+            schemeUsb.active = mode == "usb"
+            computerCard.visibility = if (mode == "host") View.VISIBLE else View.GONE
+            routerCard.visibility = if (mode == "direct") View.VISIBLE else View.GONE
+            usbCard.visibility = if (mode == "usb") View.VISIBLE else View.GONE
         }
 
         val modeGroup = findViewById<RadioGroup>(R.id.modeGroup)
-        val direct = Prefs.mode(this) == "direct"
-        modeGroup.check(if (direct) R.id.modeDirect else R.id.modeHost)
-        showMode(direct)
+        val mode = Prefs.mode(this)
+        modeGroup.check(
+            when (mode) {
+                "direct" -> R.id.modeDirect
+                "usb" -> R.id.modeUsb
+                else -> R.id.modeHost
+            },
+        )
+        showMode(mode)
         modeGroup.setOnCheckedChangeListener { _, id ->
-            val isDirect = id == R.id.modeDirect
-            Prefs.setMode(this, if (isDirect) "direct" else "host")
-            showMode(isDirect)
+            val chosen = when (id) {
+                R.id.modeDirect -> "direct"
+                R.id.modeUsb -> "usb"
+                else -> "host"
+            }
+            val isDirect = chosen == "direct"
+            val isUsb = chosen == "usb"
+            Prefs.setMode(this, chosen)
+            showMode(chosen)
+            if (isUsb) {
+                showUsb()
+            }
             if (isDirect) {
                 AlertDialog.Builder(this)
                     .setTitle(R.string.router_limits_title)

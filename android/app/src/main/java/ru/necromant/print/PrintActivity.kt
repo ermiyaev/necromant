@@ -797,7 +797,7 @@ class PrintActivity : Activity() {
     }
 
     private fun printContrastTest() {
-        if (Prefs.mode(this) != "direct") {
+        if (Prefs.mode(this) !in listOf("direct", "usb")) {
             toast(getString(R.string.print_test_direct))
             return
         }
@@ -1336,7 +1336,15 @@ class PrintActivity : Activity() {
             toast(getString(R.string.print_preparing))
             return
         }
-        if (Prefs.mode(this) == "direct") {
+        val mode = Prefs.mode(this)
+        if (mode == "direct" || mode == "usb") {
+            if (mode == "usb" && UsbPrint.attached(this) == null) {
+                val text = "Кабель не подключён. Вставьте принтер в телефон через OTG-переходник " +
+                    "или выберите «Прямая печать»."
+                findViewById<TextView>(R.id.result).text = text
+                toast(text)
+                return
+            }
             sendDirect()
             return
         }
