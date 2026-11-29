@@ -253,6 +253,26 @@ class MainActivity : Activity() {
      * Ask the configured computer or router, and only then call it ready.
      */
     private fun checkReadiness() {
+        // The cable is the fastest route and needs no network at all: if a
+        // printer is plugged into the phone, that is the truth to show, not
+        // "принтер не отвечает" about a router it never asked.
+        val cable = UsbPrint.attached(this)
+        if (cable != null && UsbPrint.hasPermission(this, cable)) {
+            lastStatus = 0
+            applyStatus(0)
+            findViewById<TextView>(R.id.statusText).setText(R.string.status_cable)
+            findViewById<TextView>(R.id.statusHint).text =
+                "${UsbPrint.describe(cable)} · 5–6 страниц в минуту"
+            return
+        }
+        if (Prefs.mode(this) == "usb") {
+            lastStatus = 1
+            applyStatus(1)
+            findViewById<TextView>(R.id.statusText).setText(R.string.status_cable_none)
+            findViewById<TextView>(R.id.statusHint).text =
+                "Вставьте принтер в телефон через OTG-переходник"
+            return
+        }
         if (!printServiceEnabled()) {
             lastStatus = 3
             applyStatus(3)

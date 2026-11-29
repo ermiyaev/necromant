@@ -211,6 +211,8 @@
     <string name="mode_usb_hint">Телефон → OTG-переходник → кабель → принтер. Самая высокая скорость: 5–6 страниц в минуту</string>
     <string name="queue_title">Очередь печати</string>
     <string name="queue_empty">пусто — добавьте файлы заранее</string>
+    <string name="status_cable">Принтер на кабеле</string>
+    <string name="status_cable_none">Кабель не подключён</string>
 
     <string name="computer">Компьютер</string>
     <string name="host_hint">192.168.1.39</string>
