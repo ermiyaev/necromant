@@ -256,6 +256,7 @@ class PrintActivity : Activity() {
             else -> quality.check(R.id.qualityPhoto)
         }
 
+        findViewById<ImageView>(R.id.queueAdd).setOnClickListener { queueCurrent() }
         findViewById<Button>(R.id.printNow).setOnClickListener { send() }
         showItem(0)
         showCableHint()
@@ -1309,6 +1310,35 @@ class PrintActivity : Activity() {
         return out.toByteArray()
     }
 
+    /** The page(s) of the current item, ready to print or to keep. */
+    private fun currentPdf(index: Int = current): ByteArray? {
+        val item = items.getOrNull(index) ?: return null
+        return try {
+            when {
+                item.isOffice -> item.converted?.readBytes()
+                item.isPdf -> raw(item.uri)
+                item.isImage -> composeSheet(index)
+                else -> null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** Put the current job into the print queue: no printer needed right now. */
+    private fun queueCurrent() {
+        val pdf = currentPdf() ?: run {
+            toast("Этот файл не подготовлен к печати")
+            return
+        }
+        val name = items.getOrNull(current)?.name ?: "документ"
+        val added = QueueStore.addBytes(this, pdf, name)
+        toast(
+            if (added != null) "В очереди: ${added.name}, ${added.pages} стр."
+            else "Не удалось поставить в очередь",
+        )
+    }
+
     /** The button itself says the job is running, so nobody presses it twice. */
     private var printPulse: Animator? = null
 
@@ -1497,6 +1527,8 @@ class PrintActivity : Activity() {
         Thread {
             var sent = 0
             var failure: String? = null
+            var pendingPdf: ByteArray? = null
+            var pendingName = ""
             var opened: UsbPrint.Session? = null
             var openError = ""
             if (usbDevice != null) {
@@ -1532,6 +1564,8 @@ class PrintActivity : Activity() {
                             item.isImage -> composeSheet(index)
                             else -> throw IllegalStateException("этот формат пока не печатается")
                         }
+                        pendingPdf = pdf
+                        pendingName = item.name
                         val answer =
                             CaptPrint.printPdf(this, pdf, host, perItemPages, quality, cv, session) { n, total ->
                                 runOnUiThread {
@@ -1557,10 +1591,31 @@ class PrintActivity : Activity() {
             Prefs.setLastResult(this, answer)
             runOnUiThread {
                 result.text = answer
-                toast(answer)
+                if (failure != null && pendingPdf != null) {
+                    offerQueue(pendingPdf!!, pendingName, answer)
+                } else {
+                    toast(answer)
+                }
                 setPrinting(false)
             }
         }.start()
+    }
+
+    /** The printer is not there: offer to keep the job until it is. */
+    private fun offerQueue(pdf: ByteArray, name: String, reason: String) {
+        if (isFinishing || isDestroyed) return
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.queue_offer_title)
+            .setMessage("$reason\n\nПоставить «$name» в очередь печати?")
+            .setPositiveButton(R.string.queue_offer_add) { _, _ ->
+                val added = QueueStore.addBytes(this, pdf, name)
+                toast(
+                    if (added != null) "В очереди: ${added.name}, ${added.pages} стр."
+                    else "Не удалось поставить в очередь",
+                )
+            }
+            .setNegativeButton(R.string.queue_offer_skip, null)
+            .show()
     }
 
     /** One job with one page: every photo of the queue on it. */

@@ -2,28 +2,32 @@ package ru.necromant.print
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Typeface
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Очередь печати: подготовить задания заранее, напечатать всё, когда принтер
- * рядом, и сложить в один PDF.
+ * Очередь печати в том же оформлении, что и допечатный просмотр: карточки с
+ * предпросмотром, внизу маленькие кнопки-иконки и большая «НАПЕЧАТАТЬ».
  */
 class QueueActivity : Activity() {
 
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
     private lateinit var progress: TextView
+    private lateinit var printButton: TextView
     private var busy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -31,44 +35,11 @@ class QueueActivity : Activity() {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(14))
-            setBackgroundColor(if (dark()) Color.BLACK else Color.WHITE)
+            setBackgroundColor(surface())
         }
-        root.addView(
-            TextView(this).apply {
-                text = "Очередь печати"
-                textSize = 24f
-                setTextColor(if (dark()) Color.WHITE else Color.BLACK)
-            },
-        )
-        status = TextView(this).apply {
-            textSize = 12.5f
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        root.addView(status)
-        progress = TextView(this).apply {
-            textSize = 12f
-            setPadding(0, 0, 0, dp(6))
-        }
-        root.addView(progress)
-
-        val scroll = ScrollView(this)
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(list)
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        root.addView(
-            row(
-                button("Добавить файл") { pick() },
-                button("В один PDF") { merge() },
-            ),
-        )
-        root.addView(
-            button("НАПЕЧАТАТЬ ОЧЕРЕДЬ") { printQueue() }.apply {
-                setPadding(0, dp(14), 0, dp(4))
-            },
-        )
-        root.addView(button("Назад") { finish() })
+        root.addView(header())
+        root.addView(body(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(bottomBar())
         setContentView(root)
         refresh()
     }
@@ -78,32 +49,148 @@ class QueueActivity : Activity() {
         refresh()
     }
 
-    private fun dark(): Boolean =
-        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    // ---- look and feel -----------------------------------------------------
 
     private fun applyTheme() {
         val dark = when (Prefs.theme(this)) {
             1 -> true
             2 -> false
-            else -> dark()
+            else -> night()
         }
         setTheme(if (dark) R.style.AppTheme_Dark else R.style.AppTheme)
     }
 
+    private fun night(): Boolean =
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    private fun surface(): Int = if (night()) Color.BLACK else Color.WHITE
+
+    private fun accent(): Int = attr(R.attr.accent, Color.GRAY)
+
+    private fun muted(): Int = attr(R.attr.muted, Color.GRAY)
+
+    private fun attr(id: Int, fallback: Int): Int {
+        val value = TypedValue()
+        return if (theme.resolveAttribute(id, value, true)) {
+            if (value.type == TypedValue.TYPE_REFERENCE) {
+                resources.getColor(value.resourceId, theme)
+            } else {
+                value.data
+            }
+        } else {
+            fallback
+        }
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    private fun row(vararg views: View): LinearLayout =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            views.forEach { addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)) }
-        }
+    // ---- pieces ------------------------------------------------------------
 
-    private fun button(text: String, action: () -> Unit): Button =
-        Button(this).apply {
-            this.text = text
+    private fun header(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(14), dp(12), dp(16), dp(6))
+        addView(
+            ImageView(this@QueueActivity).apply {
+                setImageResource(R.drawable.ic_chevron_left)
+                setColorFilter(accent())
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener { finish() }
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44)),
+        )
+        addView(
+            TextView(this@QueueActivity).apply {
+                text = getString(R.string.queue_title)
+                textSize = 22f
+                setTextColor(attr(android.R.attr.textColorPrimary, Color.BLACK))
+                setPadding(dp(6), 0, 0, 0)
+            },
+        )
+    }
+
+    private fun body(): View {
+        val scroll = ScrollView(this)
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(8))
+        }
+        status = TextView(this).apply {
+            textSize = 12.5f
+            setTextColor(muted())
+            setPadding(0, 0, 0, dp(8))
+        }
+        column.addView(status)
+        progress = TextView(this).apply {
+            textSize = 12f
+            setTextColor(muted())
+            setPadding(0, 0, 0, dp(8))
+        }
+        column.addView(progress)
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(list)
+        scroll.addView(column)
+        return scroll
+    }
+
+    private fun bottomBar(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(16), dp(6), dp(16), dp(12))
+        addView(iconPill(R.drawable.ic_file_plus, getString(R.string.queue_add)) { pick() })
+        printButton = accentPill(getString(R.string.print_now)) { printQueue() }
+        addView(
+            printButton,
+            LinearLayout.LayoutParams(0, dp(60), 1f).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            },
+        )
+        addView(iconPill(R.drawable.ic_save_pdf, getString(R.string.queue_pdf)) { merge() })
+    }
+
+    private fun iconPill(icon: Int, label: String, action: () -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundResource(R.drawable.pill_outline)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { if (!busy) action() }
+            addView(
+                ImageView(this@QueueActivity).apply {
+                    setImageResource(icon)
+                    setColorFilter(accent())
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(dp(22), dp(22)),
+            )
+            addView(
+                TextView(this@QueueActivity).apply {
+                    text = label
+                    textSize = 9.5f
+                    setTextColor(accent())
+                    gravity = Gravity.CENTER
+                    isSingleLine = true
+                    setPadding(0, dp(3), 0, 0)
+                },
+            )
+        }.also { it.layoutParams = LinearLayout.LayoutParams(dp(72), dp(60)) }
+
+    private fun accentPill(label: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            textSize = 15f
+            setTextColor(attr(R.attr.onAccent, Color.WHITE))
+            setBackgroundResource(R.drawable.pill_accent)
+            isClickable = true
+            isFocusable = true
             setOnClickListener { if (!busy) action() }
         }
+
+    // ---- data --------------------------------------------------------------
 
     private fun refresh() {
         status.text = "Источник: ${QueuePrinter.source(this)}"
@@ -112,46 +199,97 @@ class QueueActivity : Activity() {
         if (items.isEmpty()) {
             list.addView(
                 TextView(this).apply {
-                    text = "Пусто. Добавьте PDF или фотографии — они будут ждать принтера."
+                    text = getString(R.string.queue_empty)
                     textSize = 13f
-                    setPadding(0, dp(10), 0, 0)
+                    setTextColor(muted())
+                    setPadding(0, dp(12), 0, 0)
                 },
             )
             return
         }
         items.forEach { item ->
-            val line = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(8), 0, dp(8))
-            }
-            line.addView(
-                TextView(this).apply {
-                    text = "${item.name}\nстр. ${item.pages}"
-                    textSize = 14f
-                    setTypeface(typeface, Typeface.NORMAL)
-                },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            list.addView(
+                row(item),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { bottomMargin = dp(8) },
             )
-            line.addView(
-                button("Убрать") {
-                    QueueStore.remove(item)
-                    refresh()
-                }.apply {
-                    textSize = 12f
-                },
-            )
-            list.addView(line)
         }
     }
+
+    private fun row(item: QueueStore.Item): View = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundResource(R.drawable.card)
+        setPadding(dp(12), dp(10), dp(10), dp(10))
+        addView(
+            ImageView(this@QueueActivity).apply {
+                val preview = thumbnail(item)
+                if (preview != null) {
+                    setImageBitmap(preview)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                } else {
+                    setImageResource(R.drawable.ic_file)
+                    setColorFilter(muted())
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                }
+            },
+            LinearLayout.LayoutParams(dp(46), dp(64)),
+        )
+        addView(
+            TextView(this@QueueActivity).apply {
+                text = "${item.name}\nстр. ${item.pages}"
+                textSize = 14f
+                setTextColor(attr(android.R.attr.textColorPrimary, Color.BLACK))
+                setPadding(dp(12), 0, dp(8), 0)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        addView(
+            ImageView(this@QueueActivity).apply {
+                setImageResource(R.drawable.ic_minus)
+                setColorFilter(muted())
+                setPadding(dp(10), dp(10), dp(10), dp(10))
+                setOnClickListener {
+                    QueueStore.remove(item)
+                    refresh()
+                }
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44)),
+        )
+    }
+
+    /** The first page of the file, so the queue reads like a stack of paper. */
+    private fun thumbnail(item: QueueStore.Item): Bitmap? = try {
+        ParcelFileDescriptor.open(item.file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                if (renderer.pageCount == 0) {
+                    null
+                } else {
+                    renderer.openPage(0).use { page ->
+                        val scale = 46f / page.width
+                        val bitmap = Bitmap.createBitmap(
+                            46,
+                            (page.height * scale).toInt().coerceAtLeast(1),
+                            Bitmap.Config.ARGB_8888,
+                        )
+                        bitmap.eraseColor(Color.WHITE)
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bitmap
+                    }
+                }
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    // ---- actions -----------------------------------------------------------
 
     private fun pick() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
-            putExtra(
-                Intent.EXTRA_MIME_TYPES,
-                arrayOf("application/pdf", "image/*"),
-            )
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/pdf", "image/*"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         @Suppress("DEPRECATION")
@@ -183,20 +321,34 @@ class QueueActivity : Activity() {
             return
         }
         busy = true
+        printButton.text = getString(R.string.print_working)
+        printButton.alpha = 0.7f
         Thread {
             val failure = QueuePrinter.printAll(this, items) { done, total, name ->
                 runOnUiThread { progress.text = "Печатаю $done из $total: $name…" }
             }
             runOnUiThread {
                 busy = false
+                printButton.text = getString(R.string.print_now)
+                printButton.alpha = 1f
                 progress.text = if (failure.isEmpty()) "Напечатано: ${items.size}" else failure
                 if (failure.isEmpty()) {
                     toast("Очередь напечатана")
                     QueueStore.clear(this)
                     refresh()
+                } else {
+                    showFailure(failure)
                 }
             }
         }.start()
+    }
+
+    private fun showFailure(text: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(R.string.print_failed_title)
+            .setMessage(text)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun merge() {
@@ -206,13 +358,10 @@ class QueueActivity : Activity() {
             toast("Не удалось собрать PDF")
             return
         }
-        val target = java.io.File(
-            getExternalFilesDir(null) ?: filesDir,
-            "очередь.pdf",
-        )
+        val target = java.io.File(getExternalFilesDir(null) ?: filesDir, "очередь.pdf")
         file.copyTo(target, overwrite = true)
-        toast("PDF: ${target.absolutePath}")
-        progress.text = "Один файл: ${target.name} · ${items.sumOf { it.pages }} стр."
+        progress.text = "Один файл: ${target.absolutePath} · ${items.sumOf { it.pages }} стр."
+        toast("PDF сохранён")
     }
 
     private fun toast(text: String) {

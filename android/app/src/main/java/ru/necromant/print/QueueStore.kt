@@ -60,6 +60,11 @@ object QueueStore {
         } ?: return null
         val isPdf = raw.size > 4 && raw[0] == '%'.code.toByte() && raw[1] == 'P'.code.toByte()
         val pdf = if (isPdf) raw else imageToPdf(raw) ?: return null
+        return addBytes(context, pdf, displayName)
+    }
+
+    /** A job the app already prepared (print preview) goes straight to the queue. */
+    fun addBytes(context: Context, pdf: ByteArray, displayName: String): Item? {
         val clean = displayName.substringBeforeLast('.').ifBlank { "документ" }
         val id = System.currentTimeMillis().toString()
         val file = File(dir(context), id + "__" + clean.replace(Regex("[/\\\\:*?\"<>|]"), "_") + ".pdf")
