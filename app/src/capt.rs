@@ -1208,11 +1208,11 @@ pub fn open() -> Result<Printer, String> {
             self.job_open = true;
         }
 
-        // The image buffer has to drain after the discard; the driver spends no
-        // time on it at all (0xA2A0 → 0xE0A5 → first block in 60 ms), so this is
-        // only a short courtesy look. The real gate is 0xE0A0 inside the block
-        // loop, which waits for the controller honestly.
-        let hold = 3;
+        // Only the first sheet looks at the buffer here. The driver stages the
+        // next page (0xD0A0/0xD0A1) 16–31 ms after 0xD0A2 and lets the block
+        // loop's 0xE0A0 gate do the waiting; a wait here only delays the
+        // pre-stage by seconds.
+        let hold = if self.sent == 0 { 3 } else { 0 };
         let started = Instant::now();
         if let Err(e) = self.wait_for_room(hold, progress, cancel) {
             if e != BUFFER_STUCK {
