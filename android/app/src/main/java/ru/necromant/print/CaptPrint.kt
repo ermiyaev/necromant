@@ -99,7 +99,11 @@ object CaptPrint {
                             } finally {
                                 page.close()
                             }
-                            val last = step == chosen.size - 1
+                    // One job per document is not reliable through the print
+                    // server (10054 on the second page). The session API stays
+                    // for the experiment, but every page closes its job by
+                    // default: CAPT_CONTINUOUS=1 on the capsule re-enables it.
+                    val last = true
                             val answer =
                                 Core.nativePrintPage(host, 9100, gray, pw, ph, quality, last)
                             if (answer.isNotEmpty()) return answer

@@ -246,12 +246,17 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePrintPage<'local>(
         Ok(slot) => slot,
         Err(_) => return answer(&mut env, "печать уже идёт"),
     };
-    let stored = match slot.as_mut() {
-        Some((stored, printer)) if *stored == key => printer,
-        _ => return answer(&mut env, "соединение с принтером потеряно"),
+    // A page closes its job by default, so the next page opens a fresh
+    // connection; the shared session is only needed for one job per document.
+    let mut printer = match slot.take() {
+        Some((stored, printer)) if stored == key => printer,
+        _ => match capt::Printer::open_net(&host, port) {
+            Ok(printer) => printer,
+            Err(e) => return answer(&mut env, &e),
+        },
     };
     let result = capt::print_page_with(
-        stored,
+        &mut printer,
         &pixels,
         width.max(1) as u32,
         height.max(1) as u32,
@@ -260,15 +265,12 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePrintPage<'local>(
     );
     match result {
         Ok(()) => {
-            if final_sheet {
-                *slot = None;
+            if !final_sheet {
+                *slot = Some((key, printer));
             }
             answer(&mut env, "")
         }
-        Err(text) => {
-            *slot = None;
-            answer(&mut env, &text)
-        }
+        Err(text) => answer(&mut env, &text),
     }
 }
 

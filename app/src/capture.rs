@@ -178,13 +178,14 @@ pub fn send_pages_with(
                 ),
                 0.40 + share * 0.55,
             );
-            // The unit is claimed once for the whole document: the official
-            // driver sends one 0xE0A5 for a three-page job and frees it with
-            // 0xE0A9 only after the last sheet. Between sheets it starts the
-            // next page with 0xD0A0/0xD0A1 and waits for the engine, which is
-            // what keeps the motor running instead of stopping after each
-            // sheet. Releasing here is what cost ~15 s per page.
-            let final_sheet = copy == copies && index + 1 == count;
+            // One job per document was tried and is not reliable through the
+            // print server: on the second page the server drops the connection
+            // (10054) and the controller is left with an underrun, so even the
+            // next job fails until the printer is power-cycled. The proven mode
+            // is a release per sheet; CAPT_CONTINUOUS=1 brings the experiment
+            // back for a test on a clean printer.
+            let continuous = std::env::var_os("CAPT_CONTINUOUS").is_some();
+            let final_sheet = !continuous || (copy == copies && index + 1 == count);
             printer.send_stream(
                 &stream,
                 capt::A4_LINE_BYTES,
