@@ -165,3 +165,11 @@ commercial use needs the author's permission. Canon drivers remain Canon's.
 - видео 1080×1920 — `art/publishing/video/Necromant-video-v3.mp4`;
   музыка: «Life of Riley» — Kevin MacLeod (incompetech.com), CC BY 4.0;
 - тексты для площадок — `docs/publishing/`.
+
+---
+
+**Keywords:** Canon LBP-810, LBP810, CAPT, CAPT 1.0, SCoA, старый лазерный
+принтер, принтер без драйвера, драйвер для Windows 11, печать с Android,
+печать через роутер, print server, JetDirect, RAW 9100, IPP, USB-принтер, OTG,
+Keenetic, Zyxel, OpenWrt p910nd, оживление техники, 32-битный драйвер,
+Rust, egui, «Некромант», Necromant.
