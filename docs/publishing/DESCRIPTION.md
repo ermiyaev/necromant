@@ -140,3 +140,8 @@ family are recognised but have not been tested on real hardware.**
 - it does not install or ship Canon drivers — no Canon file is inside;
 - it does not send documents anywhere outside the local network;
 - it does not claim support for every Canon printer, only the CAPT family.
+
+---
+
+**Лицензия.** PolyForm Noncommercial 1.0.0: бесплатно для личного и
+некоммерческого использования, коммерческое — с разрешения автора.
