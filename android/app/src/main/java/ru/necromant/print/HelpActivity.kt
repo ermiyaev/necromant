@@ -26,6 +26,8 @@ class HelpActivity : Activity() {
             R.id.linkOpenWrt,
             "https://openwrt.org/docs/guide-user/services/print_server/p910nd.server",
         )
+        link(R.id.linkTelegram, "https://t.me/stmatrixx")
+        link(R.id.linkMail, "mailto:eugene.ermiyaev@gmail.com")
         link(
             R.id.linkKeenetic,
             "https://support.keenetic.com/hero/kn-1011/en/45722-printing-from-mobile-devices-to-a-usb-printer-over-wi-fi.html",

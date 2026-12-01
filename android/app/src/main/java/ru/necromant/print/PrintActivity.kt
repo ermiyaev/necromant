@@ -585,14 +585,7 @@ class PrintActivity : Activity() {
                     if (bytes == null) {
                         error = getString(R.string.print_no_size)
                     } else {
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        var sample = 1
-                        while (bounds.outWidth / sample > 1600 || bounds.outHeight / sample > 1600) {
-                            sample *= 2
-                        }
-                        val decode = BitmapFactory.Options().apply { inSampleSize = sample }
-                        picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decode)
+                        picture = decodeBytes(bytes)
                         if (picture == null) error = getString(R.string.print_no_size)
                     }
                 }
@@ -667,8 +660,11 @@ class PrintActivity : Activity() {
         contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
         var sample = 1
-        while (bounds.outWidth / sample > 2400 || bounds.outHeight / sample > 2400) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4000) sample *= 2
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = decodeConfig()
+        }
         val source = contentResolver.openInputStream(uri)
             ?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
         val matrix = android.graphics.Matrix().apply { postRotate(90f) }
@@ -693,17 +689,27 @@ class PrintActivity : Activity() {
         val lut = IntArray(256) { i ->
             (255.0 * Math.pow(i / 255.0, gamma)).toInt().coerceIn(0, 255)
         }
-        val out = source.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
-        val pixels = IntArray(out.width * out.height)
-        out.getPixels(pixels, 0, out.width, 0, 0, out.width, out.height)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            val r = lut[(c shr 16) and 0xff]
-            val g = lut[(c shr 8) and 0xff]
-            val b = lut[c and 0xff]
-            pixels[i] = (c and 0xff000000.toInt()) or (r shl 16) or (g shl 8) or b
+        val out = source.copy(source.config ?: Bitmap.Config.ARGB_8888, true)
+        // Band by band: a full-size IntArray cost another copy of the picture and
+        // that is what pushed big photos into out-of-memory on small phones.
+        val width = out.width
+        val rows = minOf(256, out.height)
+        val band = IntArray(width * rows)
+        var y = 0
+        while (y < out.height) {
+            val h = minOf(rows, out.height - y)
+            val slice = if (h == rows) band else IntArray(width * h)
+            out.getPixels(slice, 0, width, 0, y, width, h)
+            for (i in slice.indices) {
+                val c = slice[i]
+                val r = lut[(c shr 16) and 0xff]
+                val g = lut[(c shr 8) and 0xff]
+                val b = lut[c and 0xff]
+                slice[i] = (c and 0xff000000.toInt()) or (r shl 16) or (g shl 8) or b
+            }
+            out.setPixels(slice, 0, width, 0, y, width, h)
+            y += h
         }
-        out.setPixels(pixels, 0, out.width, 0, 0, out.width, out.height)
         return out
     }
 
@@ -1542,9 +1548,6 @@ class PrintActivity : Activity() {
             val session = opened
             if (usbDevice != null && session == null) {
                 failure = "Принтер на кабеле не открылся: $openError."
-            } else if (usbDevice == null && !Core.nativePresent(host, 9100)) {
-                failure = "По адресу $host:9100 не отвечает принтер. Проверьте, что он включён " +
-                    "и что принт-сервер на роутере работает."
             } else {
                 try {
                     if (collage != null) {
@@ -1659,16 +1662,51 @@ class PrintActivity : Activity() {
         }.start()
     }
 
+    /**
+     * A4 at 300 dpi is 2480 px on the long side — the very sheet this picture is
+     * printed on. Anything smaller is what made text soft in the preview and on
+     * paper: a 4000 px photo was being cut to 1600.
+     */
+    private val printSide = 2480
+
+    /** Phones with a small heap get 16-bit pixels: the same pixels, half the memory. */
+    private fun decodeConfig(): Bitmap.Config =
+        if (Runtime.getRuntime().maxMemory() < 320L * 1024 * 1024) {
+            Bitmap.Config.RGB_565
+        } else {
+            Bitmap.Config.ARGB_8888
+        }
+
+    private fun decodeBytes(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        // inSampleSize goes in powers of two, so "just below 2480" meant 2000 and
+        // lost a quarter of the detail. The ceiling is the photo's own size up to
+        // 4000 px: the sheet downscales from that, which keeps text crisp.
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4000) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = decodeConfig()
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    }
+
     /** A photo at a size that keeps it sharp without eating memory. */
-    private fun decode(uri: Uri, max: Int = 2400): Bitmap {
+    private fun decode(uri: Uri, max: Int = 2480): Bitmap {
         val bytes = raw(uri) ?: throw IllegalStateException("файл не читается")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
-        while (bounds.outWidth / sample > max || bounds.outHeight / sample > max) {
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 4000) {
             sample *= 2
         }
-        val decode = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decode = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = decodeConfig()
+        }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decode)
             ?: throw IllegalStateException("картинка не читается")
     }
@@ -1694,7 +1732,7 @@ class PrintActivity : Activity() {
             gray = true
         }
 
-        val paper = Bitmap.createBitmap(px, py, Bitmap.Config.ARGB_8888)
+        val paper = Bitmap.createBitmap(px, py, decodeConfig())
         val canvas = Canvas(paper)
         canvas.drawColor(Color.WHITE)
         SheetRenderer.draw(canvas, RectF(0f, 0f, px.toFloat(), py.toFloat()), placed)

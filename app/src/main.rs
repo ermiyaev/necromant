@@ -288,6 +288,8 @@ struct App {
     show_install: bool,
     show_log: bool,
     show_about: bool,
+    /// The author card opened from the «by ermiyaev» link in the top bar.
+    show_author: bool,
 
     screenshot: Option<PathBuf>,
     frames: u32,
@@ -515,6 +517,8 @@ impl App {
             show_install: false,
             show_log: false,
             show_about: false,
+            // CAPT_AUTHOR=1 opens the card on start: layout checks of the dialog.
+            show_author: std::env::var_os("CAPT_AUTHOR").is_some(),
             screenshot,
             frames: 0,
             shot_requested: false,
@@ -2362,8 +2366,60 @@ impl App {
 
     // ---------- drawing ----------
 
-    fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("bar")
+    /// The card behind «by ermiyaev»: who made the program and how to write.
+    fn author_window(&mut self, ctx: &egui::Context) {
+        if !self.show_author {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Некромант")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .frame(
+                Frame::none()
+                    .fill(CARD2)
+                    .stroke(Stroke::new(1.0, BORDER))
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(Margin::same(18.0)),
+            )
+            .show(ctx, |ui| {
+                ui.set_max_width(340.0);
+                ui.label(
+                    RichText::new("Евгений Ермияев (ermiyaev)")
+                        .size(14.0)
+                        .strong()
+                        .color(TEXT),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    RichText::new("Программа бесплатная, без рекламы и сбора данных.")
+                        .size(12.0)
+                        .color(MUTED),
+                );
+                ui.add_space(10.0);
+                if ui
+                    .link(RichText::new("Telegram: @stmatrixx").size(12.5).color(GREEN))
+                    .clicked()
+                {
+                    sys::open_url("https://t.me/stmatrixx");
+                }
+                if ui
+                    .link(
+                        RichText::new("Почта: eugene.ermiyaev@gmail.com")
+                            .size(12.5)
+                            .color(GREEN),
+                    )
+                    .clicked()
+                {
+                    sys::open_url("mailto:eugene.ermiyaev@gmail.com");
+                }
+            });
+        self.show_author = open;
+    }
+
+    fn top_bar(&mut self, ctx: &egui::Context) {        egui::TopBottomPanel::top("bar")
             .exact_height(70.0)
             .frame(
                 Frame::none()
@@ -2388,21 +2444,40 @@ impl App {
                         );
                         ui.add_space(8.0);
                     }
-                    ui.label(
-                        RichText::new(lang::tr("НЕКРОМАНТ"))
-                            .size(15.0)
-                            .strong()
-                            .color(TEXT),
-                    );                    ui.add_space(2.0);
-                    ui.label(RichText::new("·").size(14.0).color(DIM));
-                    ui.add_space(2.0);
-                    ui.label(RichText::new("LBP810").size(13.0).color(GREEN));
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                            .size(10.0)
-                            .color(DIM),
-                    );
+                    // Two lines on the left: the name, and under it the version
+                    // with the author link, so the chips keep their room.
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(lang::tr("НЕКРОМАНТ"))
+                                    .size(15.0)
+                                    .strong()
+                                    .color(TEXT),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("LBP810").size(13.0).color(GREEN));
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(format!("v{} · ", env!("CARGO_PKG_VERSION")))
+                                    .size(10.0)
+                                    .color(DIM),
+                            );
+                            let author = ui.add(
+                                egui::Label::new(
+                                    RichText::new("by ermiyaev")
+                                        .size(10.0)
+                                        .color(GREEN)
+                                        .underline(),
+                                )
+                                .sense(Sense::click()),
+                            );
+                            if author.clicked() {
+                                self.show_author = true;
+                            }
+                            author.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        });
+                    });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         // A real button: dark green, so it cannot be mistaken for
                         // the status lamp next to it.
@@ -4837,6 +4912,7 @@ impl eframe::App for App {
         if self.hover_files {
             self.drop_overlay(ctx);
         }
+        self.author_window(ctx);
         if std::env::var_os("CAPT_DEBUG").is_some() {
             let took = frame_start.elapsed();
             if took.as_millis() > 150 {

@@ -220,6 +220,7 @@
             android:gravity="center"
             android:paddingStart="16dp"
             android:paddingEnd="16dp"
+            android:id="@+id/cropHint"
             android:text="@string/scan_crop_hint"
             android:textColor="#B8C8BE"
             android:textSize="11sp" />

@@ -137,6 +137,7 @@
     <string name="scan_processing">Обрабатываю…</string>
     <string name="scan_print">Напечатать</string>
     <string name="port_9100">9100 — это порт принтера, а не компьютера. Для компьютера оставьте 6310.</string>
+    <string name="author_line">by ermiyaev</string>
     <string name="router_section">Роутер с принтером</string>
     <string name="router_hint">Например: 192.168.1.2</string>
     <string name="router_check">Проверить принтер</string>
@@ -154,6 +155,10 @@
     <string name="how_direct_short">Напрямую — принтер в USB-порту роутера.</string>
     <string name="help_open">Подробнее о настройке →</string>
     <string name="help_title">Как это работает</string>
+    <string name="help_about_title">Об авторе</string>
+    <string name="help_about_text">«Некромант» делает Евгений Ермияев (ermiyaev). Программа бесплатная, без рекламы и сбора данных. Исходники открыты; для коммерческого использования нужно разрешение автора. Замечания, идеи и вопросы — пишите напрямую.</string>
+    <string name="help_about_telegram">Telegram: @stmatrixx</string>
+    <string name="help_about_mail">Почта: eugene.ermiyaev@gmail.com</string>
 
     <string name="help_host_title">Через компьютер</string>
     <string name="help_host_1">1. Поставьте «Некромант» на компьютер и запустите его.</string>

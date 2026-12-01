@@ -370,7 +370,7 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     private fun showCrop(i: Int) {
         if (pages.isEmpty()) return
         index = i.coerceIn(0, pages.lastIndex)
-        val decoded = decodeRotated(pages[index], 1800) ?: run {
+        val decoded = decodeRotated(pages[index], pageSide()) ?: run {
             toast(getString(R.string.scan_import_failed))
             return
         }
@@ -379,6 +379,7 @@ class ScanActivity : androidx.activity.ComponentActivity() {
         val bitmap = decoded
         val old = cropView.bitmap
         cropView.bitmap = bitmap
+        showPageSize(bitmap)
         if (old != null && old !== bitmap) old.recycle()
         detectEdges(bitmap)
         cameraPane.visibility = View.GONE
@@ -464,7 +465,7 @@ class ScanActivity : androidx.activity.ComponentActivity() {
         }
         val file = File(cacheDir, "scan-${System.currentTimeMillis()}-$index.jpg")
         try {
-            FileOutputStream(file).use { page.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            FileOutputStream(file).use { page.compress(Bitmap.CompressFormat.JPEG, 95, it) }
         } catch (e: Exception) {
             toast(getString(R.string.scan_import_failed))
             page.recycle()
@@ -576,6 +577,17 @@ class ScanActivity : androidx.activity.ComponentActivity() {
         }
     }
 
+    /** The real pixels of the page: the one number that says whether a soft
+     *  scan is the source's fault or ours. */
+    private fun showPageSize(bitmap: android.graphics.Bitmap?) {
+        val hint = findViewById<TextView>(R.id.cropHint)
+        hint.text = if (bitmap == null) {
+            getString(R.string.scan_crop_hint)
+        } else {
+            "${getString(R.string.scan_crop_hint)} · ${bitmap.width}×${bitmap.height}"
+        }
+    }
+
     private fun updateCropUi() {
         pageLabel.text = getString(R.string.scan_page, index + 1, pages.size)
         nextButton.text = getString(
@@ -595,8 +607,11 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     private fun normalizeUri(uri: Uri): File? = try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         open(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        val sample = sampleFor(bounds.outWidth, bounds.outHeight, 2000)
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val sample = sampleFor(bounds.outWidth, bounds.outHeight, photoSide())
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = scanConfig()
+        }
         val bitmap = open(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: return null
         val rotation = exifRotation(uri)
@@ -608,8 +623,11 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     private fun normalizeFile(file: File, turn: Int? = null): File? = try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        val sample = sampleFor(bounds.outWidth, bounds.outHeight, 2000)
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val sample = sampleFor(bounds.outWidth, bounds.outHeight, photoSide())
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = scanConfig()
+        }
         val bitmap = BitmapFactory.decodeFile(file.absolutePath, options) ?: return null
         val rotation = turn ?: exifRotation(file)
         saveNormalized(bitmap, rotation, cropToScreen = turn != null)
@@ -637,7 +655,7 @@ class ScanActivity : androidx.activity.ComponentActivity() {
         }
         val file = File(cacheDir, "scan-page-${System.currentTimeMillis()}.jpg")
         FileOutputStream(file).use {
-            upright.compress(Bitmap.CompressFormat.JPEG, 92, it)
+            upright.compress(Bitmap.CompressFormat.JPEG, 95, it)
         }
         if (upright !== bitmap) upright.recycle()
         bitmap.recycle()
@@ -670,13 +688,35 @@ class ScanActivity : androidx.activity.ComponentActivity() {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         val sample = sampleFor(bounds.outWidth, bounds.outHeight, maxSide)
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = scanConfig()
+        }
         return try {
             BitmapFactory.decodeFile(file.absolutePath, options)
         } catch (e: Exception) {
             null
         }
     }
+
+    private fun bigHeap() = Runtime.getRuntime().maxMemory() >= 320L * 1024 * 1024
+
+    // inSampleSize only halves, so a 4000 px photo asked for 3400 was decoded at
+    // 2000 and a 4096 px one at 2048 — the page came out smaller than the sheet.
+    // Ask for the whole frame instead: 5000 keeps every common camera photo at
+    // full resolution, and the 16-bit pixel format holds the memory down on
+    // phones with a small heap.
+    private fun photoSide() = 5000
+
+    private fun pageSide() = 5000
+
+    /** The same 300 dpi sheet the printer uses: 2480 px on the long side. */
+    private fun scanConfig(): Bitmap.Config =
+        if (Runtime.getRuntime().maxMemory() < 192L * 1024 * 1024) {
+            Bitmap.Config.RGB_565
+        } else {
+            Bitmap.Config.ARGB_8888
+        }
 
     private fun sampleFor(width: Int, height: Int, maxSide: Int): Int {
         var sample = 1

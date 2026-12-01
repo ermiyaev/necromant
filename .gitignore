@@ -16,3 +16,7 @@ art/skull-egg/preview/
 office-proto/build/
 office-proto/.gradle/
 office-proto/local.properties
+
+# Готовые сборки и чужая музыка: лежат на диске, в репозиторий не идут
+dist/
+art/publishing/music/

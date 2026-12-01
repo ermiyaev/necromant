@@ -96,11 +96,41 @@ lbp810-capsule.exe --lang en                   # запустить на анг�
   потому что стандартный IPP его не передаёт. Выключенная галочка = порт не слушается.
 - Порт 6310; брандмауэр открывается настройкой (правила `Necromant IPP` и `Necromant mDNS`).
 
+## Телефон (Android)
+
+Приложение печатает на тот же принтер тремя способами:
+
+- **через компьютер** — капсула в той же сети принимает готовый PDF и печатает;
+- **напрямую через роутер** — принтер в USB-порту роутера с принт-сервером
+  RAW/JetDirect (порт 9100) и двусторонним обменом;
+- **по кабелю OTG** — принтер прямо в телефоне, самый быстрый способ.
+
+**Требования:** Android **5.0** и новее, 32- и 64-битные устройства; свободное
+место ~60 МБ; принтер Canon LBP-810 и один из трёх способов подключения.
+Скорость: 5–6 страниц в минуту по кабелю (USB с ПК или OTG), 2–3 страницы в
+минуту через роутер.
+
+Сканер в приложении снимает документы камерой, выпрямляет по рамке и
+фильтрует для печати: «Документ», «Текст», «Свет», «Без теней», «Без почерка».
+
 ## Права и лицензия
 
-Код программы — MIT (`install/LICENSE.txt`). Canon, LBP-810 — товарные знаки
-Canon Inc.; проект с Canon не связан. Формулировка «for Canon LBP-810» —
-указание совместимости, а не название продукта.
+Код программы — **PolyForm Noncommercial 1.0.0** ([LICENSE](LICENSE),
+копия для установщика — `install/LICENSE.txt`). Простыми словами:
+
+- пользуйтесь, изучайте, правьте и передавайте программу **бесплатно** — для
+  себя, дома, в учёбе, в мастерской, в некоммерческой организации;
+- **продавать** программу, её изменённые версии или встраивать её в платный
+  продукт нельзя без отдельного разрешения автора;
+- исходники открыты: можно проверить, что программа делает, и починить её под
+  себя.
+
+Автор — Евгений Ермияев (ermiyaev), Telegram [@stmatrixx](https://t.me/stmatrixx),
+почта eugene.ermiyaev@gmail.com. Коммерческая лицензия — по запросу.
+
+Canon, LBP-810 — товарные знаки Canon Inc.; проект с Canon не связан.
+Формулировка «for Canon LBP-810» — указание совместимости, а не название
+продукта.
 
 Внутри программы **нет файлов Canon**: ни оригинального пакета, ни драйвера.
 Принтер находится по USB-идентификаторам, страница отправляется своим кодом по
@@ -116,4 +146,14 @@ Excel or a browser lay out the page, then renders the finished PDF at 600 dpi an
 sends it to the printer over CAPT 1 — the protocol its 2007 firmware actually
 understands. `.docx` files dropped into the window are laid out by Word itself,
 so formatting survives. Russian and English interface, tray mode, autostart,
-diagnostics without paper. MIT for our own code; Canon drivers remain Canon's.
+diagnostics without paper. The Android app prints the same way (PC capsule,
+router print server or OTG cable) and runs on Android 5.0+. Our code is under
+PolyForm Noncommercial 1.0.0: free for personal and non-commercial use,
+commercial use needs the author's permission. Canon drivers remain Canon's.
+
+## Материалы для публикации
+
+- скриншоты и фото — `art/publishing/`;
+- видео 1080×1920 — `art/publishing/video/Necromant-video-v3.mp4`;
+  музыка: «Life of Riley» — Kevin MacLeod (incompetech.com), CC BY 4.0;
+- тексты для площадок — `docs/publishing/`.

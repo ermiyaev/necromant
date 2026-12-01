@@ -360,8 +360,7 @@ pub fn shell_print_to(path: &Path, printer: &str) -> Result<(), String> {
 }
 
 /// Open a document in its own program (no printing).
-pub fn shell_open(path: &Path) -> Result<(), String> {
-    let op = wide_opt("open");
+pub fn shell_open(path: &Path) -> Result<(), String> {    let op = wide_opt("open");
     let file = wide_opt(&path.display().to_string());
     let code = unsafe {
         ShellExecuteW(
@@ -377,6 +376,22 @@ pub fn shell_open(path: &Path) -> Result<(), String> {
         Ok(())
     } else {
         Err(shell_error(code))
+    }
+}
+
+/// Open a web or mail link in whatever program Windows has for it.
+pub fn open_url(url: &str) {
+    let op = wide_opt("open");
+    let target = wide_opt(url);
+    unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            op.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            1,
+        );
     }
 }
 

@@ -381,32 +381,50 @@ impl Printer {
         let addr: SocketAddr = format!("{}:{}", host.trim(), port)
             .parse()
             .map_err(|e| format!("Адрес принтера не читается: {e}"))?;
-        let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(4))
-            .map_err(|e| format!("Нет связи с принт-сервером {addr}: {e}"))?;
-        stream.set_nodelay(true).ok();
-        stream.set_write_timeout(Some(Duration::from_secs(20))).ok();
-        stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
-        let mut printer = Printer {
-            wire: Wire::Net(stream),
-            pending: Vec::new(),
-            info: None,
-            sent: 0,
-            job_open: false,
-            page_no: 1,
-        };
-        crate::log_line(&format!("open {addr}"));
-        printer.drain(250);
-        // Only a CAPT printer answers the status request: never pour a page
-        // into an ordinary printer that happens to listen on 9100.
-        if printer.status().is_err() {
-            return Err(format!(
+        // A small print server (p9100 on OpenWrt, JetDirect on Keenetic) takes
+        // one client at a time and needs a second or two before it is ready for
+        // the next one: a connection that comes earlier is refused or dropped.
+        // Retry instead of failing the document.
+        let mut last = String::new();
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(900));
+            }
+            let stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(2500)) {
+                Ok(stream) => stream,
+                Err(e) => {
+                    crate::log_line(&format!("open {addr} attempt {attempt}: {e}"));
+                    last = format!("Нет связи с принт-сервером {addr}: {e}");
+                    continue;
+                }
+            };
+            stream.set_nodelay(true).ok();
+            stream.set_write_timeout(Some(Duration::from_secs(20))).ok();
+            stream.set_read_timeout(Some(Duration::from_millis(250))).ok();
+            let mut printer = Printer {
+                wire: Wire::Net(stream),
+                pending: Vec::new(),
+                info: None,
+                sent: 0,
+                job_open: false,
+                page_no: 1,
+            };
+            crate::log_line(&format!("open {addr}"));
+            printer.drain(250);
+            // Only a CAPT printer answers the status request: never pour a page
+            // into an ordinary printer that happens to listen on 9100.
+            if printer.status().is_ok() {
+                return Ok(printer);
+            }
+            crate::log_line(&format!("open {addr} attempt {attempt}: no status"));
+            last = format!(
                 "Принтер {}:{} не ответил на запрос состояния. Проверьте, что он включён, \
                  и что роутер передаёт ответы (p910nd с ключом -b или «bidirectional»).",
                 host.trim(),
                 port
-            ));
+            );
         }
-        Ok(printer)
+        Err(last)
     }
 
     fn write(&mut self, data: &[u8]) -> Result<(), String> {
@@ -759,6 +777,16 @@ impl Printer {
 
         let stream = encode_page(lines, line_size);
         let mut offset = 0;
+        // The feed rate is the printer's, not the router's: a sheet of raster
+        // (~490 KB) is eaten by the engine in its own page time (LBP-810: 5-6
+        // ppm, ~11 s). Sending 15% ahead of that keeps the engine fed and stops
+        // any print server's small buffer from building up, so the same numbers
+        // hold on Keenetic, Zyxel, OpenWrt or a hardware box.
+        // 30 KB/s is the rate the engine and a print server's buffer were
+        // verified at: 400 KB/s killed the link at 92% of the page, 30 KB/s
+        // carried a dense sheet through. It belongs to the printer, not to the
+        // router, so the same number holds on any 9100 server.
+        let rate = if matches!(&self.wire, Wire::Net(_)) { 30.0 * 1024.0 } else { 0.0 };
         // Through the router the TCP window is the flow control: asking for a
         // status between blocks makes the print server drop the link. On the
         // cable there is no such proxy, so the printer's own buffer bit is the
@@ -830,8 +858,16 @@ impl Printer {
             // A steady pace keeps the router's small USB buffer from being
             // flooded before the printer's own backpressure kicks in. At full
             // speed the print server hits a write error and closes the socket
-            // (10054) half way through the page.
-            std::thread::sleep(Duration::from_millis(20));
+            // (10054) half way through the page; the rate above is the engine's
+            // own, so no server's buffer builds up.
+            let wait_ms = if rate > 0.0 {
+                ((take as f32 / rate) * 1000.0).clamp(5.0, 400.0) as u64
+            } else if matches!(&self.wire, Wire::Net(_)) {
+                164
+            } else {
+                20
+            };
+            std::thread::sleep(Duration::from_millis(wait_ms));
             offset += take;
         }
 

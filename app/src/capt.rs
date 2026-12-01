@@ -597,8 +597,26 @@ pub fn open() -> Result<Printer, String> {
         let addr: SocketAddr = format!("{}:{}", host.trim(), port)
             .parse()
             .map_err(|e| format!("Адрес принтера не читается: {e}"))?;
-        let stream = TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(4))
-            .map_err(|e| format!("Нет связи с принт-сервером {}: {e}", addr))?;
+        // A small print server (p9100, JetDirect on Keenetic) takes one client
+        // at a time and needs a second or two to be ready for the next one: an
+        // early connection is refused or dropped. Retry instead of failing.
+        let mut last = String::new();
+        let mut opened = None;
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(900));
+            }
+            match TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(2500)) {
+                Ok(stream) => {
+                    opened = Some(stream);
+                    break;
+                }
+                Err(e) => {
+                    last = format!("Нет связи с принт-сервером {}: {e}", addr);
+                }
+            }
+        }
+        let stream = opened.ok_or(last)?;
         stream.set_nodelay(true).ok();
         stream
             .set_write_timeout(Some(std::time::Duration::from_secs(20)))
@@ -1274,12 +1292,24 @@ pub fn open() -> Result<Printer, String> {
         self.cmd(0xD0A1, &[])?;
 
         progress("Готовлю растр страницы", 0.12);
+        let net = matches!(&self.link, Link::Net(_));
+        // The feed rate belongs to the printer, not to the router. A sheet of
+        // raster is about 490 KB and the engine eats it in its own page time
+        // (LBP-810: 5-6 ppm, ~11 s). Sending 15% ahead of that keeps the engine
+        // fed and never lets a print server's small buffer build up, so the
+        // same rule holds on Keenetic, Zyxel, OpenWrt or a hardware box: at full
+        // socket speed the server's USB write gives up and the link dies with
+        // 10054 half way through the page.
+        // 30 KB/s is not a router setting: it is what a sheet of raster has to
+        // travel at so the engine keeps up without the server's buffer filling.
+        // Verified on Keenetic: 400 KB/s died at 92% of the page with 10054, and
+        // 30 KB/s carried a dense sheet through. The cable needs no brake.
+        let rate = if net { 30.0 * 1024.0 } else { 0.0 };
         let pace: u64 = std::env::var("CAPT_PACE_MS")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(20);
         let mut offset = 0;
-        let net = matches!(&self.link, Link::Net(_));
         // The official driver never writes into a busy controller: before every
         // block it asks 0xE0A0 and waits for the image-data bit to clear — every
         // 0.2 s between sheets, every 31 ms while the page streams. Writing the
@@ -1358,12 +1388,17 @@ pub fn open() -> Result<Printer, String> {
                 return Err(e);
             }
             offset += take;
-            if pace > 0 {
+            let wait_ms = if rate > 0.0 {
+                ((take as f32 / rate) * 1000.0).clamp(5.0, 400.0) as u64
+            } else {
+                pace
+            };
+            if wait_ms > 0 {
                 // The printer's buffer is small on both channels: the print
                 // server answers a burst by dropping the connection, and the
                 // cable by refusing the pipe. The pause is what keeps the
                 // controller fed instead of flooded.
-                std::thread::sleep(Duration::from_millis(pace));
+                std::thread::sleep(Duration::from_millis(wait_ms));
             }
             // Diagnostic: the extended status is the one the old SCoA
             // printers use for band flow control. If it moves while a page is

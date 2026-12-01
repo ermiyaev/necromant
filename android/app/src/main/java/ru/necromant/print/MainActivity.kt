@@ -1,6 +1,7 @@
 package ru.necromant.print
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.ImageDecoder
@@ -31,6 +32,7 @@ class MainActivity : Activity() {
     /** Ten quick pokes on the printer light the skull; a slow one does not. */
     private var heroTaps = 0
     private var heroTapAt = 0L
+    private var skullShown = false
     private val readyHandler = Handler(Looper.getMainLooper())
     private var readyToken = 0
     private var lastStatus = -1
@@ -49,6 +51,13 @@ class MainActivity : Activity() {
         findViewById<ImageView>(R.id.wordmark).setImageResource(
             if (darkTheme()) R.drawable.wordmark_dark else R.drawable.wordmark_light,
         )
+
+        // «by ermiyaev» is a link: the signature stays quiet on the home page,
+        // and the contacts open in a dialog instead of being buried in the guide.
+        findViewById<TextView>(R.id.authorLine).apply {
+            paintFlags = paintFlags or android.graphics.Paint.UNDERLINE_TEXT_FLAG
+            setOnClickListener { showAuthor() }
+        }
 
         val serviceBanner = findViewById<android.view.View>(R.id.serviceBanner)
         serviceBanner.visibility = if (printServiceEnabled()) android.view.View.GONE else android.view.View.VISIBLE
@@ -70,7 +79,9 @@ class MainActivity : Activity() {
         findViewById<ImageView>(R.id.hero).let {
             it.layoutParams = it.layoutParams.apply { height = share(0.19f, 96, 168) }
         }
-        listOf(R.id.pickFile, R.id.pickPhoto, R.id.pickScan).forEach { id ->
+        // The scanner is a slim row, not a tile: giving it the tile height left
+        // a large empty card on the home page.
+        listOf(R.id.pickFile, R.id.pickPhoto).forEach { id ->
             val tile = findViewById<android.view.View>(id)
             tile.layoutParams = tile.layoutParams.apply { height = share(0.155f, 96, 140) }
         }
@@ -93,7 +104,6 @@ class MainActivity : Activity() {
         }
 
         tapPrinterForSkull()
-
         val quality = findViewById<RadioGroup>(R.id.qualityGroup)
         when (Prefs.quality(this)) {
             "draft" -> quality.check(R.id.qualityDraft)
@@ -161,10 +171,24 @@ class MainActivity : Activity() {
 
     /** Only true when our service is among the ones the system has enabled. */
     private fun printServiceEnabled(): Boolean {
-        val manager = getSystemService(PrintManager::class.java) ?: return false
-        return manager.isPrintServiceEnabled(
-            android.content.ComponentName(this, NecromantPrintService::class.java),
-        )
+        // The Class overload of getSystemService only exists from Android 6:
+        // on 5.0 it threw NoSuchMethodError at start-up. The string form works
+        // on every version.
+        val manager = getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return false
+        val id = android.content.ComponentName(this, NecromantPrintService::class.java)
+        // isPrintServiceEnabled is Android 7 and newer. Before that the system
+        // keeps the enabled services in a secure setting; the banner that asks
+        // to switch the service on is the only thing that depends on this, so a
+        // simple string test is enough.
+        return if (android.os.Build.VERSION.SDK_INT >= 24) {
+            manager.isPrintServiceEnabled(id)
+        } else {
+            val enabled = android.provider.Settings.Secure.getString(
+                contentResolver,
+                "enabled_print_services",
+            ) ?: return false
+            enabled.contains("ru.necromant.print/.NecromantPrintService")
+        }
     }
 
     @Deprecated("Deprecated in Java")
@@ -214,10 +238,40 @@ class MainActivity : Activity() {
         startActivity(screen)
     }
 
+    /** Who made the program, and how to reach him: the signature is the way in. */
+    private fun showAuthor() {
+        val mail = "eugene.ermiyaev@gmail.com"
+        android.app.AlertDialog.Builder(this)
+            .setTitle(getString(R.string.app_name))
+            .setMessage(
+                "Евгений Ермияев (ermiyaev)\n\n" +
+                    "Telegram: @stmatrixx\n" +
+                    "Почта: $mail\n\n" +
+                    "Программа бесплатная, без рекламы и сбора данных. " +
+                    "Замечания и идеи — пишите.",
+            )
+            .setPositiveButton("Telegram") { _, _ ->
+                startActivity(
+                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/stmatrixx")),
+                )
+            }
+            .setNeutralButton("Почта") { _, _ ->
+                startActivity(
+                    Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:$mail")),
+                )
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
     /**
      * Ten quick pokes on the printer light the skull and it burns on its own.
      * A pause longer than half a second starts the count again, so an ordinary
      * poke at the picture never sets it off by accident.
+     */
+    /**
+     * Five quick taps light the skull; five more put the printer back, so the
+     * joke is reversible and nobody is stuck with it.
      */
     private fun tapPrinterForSkull() {
         val hero = findViewById<ImageView>(R.id.hero)
@@ -226,8 +280,13 @@ class MainActivity : Activity() {
             if (now - heroTapAt > 650) heroTaps = 0
             heroTapAt = now
             heroTaps++
-            if (heroTaps < 10) return@setOnClickListener
+            if (heroTaps < 5) return@setOnClickListener
             heroTaps = 0
+            skullShown = !skullShown
+            if (!skullShown) {
+                hero.setImageResource(R.drawable.printer)
+                return@setOnClickListener
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 try {
                     val source = ImageDecoder.createSource(resources, R.raw.skull)

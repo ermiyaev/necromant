@@ -20,21 +20,43 @@
             android:orientation="horizontal"
             android:gravity="center_vertical">
 
-            <ImageView
-                android:id="@+id/wordmark"
+            <LinearLayout
                 android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_marginEnd="12dp"
+                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:adjustViewBounds="true"
-                android:scaleType="fitStart"
-                android:src="@drawable/wordmark_dark"
-                android:contentDescription="@string/app_name" />
+                android:orientation="vertical">
+
+                <ImageView
+                    android:id="@+id/wordmark"
+                    android:layout_width="match_parent"
+                    android:layout_height="36dp"
+                    android:adjustViewBounds="true"
+                    android:scaleType="fitStart"
+                    android:src="@drawable/wordmark_dark"
+                    android:contentDescription="@string/app_name" />
+
+                <!-- The author line is a link on purpose: the signature sits where
+                     it belongs and the contacts are one tap away. -->
+                <TextView
+                    android:id="@+id/authorLine"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:paddingTop="2dp"
+                    android:paddingBottom="2dp"
+                    android:paddingEnd="8dp"
+                    android:text="@string/author_line"
+                    android:textColor="?attr/accent"
+                    android:textSize="12.5sp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/openSettings"
                 android:layout_width="wrap_content"
                 android:layout_height="46dp"
+                android:layout_marginStart="12dp"
                 android:background="@drawable/pill_accent"
                 android:clickable="true"
                 android:focusable="true"
@@ -331,8 +353,8 @@
         <LinearLayout
             android:id="@+id/pickScan"
             android:layout_width="match_parent"
-            android:layout_height="72dp"
-            android:layout_marginTop="12dp"
+            android:layout_height="60dp"
+            android:layout_marginTop="10dp"
             android:background="@drawable/card"
             android:clickable="true"
             android:focusable="true"
@@ -341,12 +363,12 @@
             android:orientation="horizontal">
 
             <ImageView
-                android:layout_width="46dp"
-                android:layout_height="46dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_marginStart="14dp"
                 android:background="@drawable/icon_badge"
                 android:contentDescription="@string/scan_title"
-                android:padding="12dp"
+                android:padding="10dp"
                 android:src="@drawable/ic_scan"
                 android:tint="?attr/accent" />
 

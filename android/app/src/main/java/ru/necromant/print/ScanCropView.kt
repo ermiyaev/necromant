@@ -467,7 +467,11 @@ class ScanCropView @JvmOverloads constructor(
         var outH = ((left + right) / 2f).roundToInt().coerceAtLeast(200)
         // One factor for both sides. Clamping them separately squashed a wide
         // page: 3200 px became 2200 while the height stayed as it was.
-        val limit = 2200f / max(outW, outH).toFloat()
+        // A page below the print sheet (2480) had to be enlarged on the way to
+        // the printer, which is exactly what made scanned text soft.
+        // The page is never smaller than the print sheet (2480 px), so it is not
+        // enlarged on the way to paper; the source photo is what carries detail.
+        val limit = 2480f / max(outW, outH).toFloat()
         if (limit < 1f) {
             outW = (outW * limit).roundToInt().coerceAtLeast(200)
             outH = (outH * limit).roundToInt().coerceAtLeast(200)
@@ -627,18 +631,93 @@ class ScanCropView @JvmOverloads constructor(
         if (w < 3 || h < 3) return
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        // A pen leaves colour, a printer leaves grey. Two tests, not one: a
+        // strong colour anywhere, and a faint colour only in the dark places
+        // where a JPEG of a pen stroke fades out.
+        val ink = ByteArray(w * h)
+        val lum = ByteArray(w * h)
         for (i in pixels.indices) {
             val c = pixels[i]
             val r = (c shr 16) and 0xff
             val g = (c shr 8) and 0xff
             val b = c and 0xff
-            val lum = (299 * r + 587 * g + 114 * b) / 1000
-            // A pen leaves a colour, a printer leaves grey. How strong that
-            // colour is does not matter: even a dark teal stroke differs from
-            // its own grey by 30-40, while черный текст differs by 2-3.
+            val l = (299 * r + 587 * g + 114 * b) / 1000
+            lum[i] = l.toByte()
             val chroma = max(abs(r - g), max(abs(g - b), abs(r - b)))
-            if (lum in 20..235 && chroma > 12) {
-                pixels[i] = Color.rgb(242, 242, 242)
+            if ((chroma > 16 && l < 235) || (chroma > 9 && l < 200)) {
+                ink[i] = 1
+            }
+        }
+
+        // A lone coloured pixel is camera noise, not a stroke: keep only the
+        // pixels that have neighbours. That is what removes the speckles.
+        val mask = ByteArray(w * h)
+        for (y in 1 until h - 1) {
+            for (x in 1 until w - 1) {
+                val i = y * w + x
+                if (ink[i].toInt() == 0) continue
+                var around = 0
+                if (ink[i - 1].toInt() != 0) around++
+                if (ink[i + 1].toInt() != 0) around++
+                if (ink[i - w].toInt() != 0) around++
+                if (ink[i + w].toInt() != 0) around++
+                if (ink[i - w - 1].toInt() != 0) around++
+                if (ink[i - w + 1].toInt() != 0) around++
+                if (ink[i + w - 1].toInt() != 0) around++
+                if (ink[i + w + 1].toInt() != 0) around++
+                if (around >= 2) mask[i] = 1
+            }
+        }
+
+        // The anti-aliased edge of a stroke keeps a pale colour of its own and
+        // stayed as a ghost: grow the mask by one pixel to take it as well.
+        val grown = ByteArray(w * h)
+        for (y in 1 until h - 1) {
+            for (x in 1 until w - 1) {
+                val i = y * w + x
+                if (mask[i].toInt() == 0) continue
+                grown[i] = 1
+                grown[i - 1] = 1
+                grown[i + 1] = 1
+                grown[i - w] = 1
+                grown[i + w] = 1
+                grown[i - w - 1] = 1
+                grown[i - w + 1] = 1
+                grown[i + w - 1] = 1
+                grown[i + w + 1] = 1
+            }
+        }
+
+        // Paper brightness over a coarse grid of the pixels that stay: a flat
+        // grey painted the erased area as bright blocks, which was the main
+        // artefact. The cells follow the page.
+        val cell = 24
+        val gw = (w + cell - 1) / cell
+        val gh = (h + cell - 1) / cell
+        val sum = LongArray(gw * gh)
+        val count = IntArray(gw * gh)
+        for (y in 0 until h) {
+            val gy = y / cell
+            for (x in 0 until w) {
+                val i = y * w + x
+                if (grown[i].toInt() != 0) continue
+                val gi = gy * gw + (x / cell)
+                sum[gi] += (lum[i].toInt() and 0xff).toLong()
+                count[gi]++
+            }
+        }
+        val paper = FloatArray(gw * gh)
+        for (gi in paper.indices) {
+            paper[gi] = if (count[gi] > 0) sum[gi].toFloat() / count[gi] else 200f
+        }
+        for (y in 0 until h) {
+            val gy = y / cell
+            for (x in 0 until w) {
+                val i = y * w + x
+                if (grown[i].toInt() == 0) continue
+                val v = paper[gy * gw + (x / cell)].toInt().coerceIn(0, 255)
+                pixels[i] = Color.rgb(v, v, v)
             }
         }
         bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
