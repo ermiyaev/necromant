@@ -224,7 +224,9 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativePrintStartUsb<'local>(
         *slot = Some(global);
     }
     if let Ok(mut slot) = SESSION.lock() {
-        *slot = Some(("usb:0".to_string(), capt::Printer::open_usb()));
+        // The page path clamps the port to 1, so the key must be usb:1 too:
+        // otherwise every page opened a fresh job instead of the document.
+        *slot = Some((session_key("usb", 1), capt::Printer::open_usb()));
     }
     answer(&mut env, "")
 }

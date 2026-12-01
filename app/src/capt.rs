@@ -745,16 +745,29 @@ pub fn open() -> Result<Printer, String> {
                     std::io::Error::last_os_error()
                 ));
             }
-            let wait = WaitForSingleObject(event, USB_WRITE_TIMEOUT_MS);
-            let mut got = 0u32;
-            GetOverlappedResult(handle, &ov, &mut got, 0);
-            if wait != WAIT_OBJECT_0 {
-                CancelIoEx(handle, &ov);
-                WaitForSingleObject(event, 2000);
-                CloseHandle(event);
-                return Err("Принтер перестал принимать данные (таймаут USB).".into());
+            // A write that finished at once has nothing to wait for: waiting
+            // here burned the full timeout on every packet.
+            if ok == 0 {
+                let wait = WaitForSingleObject(event, USB_WRITE_TIMEOUT_MS);
+                if wait != WAIT_OBJECT_0 {
+                    CancelIoEx(handle, &ov);
+                    WaitForSingleObject(event, 2000);
+                    CloseHandle(event);
+                    return Err("Принтер перестал принимать данные (таймаут USB).".into());
+                }
             }
+            // The byte count is the truth: a short write used to pass as success
+            // and the page ended mid-stream.
+            let mut got = 0u32;
+            let done = GetOverlappedResult(handle, &ov, &mut got, 0);
             CloseHandle(event);
+            if done == 0 || got as usize != data.len() {
+                return Err(format!(
+                    "Принтер принял {} из {} байт.",
+                    got,
+                    data.len()
+                ));
+            }
         }
         Ok(())
     }
