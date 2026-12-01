@@ -584,7 +584,13 @@ impl Printer {
         loop {
             let basic = self.basic_status()?;
             if basic & 0x02 != 0 {
-                return Err("Принтер не готов принимать данные.".into());
+                // The bit flashes for a moment while the controller moves from
+                // one sheet to the next; only a refusal that stays is real.
+                if start.elapsed() > Duration::from_secs(5) {
+                    return Err("Принтер не готов принимать данные.".into());
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
             }
             if basic & 0x08 == 0 {
                 return Ok(());

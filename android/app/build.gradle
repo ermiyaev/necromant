@@ -11,8 +11,8 @@ android {
         applicationId "ru.necromant.print"
         minSdk 21 // Android 5.0: the floor for PdfRenderer and CameraX
         targetSdk 34
-        versionCode 146
-        versionName "0.11.95"
+        versionCode 147
+        versionName "0.11.96"
     }
 
     signingConfigs {

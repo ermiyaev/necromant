@@ -1392,7 +1392,14 @@ pub fn open() -> Result<Printer, String> {
                 // The broken socket cannot say what went wrong, but a fresh
                 // look at the printer can: an empty tray is the usual reason a
                 // page stops half way.
-                let state = Self::open().ok().and_then(|mut fresh| fresh.status_paper().ok());
+                // A print server has one client slot: opening a second
+                // connection to ask for the status fights the first one and
+                // leaves the daemon wedged. Only the cable can be asked again.
+                let state = if matches!(&self.link, Link::Usb(_)) {
+                    Self::open().ok().and_then(|mut fresh| fresh.status_paper().ok())
+                } else {
+                    None
+                };
                 if let Some(st) = state {
                     if !st.paper_loaded() {
                         return Err("В принтере нет бумаги. Вставьте листы в лоток и отправьте \
