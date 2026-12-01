@@ -1276,6 +1276,9 @@ class PrintActivity : Activity() {
     /** Android 8 and 9 need the old permission to write into Pictures and Downloads. */
     private fun collageWritable(asPdf: Boolean): Boolean {
         if (Build.VERSION.SDK_INT >= 29) return true
+        // Android 5 has no runtime permissions at all: the manifest grant is
+        // enough, and checkSelfPermission would throw NoSuchMethodError.
+        if (Build.VERSION.SDK_INT < 23) return true
         if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {

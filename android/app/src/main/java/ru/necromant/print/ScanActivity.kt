@@ -179,7 +179,13 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     // ---- camera -----------------------------------------------------------------
 
     private fun hasCamera(): Boolean =
-        checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        // checkSelfPermission arrived in Android 6; before that the camera
+        // permission is granted at install time and there is nothing to ask.
+        if (android.os.Build.VERSION.SDK_INT < 23) {
+            true
+        } else {
+            checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        }
 
     /**
      * Preview and still both come from CameraX, the documented camera path.
@@ -191,7 +197,9 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     private fun openCamera() {
         if (camera != null) return
         if (!hasCamera()) {
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), askCamera)
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                requestPermissions(arrayOf(Manifest.permission.CAMERA), askCamera)
+            }
             return
         }
         val future = ProcessCameraProvider.getInstance(this)
@@ -731,13 +739,25 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun exifRotation(uri: Uri): Int = try {
-        open(uri)?.use { exifRotation(ExifInterface(it)) } ?: 0
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            open(uri)?.use { exifRotation(ExifInterface(it)) } ?: 0
+        } else {
+            // The stream constructor is Android 7; on 5-6 EXIF comes from a file.
+            val tmp = File(cacheDir, "exif-${System.currentTimeMillis()}.tmp")
+            try {
+                open(uri)?.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                exifRotation(tmp)
+            } finally {
+                tmp.delete()
+            }
+        }
     } catch (e: Exception) {
         0
     }
 
     private fun exifRotation(file: File): Int = try {
-        file.inputStream().use { exifRotation(ExifInterface(it)) }
+        // The path constructor is the only one that exists on Android 5-6.
+        exifRotation(ExifInterface(file.absolutePath))
     } catch (e: Exception) {
         0
     }

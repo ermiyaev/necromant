@@ -8,6 +8,7 @@
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:navigationBarColor">#F6FAF7</item>
         <item name="android:windowLightNavigationBar">true</item>
+        <item name="windowBg">#F6FAF7</item>
         <item name="accent">#1F7A4D</item>
         <item name="accentSoft">#E6F4EC</item>
         <item name="muted">#5F6F66</item>
@@ -22,6 +23,7 @@
         <item name="android:windowBackground">#0D1712</item>
         <item name="android:statusBarColor">#0D1712</item>
         <item name="android:navigationBarColor">#0D1712</item>
+        <item name="windowBg">#0D1712</item>
         <item name="accent">#57D08D</item>
         <item name="accentSoft">#163024</item>
         <item name="muted">#8FA79B</item>
