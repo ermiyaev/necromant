@@ -1304,7 +1304,12 @@ pub fn open() -> Result<Printer, String> {
         // travel at so the engine keeps up without the server's buffer filling.
         // Verified on Keenetic: 400 KB/s died at 92% of the page with 10054, and
         // 30 KB/s carried a dense sheet through. The cable needs no brake.
-        let rate = if net { 30.0 * 1024.0 } else { 0.0 };
+        let rate = if net {
+            let engine = stream.len() as f32 / 10.9;
+            (engine * 1.1).clamp(30.0 * 1024.0, 160.0 * 1024.0)
+        } else {
+            0.0
+        };
         let pace: u64 = std::env::var("CAPT_PACE_MS")
             .ok()
             .and_then(|v| v.parse().ok())

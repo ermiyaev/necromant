@@ -786,7 +786,16 @@ impl Printer {
         // verified at: 400 KB/s killed the link at 92% of the page, 30 KB/s
         // carried a dense sheet through. It belongs to the printer, not to the
         // router, so the same number holds on any 9100 server.
-        let rate = if matches!(&self.wire, Wire::Net(_)) { 30.0 * 1024.0 } else { 0.0 };
+        // The feed must stay ahead of the engine: a full sheet is printed in
+        // about eleven seconds, so the bytes of this page divided by that time
+        // is the floor. 30 KB/s is the minimum the print server takes happily,
+        // 160 KB/s is where its buffer starts to give up.
+        let rate = if matches!(&self.wire, Wire::Net(_)) {
+            let engine = stream.len() as f32 / 10.9;
+            (engine * 1.1).clamp(30.0 * 1024.0, 160.0 * 1024.0)
+        } else {
+            0.0
+        };
         // Through the router the TCP window is the flow control: asking for a
         // status between blocks makes the print server drop the link. On the
         // cable there is no such proxy, so the printer's own buffer bit is the
