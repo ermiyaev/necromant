@@ -444,7 +444,9 @@ pub fn open_devices_printers() {
 
 /// The queue's own properties dialog (same one the printer icon opens).
 pub fn printer_properties(name: &str) {
-    let clean = name.replace('"', "");
+    // The name goes into a single-quoted PowerShell string: double any quote,
+    // drop double quotes. Otherwise a queue name could run PowerShell.
+    let clean = name.replace('\'', "''").replace('"', "");
     let script = format!(
         "Start-Process -FilePath 'rundll32.exe' -ArgumentList 'printui.dll,PrintUIEntry /o /n \"{clean}\"'"
     );

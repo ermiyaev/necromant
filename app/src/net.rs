@@ -577,6 +577,9 @@ fn handle(mut stream: TcpStream, port: u16) -> Result<(), std::io::Error> {
             content_length = rest.trim().parse().unwrap_or(0);
         }
     }
+    if content_length > 200 * 1024 * 1024 {
+        return Ok(());
+    }
     let mut body = raw[header_end..].to_vec();
     while body.len() < content_length {
         let n = stream.read(&mut buf)?;
@@ -594,10 +597,18 @@ fn handle(mut stream: TcpStream, port: u16) -> Result<(), std::io::Error> {
     let reply = match op {
         Some(0x000B) => printer_attributes(port, request_id),
         Some(0x0002) | Some(0x0005) | Some(0x0006) | Some(0x0004) => {
-            if matches!(op, Some(0x0002) | Some(0x0006)) && !document.is_empty() {
-                let _ = store_job(document, &attributes);
+            // A page that could not be written to the spool folder is lost;
+            // saying «accepted» would leave the phone believing it printed.
+            let stored = if matches!(op, Some(0x0002) | Some(0x0006)) && !document.is_empty() {
+                store_job(document, &attributes).is_ok()
+            } else {
+                true
+            };
+            if stored {
+                job_reply(request_id)
+            } else {
+                status_reply(request_id, 0x0500)
             }
-            job_reply(request_id)
         }
         Some(0x0008) => status_reply(request_id, 0x0000),
         Some(0x0009) | Some(0x000A) => status_reply(request_id, 0x0000),
