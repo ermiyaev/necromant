@@ -151,16 +151,86 @@ Canon, LBP-810 — товарные знаки Canon Inc.; проект с Canon
 
 ## English
 
-**Necromant** revives a Canon LBP-810 on Windows 10/11. It creates an ordinary
-printer queue backed by `Microsoft Print To PDF` with a file port, lets Word,
-Excel or a browser lay out the page, then renders the finished PDF at 600 dpi and
-sends it to the printer over CAPT 1 — the protocol its 2007 firmware actually
-understands. `.docx` files dropped into the window are laid out by Word itself,
-so formatting survives. Russian and English interface, tray mode, autostart,
-diagnostics without paper. The Android app prints the same way (PC capsule,
-router print server or OTG cable) and runs on Android 5.0+. Our code is under
-PolyForm Noncommercial 1.0.0: free for personal and non-commercial use,
-commercial use needs the author's permission. Canon drivers remain Canon's.
+**Necromant** brings a Canon LBP-810 back to life on Windows 10/11 and on modern
+Android — without the 2007 driver Canon stopped shipping and will never rewrite.
+It is not a driver wrapper: the printer's own language is spoken directly.
+
+![Necromant on a desk with the printer](art/publishing/2-monitor-printer.png)
+
+### Why it exists
+
+The LBP-810 is a host-based CAPT printer: the page is rendered on the computer
+and sent to the printer as a compressed raster stream, with a short status
+exchange before every page. Canon's last driver is 32-bit; a 64-bit Windows
+spooler cannot load it, so a working laser printer turns into a brick. The
+protocol, however, is simple and documented well enough to speak it from our own
+code — for SCoA models (LBP-800/810/1120/1210/3200) the whole pipeline is
+implemented and tested on real hardware.
+
+### How the Windows capsule prints
+
+1. It creates an ordinary queue, **«Некромант»**, on top of
+   `Microsoft Print To PDF` whose port is a file:
+   `C:\ProgramData\Necromant-LBP810\port\job.pdf`.
+2. Word, Excel, Chrome or any PDF viewer print into it as into a normal printer.
+   Windows lays the page out itself and quietly drops a finished PDF into that
+   file.
+3. The capsule picks the file up, renders pages at 600 dpi and streams them to
+   the printer over CAPT 1, waiting for the sheet to pass before the next one.
+4. A `.docx` dropped into the window is laid out by Word itself (hidden, read
+   only), so headings, tables, images and margins survive.
+
+### Android
+
+The same engine, three ways to reach the printer:
+
+- **through the computer** — the capsule in the same network accepts a finished
+  PDF (IPP, port 6310) and prints it: 5–6 pages per minute;
+- **through a router** — the printer in the router's USB port with a RAW/JetDirect
+  print server (port 9100) and bidirectional exchange: 2–3 pages per minute;
+- **over an OTG cable** — the printer plugged straight into the phone, the
+  fastest route.
+
+The app also has a print queue with thumbnails and a viewer, a pre-print preview
+with contrast, copies, page range and quality, a document scanner (perspective
+crop, «Документ», «Текст», «Свет», «Без теней», «Без почерка»), and a guide with
+per-router setup steps. Android 5.0 and newer, 32- and 64-bit devices.
+
+### Requirements
+
+- Windows 10 or 11, 64-bit; Canon LBP-810 on USB. Administrator rights once, to
+  create the queue. Microsoft Word only if exact `.docx` layout is needed.
+- Android 5.0+, a printer reachable one of the three ways above.
+- A router print server must pass the printer's replies back: the CAPT exchange
+  is a conversation, not a one-way pipe.
+
+### Installing the APK
+
+Play Protect may offer to scan a build it has never seen: press **Scan** (not
+"install without scanning"). The check takes a few seconds; after it the same
+file is known for everyone who downloads it. A new version is a new file, so the
+question repeats once per release — this is normal for any app distributed
+outside a store.
+
+### What it deliberately does not do
+
+- It contains no Canon files and no Canon driver: the printer is found by USB
+  identifiers and driven by our own protocol code.
+- It sends nothing outside your local network: no accounts, no analytics, no
+  telemetry.
+- It does not speak Hi-SCoA (LBP-2900/3000/3010/…): those models use a different
+  page format and need their own encoder.
+
+### License and contacts
+
+Code: **PolyForm Noncommercial 1.0.0** — free for personal, educational and
+non-commercial use; selling the app or embedding it into a paid product requires
+the author's permission. Third-party components are listed in `NOTICE.md`, what
+the app does with data is in `PRIVACY.md`. Canon and LBP-810 are trademarks of
+Canon Inc.; the project is not affiliated with Canon.
+
+Author: Evgeny Ermiyaev (ermiyaev), Telegram
+[@stmatrixx](https://t.me/stmatrixx), eugene.ermiyaev@gmail.com.
 
 ## Материалы для публикации
 
