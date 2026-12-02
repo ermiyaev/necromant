@@ -1,10 +1,21 @@
-# Некромант — печать на Canon LBP-810 в Windows 10 и 11
+# Некромант — печать на Canon LBP-810 в Windows 10/11 и Android 5+
 
 Капсула для Windows и приложение для Android, которые возвращают к жизни
 принтер 2007 года: современные системы его больше не поддерживают, а печатать
 нужно. Программа создаёт обычный принтер, который видят
 Word, Excel и браузер, забирает готовые страницы и отправляет их в LBP-810
 напрямую — своим кодом, без мёртвого драйвера.
+
+## Скачать
+
+| Платформа | Файл | Что это |
+|---|---|---|
+| **Windows 10/11** | [Necromant-capsule-0.13.56.exe](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-capsule-0.13.56.exe) | капсула, работает без установки · [zip с лицензией и README](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.13.56-portable.zip) |
+| **Android 5.0+** | [Necromant-0.11.96.apk](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.11.96.apk) | приложение, 22 МБ, 32 и 64 бита |
+
+Все версии, изменения и старые сборки — в [Releases](https://github.com/ermiyaev/necromant/releases).
+Скачал, поставил, печатаешь: установка занимает пару минут и описана ниже
+(для Android — с одной оговоркой про проверку Google Play).
 
 <p align="center">
   <img src="art/publishing/1-phone-app.png" width="62%" alt="Некромант на телефоне рядом с принтером" />
