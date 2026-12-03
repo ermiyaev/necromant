@@ -911,17 +911,15 @@ pub fn open() -> Result<Printer, String> {
                     if std::env::var_os("CAPT_DEBUG").is_some() {
                         eprintln!("  {op:#06x} <- {}", hex(&packet));
                     }
-                    // This firmware answers a status or info request with a
-                    // packet whose opcode is not an exact echo: 0xA0A0 may be
-                    // answered by 0xA1A0, and 0xA1A1 by 0xA0A1. Both bytes are
-                    // always 0xA0 or 0xA1, so any such packet is the answer.
                     // The firmware answers with the opcode bytes swapped
-                    // (0xE0A5 -> a5 e0) or with a neighbouring opcode
-                    // (0xA1A1 -> a0 a1). What is constant is the low byte of the
-                    // command somewhere in the reply's two bytes.
-                    let low = (op & 0xff) as u8;
-                    let is_reply = packet.len() >= 4 && (packet[0] == low || packet[1] == low);
-                    if is_reply {
+                    // (0xE0A5 -> a5 e0) or, for 0xA1A1, exactly. Measured on
+                    // the cable and through the router: 0xA0A0 -> a0 a0,
+                    // 0xA0A1 -> a1 a0, 0xA1A1 -> a1 a1, 0xE0A0 -> a0 e0.
+                    // Anything else is a stale or foreign packet and must not
+                    // be read as this command's answer: 0xA0A0 and 0xE0A0
+                    // share a byte, and a mismatched parse is a silent lie
+                    // about the printer's state.
+                    if is_reply_to(op, &packet) {
                         return Ok(packet[4..].to_vec());
                     }
                     seen.push(hex(&packet));
@@ -1596,6 +1594,18 @@ fn hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(" ")
 }
 
+/// Whether `packet` is the answer to `op`. The firmware sends the two opcode
+/// bytes either in command order or swapped, and nothing else; a packet that
+/// does neither belongs to another command (or to the previous job).
+fn is_reply_to(op: u16, packet: &[u8]) -> bool {
+    if packet.len() < 4 {
+        return false;
+    }
+    let lo = (op & 0xff) as u8;
+    let hi = (op >> 8) as u8;
+    (packet[0] == lo && packet[1] == hi) || (packet[0] == hi && packet[1] == lo)
+}
+
 // ---------- Page pipeline ----------
 
 /// A4 geometry the LBP-810 driver uses at 600 dpi: 112 px side margins,
@@ -2147,6 +2157,22 @@ pub fn print_image_if_lbp(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The four replies measured on the real LBP-810 through the router, and
+    /// the near-miss that broke the old "any matching byte" rule.
+    #[test]
+    fn a_reply_is_recognised_only_by_its_own_opcode() {
+        assert!(is_reply_to(0xA0A0, &[0xa0, 0xa0, 0x16, 0x00]));
+        assert!(is_reply_to(0xA0A1, &[0xa1, 0xa0, 0x16, 0x00]));
+        assert!(is_reply_to(0xA1A1, &[0xa1, 0xa1, 0x14, 0x00]));
+        assert!(is_reply_to(0xE0A0, &[0xa0, 0xe0, 0x06, 0x00]));
+        // The old rule read this basic-status answer as 0xA0A0 as well, because
+        // both bytes are 0xA0/E0 in some order.
+        assert!(!is_reply_to(0xA0A0, &[0xa0, 0xe0, 0x06, 0x00]));
+        assert!(!is_reply_to(0xE0A0, &[0xa0, 0xa0, 0x16, 0x00]));
+        // A packet too short to carry an opcode is never an answer.
+        assert!(!is_reply_to(0xA0A0, &[0xa0, 0xa0]));
+    }
 
     fn decode(stream: &[u8], width: usize, rows: usize) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::with_capacity(width * rows);
