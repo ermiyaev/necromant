@@ -589,6 +589,15 @@ fn handle(mut stream: TcpStream, port: u16) -> Result<(), std::io::Error> {
         body.extend_from_slice(&buf[..n]);
     }
     body.truncate(content_length.max(body.len().min(body.len())));
+    // A connection that dies while the document is still uploading is not a
+    // finished job. Accepting it stores half a PDF and prints a blank sheet
+    // while the phone believes it printed; captppd refuses such a page with
+    // "unexpected EOF" instead. Fire-and-forget requests (no Content-Length)
+    // stay accepted: there is nothing to compare against.
+    let complete = content_length == 0 || body.len() >= content_length;
+    if content_length > 0 && body.len() > content_length {
+        body.truncate(content_length);
+    }
 
     let (op, request_id, attributes) = parse_request(&body);
     let document_at = end_of_attributes(&body).map(|i| i + 1).unwrap_or(body.len());
@@ -600,7 +609,7 @@ fn handle(mut stream: TcpStream, port: u16) -> Result<(), std::io::Error> {
             // A page that could not be written to the spool folder is lost;
             // saying «accepted» would leave the phone believing it printed.
             let stored = if matches!(op, Some(0x0002) | Some(0x0006)) && !document.is_empty() {
-                store_job(document, &attributes).is_ok()
+                complete && store_job(document, &attributes).is_ok()
             } else {
                 true
             };
@@ -888,4 +897,68 @@ fn printer_attributes(port: u16, request_id: u32) -> Vec<u8> {
     string_attribute(&mut out, 0x44, "pdl-override-supported", "attempted");
     out.push(0x03);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    /// A Print-Job request whose body really ends after `doc`.
+    fn print_job(declared: usize, doc: &[u8]) -> Vec<u8> {
+        let mut body = Vec::new();
+        body.extend_from_slice(&[0x02, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x07]);
+        body.push(0x01);
+        body.push(0x47);
+        body.extend_from_slice(&[0x00, 0x12]);
+        body.extend_from_slice(b"attributes-charset");
+        body.extend_from_slice(&[0x00, 0x05]);
+        body.extend_from_slice(b"utf-8");
+        body.push(0x03);
+        body.extend_from_slice(doc);
+
+        // declared == 0 means "be honest about the length".
+        let declared = if declared == 0 { body.len() } else { declared };
+
+        let mut raw = format!(
+            "POST /ipp/print HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/ipp\r\n\
+             Content-Length: {declared}\r\nConnection: close\r\n\r\n"
+        )
+        .into_bytes();
+        raw.extend_from_slice(&body);
+        raw
+    }
+
+    /// Run one request through `handle` and return the IPP status code.
+    fn status_of(raw: Vec<u8>) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::thread::spawn(move || {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream.write_all(&raw).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).ok();
+            let mut answer = Vec::new();
+            stream.read_to_end(&mut answer).ok();
+            answer
+        });
+        let (stream, _) = listener.accept().unwrap();
+        handle(stream, 6310).unwrap();
+        let answer = client.join().unwrap();
+        let at = find(&answer, b"\r\n\r\n").expect("no headers") + 4;
+        u16::from_be_bytes([answer[at + 2], answer[at + 3]])
+    }
+
+    #[test]
+    fn a_body_cut_short_is_refused_not_printed() {
+        // The phone said 200 bytes and died after 20: half a PDF would print a
+        // blank sheet, exactly what captppd answers with "unexpected EOF".
+        let doc = b"%PDF-1.7 0000000000";
+        assert_eq!(status_of(print_job(200, doc)), 0x0500);
+    }
+
+    #[test]
+    fn a_whole_body_is_not_treated_as_cut_short() {
+        let doc = b"%PDF-1.7 test";
+        assert_ne!(status_of(print_job(0, doc)), 0x0500);
+    }
 }
