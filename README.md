@@ -10,12 +10,22 @@ Word, Excel и браузер, забирает готовые страницы 
 
 | Платформа | Файл | Что это |
 |---|---|---|
-| **Windows 10/11** | [Necromant-capsule-0.13.57.exe](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-capsule-0.13.57.exe) | капсула, работает без установки · [zip с лицензией и README](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.13.57-portable.zip) |
-| **Android 5.0+** | [Necromant-0.11.97.apk](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.11.97.apk) | приложение, 22 МБ, 32 и 64 бита |
+| **Windows 10/11** | [Necromant-capsule.exe](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-capsule.exe) | капсула, работает без установки · [zip с лицензией и README](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-portable.zip) |
+| **Android 5.0+** | [Necromant.apk](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant.apk) | приложение, 22 МБ, 32 и 64 бита |
 
 Все версии, изменения и старые сборки — в [Releases](https://github.com/ermiyaev/necromant/releases).
 Скачал, поставил, печатаешь: установка занимает пару минут и описана ниже
 (для Android — с одной оговоркой про проверку Google Play).
+
+### Обновления без магазина
+
+Магазина у приложения нет, но обновляться вручную не обязательно: [Obtainium](https://obtainium.imranr.dev)
+следит за релизами на GitHub и сам предлагает новую версию.
+
+1. Установить Obtainium.
+2. «Добавить приложение» → вставить ссылку https://github.com/ermiyaev/necromant/releases
+3. Разрешить проверку обновлений. Дальше новые версии приходят сами, без магазина и без аккаунта.
+
 
 > **Не только LBP-810.** Движок рассчитан на всё семейство CAPT 1 (SCoA), и в
 > таблице моделей уже есть **LBP-800, LBP-810, LBP-1120, LBP-1210, LBP-3200**.
@@ -239,6 +249,10 @@ Play Protect may offer to scan a build it has never seen: press **Scan** (not
 file is known for everyone who downloads it. A new version is a new file, so the
 question repeats once per release — this is normal for any app distributed
 outside a store.
+
+Updates without a store: [Obtainium](https://obtainium.imranr.dev) can watch the
+[releases page](https://github.com/ermiyaev/necromant/releases) and offer each new
+version by itself — no account, no store, no manual downloading.
 
 ### What it deliberately does not do
 
