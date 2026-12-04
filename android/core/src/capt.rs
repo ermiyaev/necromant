@@ -42,6 +42,10 @@ const NO_PICKUP: &str =
 const PAGE_REJECTED: &str =
     "Принтер отклонил страницу: проверьте, что в лотке A4 и что нет замятия.";
 
+/// One retry for a rejected sheet; a second refusal means the paper path, not
+/// the data, and another try would only cost a sheet.
+const PAGE_ATTEMPTS: usize = 2;
+
 impl Status {
     fn from_reply(payload: &[u8]) -> Status {
         let at = |i: usize| payload.get(i).copied().unwrap_or(0);
@@ -642,7 +646,21 @@ impl Printer {
         final_sheet: bool,
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
-        let result = self.send_page_inner(lines, line_size, rows, final_sheet, cancel);
+        // A page the controller threw away never got toner: send it once more
+        // instead of failing the document, the way the reference driver does.
+        let mut attempt = 0usize;
+        let result = loop {
+            let result = self.send_page_inner(lines, line_size, rows, final_sheet, cancel);
+            let retry = matches!(&result, Err(e) if e == PAGE_REJECTED) && attempt + 1 < PAGE_ATTEMPTS;
+            if !retry {
+                break result;
+            }
+            attempt += 1;
+            let _ = self.packet(0xE0A9, &[]);
+            self.job_open = false;
+            self.sent = 0;
+            std::thread::sleep(Duration::from_millis(800));
+        };
         if final_sheet || result.is_err() {
             let _ = self.packet(0xE0A9, &[]);
             self.job_open = false;
