@@ -10,8 +10,8 @@ Word, Excel и браузер, забирает готовые страницы 
 
 | Платформа | Файл | Что это |
 |---|---|---|
-| **Windows 10/11** | [Necromant-capsule-0.13.56.exe](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-capsule-0.13.56.exe) | капсула, работает без установки · [zip с лицензией и README](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.13.56-portable.zip) |
-| **Android 5.0+** | [Necromant-0.11.96.apk](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.11.96.apk) | приложение, 22 МБ, 32 и 64 бита |
+| **Windows 10/11** | [Necromant-capsule-0.13.57.exe](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-capsule-0.13.57.exe) | капсула, работает без установки · [zip с лицензией и README](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.13.57-portable.zip) |
+| **Android 5.0+** | [Necromant-0.11.97.apk](https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-0.11.97.apk) | приложение, 22 МБ, 32 и 64 бита |
 
 Все версии, изменения и старые сборки — в [Releases](https://github.com/ermiyaev/necromant/releases).
 Скачал, поставил, печатаешь: установка занимает пару минут и описана ниже
