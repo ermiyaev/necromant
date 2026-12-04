@@ -76,6 +76,18 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/linkGithub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:text="@string/help_about_github"
+                android:textColor="?attr/accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/linkMail"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

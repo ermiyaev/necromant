@@ -158,6 +158,7 @@
     <string name="help_about_title">Об авторе</string>
     <string name="help_about_text">«Некромант» делает Евгений Ермияев (ermiyaev). Программа бесплатная, без рекламы и сбора данных. Исходники открыты; для коммерческого использования нужно разрешение автора. Замечания, идеи и вопросы — пишите напрямую.</string>
     <string name="help_about_telegram">Telegram: @stmatrixx</string>
+    <string name="help_about_github">GitHub: github.com/ermiyaev/necromant</string>
     <string name="help_about_mail">Почта: eugene.ermiyaev@gmail.com</string>
 
     <string name="help_host_title">Через компьютер</string>

@@ -27,6 +27,7 @@ class HelpActivity : Activity() {
             "https://openwrt.org/docs/guide-user/services/print_server/p910nd.server",
         )
         link(R.id.linkTelegram, "https://t.me/stmatrixx")
+        link(R.id.linkGithub, "https://github.com/ermiyaev/necromant")
         link(R.id.linkMail, "mailto:eugene.ermiyaev@gmail.com")
         link(
             R.id.linkKeenetic,

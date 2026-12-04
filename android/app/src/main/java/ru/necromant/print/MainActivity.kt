@@ -241,24 +241,34 @@ class MainActivity : Activity() {
     /** Who made the program, and how to reach him: the signature is the way in. */
     private fun showAuthor() {
         val mail = "eugene.ermiyaev@gmail.com"
+        val links = arrayOf(
+            "Telegram: @stmatrixx",
+            "GitHub: github.com/ermiyaev/necromant",
+            "Почта: $mail",
+        )
         android.app.AlertDialog.Builder(this)
             .setTitle(getString(R.string.app_name))
             .setMessage(
                 "Евгений Ермияев (ermiyaev)\n\n" +
                     "Telegram: @stmatrixx\n" +
+                    "GitHub: github.com/ermiyaev/necromant\n" +
                     "Почта: $mail\n\n" +
                     "Программа бесплатная, без рекламы и сбора данных. " +
                     "Замечания и идеи — пишите.",
             )
-            .setPositiveButton("Telegram") { _, _ ->
-                startActivity(
-                    Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://t.me/stmatrixx")),
-                )
-            }
-            .setNeutralButton("Почта") { _, _ ->
-                startActivity(
-                    Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:$mail")),
-                )
+            .setItems(links) { _, which ->
+                if (which == 2) {
+                    startActivity(
+                        Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:$mail")),
+                    )
+                } else {
+                    val url = if (which == 0) {
+                        "https://t.me/stmatrixx"
+                    } else {
+                        "https://github.com/ermiyaev/necromant"
+                    }
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                }
             }
             .setNegativeButton("Закрыть", null)
             .show()

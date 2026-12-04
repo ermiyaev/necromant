@@ -2407,6 +2407,16 @@ impl App {
                 }
                 if ui
                     .link(
+                        RichText::new("GitHub: github.com/ermiyaev/necromant")
+                            .size(12.5)
+                            .color(GREEN),
+                    )
+                    .clicked()
+                {
+                    sys::open_url("https://github.com/ermiyaev/necromant");
+                }
+                if ui
+                    .link(
                         RichText::new("Почта: eugene.ermiyaev@gmail.com")
                             .size(12.5)
                             .color(GREEN),
