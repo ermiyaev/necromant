@@ -1339,6 +1339,35 @@ class PrintActivity : Activity() {
 
     /** Put the current job into the print queue: no printer needed right now. */
     private fun queueCurrent() {
+        // A collage is one sheet made of many photos: it has to go to the queue
+        // as that sheet, not as whichever photo happened to be under the finger.
+        val collage = if (collageOn) collagePreview.snapshot() else null
+        if (collage != null) {
+            if (collage.photos.isEmpty()) {
+                toast("В коллаже нет фотографий")
+                return
+            }
+            if (busy || collageBusy) return
+            busy = true
+            Thread {
+                val pdf = try {
+                    composeCollage(collage)
+                } catch (e: Exception) {
+                    null
+                }
+                val added = pdf?.let {
+                    QueueStore.addBytes(this, it, "Коллаж · ${collage.photos.size} фото")
+                }
+                runOnUiThread {
+                    busy = false
+                    toast(
+                        if (added != null) "В очереди: ${added.name}, ${added.pages} стр."
+                        else "Не удалось поставить в очередь",
+                    )
+                }
+            }.start()
+            return
+        }
         val pdf = currentPdf() ?: run {
             toast("Этот файл не подготовлен к печати")
             return
