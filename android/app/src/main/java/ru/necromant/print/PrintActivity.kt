@@ -1012,10 +1012,10 @@ class PrintActivity : Activity() {
             )
             modeRow.visibility = if (on) View.VISIBLE else View.GONE
             styleModes(gridButton, freeButton, collageView.grid)
-            // In collage mode the scan's own save row would only confuse: the
-            // collage has its own «В галерею» and «PDF» a line above.
-            findViewById<View>(R.id.saveRow).visibility =
-                if (on) View.GONE else View.VISIBLE
+            // Do not touch the activity's rows from here: this dialog sits on
+            // top of them, and hiding the scan's save/print row made it
+            // disappear for good after closing the full-screen view. The
+            // activity's own collage state is applied on dismiss.
             nav.visibility = if (!on && (items.size > 1 || items[current].isImage)) {
                 View.VISIBLE
             } else {
