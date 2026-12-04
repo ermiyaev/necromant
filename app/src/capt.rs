@@ -304,6 +304,12 @@ impl Status {
     pub fn unit_reserved(&self) -> bool {
         self.basic & 0x40 == 0
     }
+    /// 0x04 is `CMD_BUSY`: the controller refuses a command while it is still
+    /// chewing the previous one. libcapt treats it as fatal; naming it at least
+    /// tells a person the printer is alive but stuck, not silent.
+    pub fn command_busy(&self) -> bool {
+        self.basic & 0x04 != 0
+    }
     /// 0x04 of the controller byte: the printer threw the page away.
     pub fn rejected(&self) -> bool {
         self.controller & 0x40 != 0
@@ -1033,7 +1039,8 @@ pub fn open() -> Result<Printer, String> {
         progress: &mut dyn FnMut(&str, f32),
         cancel: &AtomicBool,
     ) -> Result<(), String> {
-        let start = Instant::now();
+        let mut start = Instant::now();
+        let mut windows = 0u32;
         loop {
             if cancel.load(Ordering::Relaxed) {
                 return Err(CANCELLED.into());
@@ -1042,9 +1049,17 @@ pub fn open() -> Result<Printer, String> {
             if basic & 0x02 != 0 {
                 // Bit 0x02 flashes for a moment while the controller moves from
                 // one sheet to the next (seen as 0x1a right after 0xD0A2). Only a
-                // refusal that stays is a real one.
+                // refusal that stays is a real one. A standing refusal is not the
+                // end either: libcapt simply asks again, and a printer that was
+                // still finishing the previous sheet comes back by itself. A
+                // fixed number of windows keeps a wedged controller from turning
+                // one job into an endless wait.
                 if start.elapsed() > Duration::from_secs(5) {
-                    return Err("Принтер не готов принимать данные (бит 0x02 в статусе).".into());
+                    if windows >= NOT_READY_WINDOWS {
+                        return Err(NOT_READY_STUCK.into());
+                    }
+                    windows += 1;
+                    start = Instant::now();
                 }
                 std::thread::sleep(Duration::from_millis(50));
                 continue;
@@ -1127,7 +1142,24 @@ pub fn open() -> Result<Printer, String> {
         progress: &mut dyn FnMut(&str, f32),
         cancel: &AtomicBool,
     ) -> Result<Status, String> {
-        let result = self.send_page_inner(stream, line_size, rows, final_sheet, progress, cancel);
+        // A page the printer refused is worth one more try: the sheet that was
+        // rejected never got toner, and the driver this protocol comes from
+        // resends it instead of failing the whole document. The retry is a
+        // fresh claim, so the page number comes from the printer again.
+        let mut attempt = 0usize;
+        let result = loop {
+            let result = self.send_page_inner(stream, line_size, rows, final_sheet, progress, cancel);
+            let retry = matches!(&result, Err(e) if retryable_page(e)) && attempt + 1 < PAGE_ATTEMPTS;
+            if !retry {
+                break result;
+            }
+            attempt += 1;
+            progress("Принтер не принял страницу — повторяю", 0.13);
+            let _ = self.packet(0xE0A9, &[]);
+            self.job_open = false;
+            self.sent = 0;
+            std::thread::sleep(Duration::from_millis(800));
+        };
         // The unit stays ours until the document ends: the printer numbers its
         // pages inside one job, and a release between sheets stops the engine.
         if final_sheet || result.is_err() {
@@ -1180,6 +1212,9 @@ pub fn open() -> Result<Printer, String> {
                 "Принтер сообщает об ошибке контроллера (basic {:#04x}). Выключите и включите его.",
                 before.basic
             ));
+        }
+        if before.command_busy() {
+            return Err(COMMAND_BUSY.into());
         }
         if let Some(fault) = before.engine_fault() {
             return Err(format!("Печать невозможна: {fault}."));
@@ -1460,6 +1495,9 @@ pub fn open() -> Result<Printer, String> {
                 "Принтер сообщил об ошибке после страницы (basic {:#04x}).",
                 last.basic
             ));
+        }
+        if last.command_busy() {
+            return Err(COMMAND_BUSY.into());
         }
         if !delivered {
             // Engine faults explain a page that never moved; a jam or an open
@@ -2096,6 +2134,30 @@ pub const ONLINE_REFUSED: &str = "Принтер не вышел в онлайн
 /// Controller bit 0x40: the printer threw the page away instead of printing it.
 pub const PAGE_REJECTED: &str = "Принтер отклонил страницу (controller 0x40): данные дошли, но контроллер отказался их печатать. Так бывает после сбоя предыдущего задания — выключите и включите принтер и повторите.";
 
+/// How many times one page is offered before the job is called failed. The
+/// reference driver resends a rejected page; a third attempt is already a sign
+/// that something is wrong with the paper path, not with the data.
+const PAGE_ATTEMPTS: usize = 2;
+
+/// A page the controller threw away is worth another try: the sheet never got
+/// toner, and the driver this protocol comes from resends it instead of failing
+/// the document. Every other error (no paper, jam, offline, stuck buffer) ends
+/// the same way when repeated and only wastes a sheet.
+fn retryable_page(error: &str) -> bool {
+    error == PAGE_REJECTED
+}
+
+/// Basic bit 0x04: the controller answers «busy» to every command.
+pub const COMMAND_BUSY: &str = "Принтер отвечает «занят» на все команды (basic 0x04): контроллер не может освободиться сам. Выключите принтер кнопкой, подождите пять секунд и включите снова.";
+
+/// Basic bit 0x02 stays set far longer than any sheet transition lasts.
+pub const NOT_READY_STUCK: &str = "Принтер больше минуты не готов принимать данные (бит 0x02 в статусе не снимается). Выключите его кнопкой, подождите пять секунд и включите снова.";
+
+/// How many five-second windows of a standing 0x02 are waited out before the
+/// job gives up. Twelve windows is a minute: longer than a cold start or the
+/// tail of the previous sheet, shorter than a person's patience.
+pub const NOT_READY_WINDOWS: u32 = 12;
+
 /// The person pressed "Отменить" while the page was going out.
 pub const CANCELLED: &str = "Печать отменена. Принтер получил команду сбросить недописанную страницу.";
 
@@ -2161,8 +2223,7 @@ mod tests {
     /// The four replies measured on the real LBP-810 through the router, and
     /// the near-miss that broke the old "any matching byte" rule.
     #[test]
-    fn a_reply_is_recognised_only_by_its_own_opcode() {
-        assert!(is_reply_to(0xA0A0, &[0xa0, 0xa0, 0x16, 0x00]));
+    fn a_reply_is_recognised_only_by_its_own_opcode() {        assert!(is_reply_to(0xA0A0, &[0xa0, 0xa0, 0x16, 0x00]));
         assert!(is_reply_to(0xA0A1, &[0xa1, 0xa0, 0x16, 0x00]));
         assert!(is_reply_to(0xA1A1, &[0xa1, 0xa1, 0x14, 0x00]));
         assert!(is_reply_to(0xE0A0, &[0xa0, 0xe0, 0x06, 0x00]));
@@ -2172,6 +2233,17 @@ mod tests {
         assert!(!is_reply_to(0xE0A0, &[0xa0, 0xa0, 0x16, 0x00]));
         // A packet too short to carry an opcode is never an answer.
         assert!(!is_reply_to(0xA0A0, &[0xa0, 0xa0]));
+    }
+
+    /// A rejected sheet is the one error worth resending: everything else ends
+    /// the same way twice and only costs paper.
+    #[test]
+    fn only_a_rejected_page_is_worth_another_try() {
+        assert!(retryable_page(PAGE_REJECTED));
+        assert!(!retryable_page(BUFFER_STUCK));
+        assert!(!retryable_page(NOT_READY_STUCK));
+        assert!(!retryable_page(ONLINE_REFUSED));
+        assert!(!retryable_page("Принтер отключился во время обмена."));
     }
 
     fn decode(stream: &[u8], width: usize, rows: usize) -> Vec<u8> {
