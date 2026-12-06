@@ -241,7 +241,7 @@ class QueueActivity : Activity() {
     private fun refresh() {
         items = QueueStore.items(this)
         selected.retainAll(items.map { it.id }.toSet())
-        status.text = "Источник: ${QueuePrinter.source(this)}"
+        status.text = getString(R.string.queue_source, QueuePrinter.source(this))
         list.removeAllViews()
         if (items.isEmpty()) {
             selectionBar.visibility = View.GONE
@@ -301,7 +301,7 @@ class QueueActivity : Activity() {
                 )
                 addView(
                     TextView(this@QueueActivity).apply {
-                        text = "страниц: ${item.pages}"
+                        text = getString(R.string.queue_pages_short, item.pages)
                         textSize = 12f
                         setTextColor(muted())
                         setPadding(0, dp(3), 0, 0)
@@ -375,14 +375,14 @@ class QueueActivity : Activity() {
 
     private fun updateSelectionBar() {
         selectionBar.visibility = if (selecting()) View.VISIBLE else View.GONE
-        selectionText.text = "Выбрано: ${selected.size}"
+        selectionText.text = getString(R.string.queue_selected, selected.size)
     }
 
     private fun selectedItems(): List<QueueStore.Item> = items.filter { it.id in selected }
 
     private fun removeOne(item: QueueStore.Item) {
         android.app.AlertDialog.Builder(this)
-            .setMessage("Убрать «${item.name}» из очереди?")
+            .setMessage(getString(R.string.queue_remove_one, item.name))
             .setPositiveButton(R.string.queue_delete) { _, _ ->
                 QueueStore.remove(item)
                 refresh()
@@ -395,7 +395,7 @@ class QueueActivity : Activity() {
         val list = selectedItems()
         if (list.isEmpty()) return
         android.app.AlertDialog.Builder(this)
-            .setMessage("Убрать выбранные (${list.size}) из очереди?")
+            .setMessage(getString(R.string.queue_remove_many, list.size))
             .setPositiveButton(R.string.queue_delete) { _, _ ->
                 list.forEach { QueueStore.remove(it) }
                 selected.clear()
@@ -407,12 +407,12 @@ class QueueActivity : Activity() {
 
     private fun confirmClear() {
         if (items.isEmpty()) {
-            toast("Очередь пуста")
+            toast(getString(R.string.queue_is_empty))
             return
         }
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.queue_clear)
-            .setMessage("Очистить очередь: ${items.size} задани(й)? Файлы будут удалены.")
+            .setMessage(getString(R.string.queue_clear_confirm, items.size))
             .setPositiveButton(R.string.queue_delete) { _, _ ->
                 QueueStore.clear(this)
                 selected.clear()
@@ -446,16 +446,16 @@ class QueueActivity : Activity() {
         data?.data?.let { uris.add(it) }
         var added = 0
         uris.forEach { uri ->
-            val name = uri.lastPathSegment?.substringAfterLast('/') ?: "файл"
+            val name = uri.lastPathSegment?.substringAfterLast('/') ?: getString(R.string.file_default)
             if (QueueStore.add(this, uri, name) != null) added++
         }
-        toast(if (added > 0) "Добавлено: $added" else "Не удалось добавить")
+        toast(if (added > 0) getString(R.string.queue_added, added) else getString(R.string.queue_add_failed))
         refresh()
     }
 
     private fun printQueue() {
         if (items.isEmpty()) {
-            toast("Очередь пуста")
+            toast(getString(R.string.queue_is_empty))
             return
         }
         busy = true
@@ -463,15 +463,15 @@ class QueueActivity : Activity() {
         printButton.alpha = 0.7f
         Thread {
             val failure = QueuePrinter.printAll(this, items) { done, total, name ->
-                runOnUiThread { progress.text = "Печатаю $done из $total: $name…" }
+                runOnUiThread { progress.text = getString(R.string.queue_printing, done, total, name) }
             }
             runOnUiThread {
                 busy = false
                 printButton.text = getString(R.string.print_now)
                 printButton.alpha = 1f
-                progress.text = if (failure.isEmpty()) "Напечатано: ${items.size}" else failure
+                progress.text = if (failure.isEmpty()) getString(R.string.queue_printed, items.size) else failure
                 if (failure.isEmpty()) {
-                    toast("Очередь напечатана")
+                    toast(getString(R.string.queue_printed_all))
                     QueueStore.clear(this)
                     refresh()
                 } else {
@@ -489,25 +489,29 @@ class QueueActivity : Activity() {
             .show()
     }
 
-    private fun mergeAll() = saveMerged(items, "очередь.pdf")
+    private fun mergeAll() = saveMerged(items, getString(R.string.queue_pdf_name))
 
     private fun mergeSelected() {
         val chosen = selectedItems()
         if (chosen.isEmpty()) return
-        saveMerged(chosen, "выбранное.pdf")
+        saveMerged(chosen, getString(R.string.queue_selected_pdf))
         clearSelection()
     }
 
     private fun saveMerged(chosen: List<QueueStore.Item>, fileName: String) {
         val file = QueueStore.merge(this, chosen)
         if (file == null) {
-            toast("Не удалось собрать PDF")
+            toast(getString(R.string.queue_pdf_failed))
             return
         }
         val target = java.io.File(getExternalFilesDir(null) ?: filesDir, fileName)
         file.copyTo(target, overwrite = true)
-        progress.text = "Один файл: ${target.absolutePath} · ${chosen.sumOf { it.pages }} стр."
-        toast("PDF сохранён")
+        progress.text = getString(
+            R.string.queue_single,
+            target.absolutePath,
+            chosen.sumOf { it.pages },
+        )
+        toast(getString(R.string.queue_pdf_saved))
     }
 
     private fun toast(text: String) {

@@ -65,8 +65,10 @@ class MainActivity : Activity() {
         findViewById<android.view.View>(R.id.statusCard).setOnClickListener {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
-        findViewById<TextView>(R.id.appVersion).text =
-            "версия ${packageManager.getPackageInfo(packageName, 0).versionName}"
+        findViewById<TextView>(R.id.appVersion).text = getString(
+            R.string.version_label,
+            packageManager.getPackageInfo(packageName, 0).versionName,
+        )
         findViewById<android.view.View>(R.id.queueCard).setOnClickListener {
             startActivity(Intent(this, QueueActivity::class.java))
         }
@@ -244,18 +246,11 @@ class MainActivity : Activity() {
         val links = arrayOf(
             "Telegram: @stmatrixx",
             "GitHub: github.com/ermiyaev/necromant",
-            "Почта: $mail",
+            getString(R.string.author_mail_item, mail),
         )
         android.app.AlertDialog.Builder(this)
             .setTitle(getString(R.string.app_name))
-            .setMessage(
-                "Евгений Ермияев (ermiyaev)\n\n" +
-                    "Telegram: @stmatrixx\n" +
-                    "GitHub: github.com/ermiyaev/necromant\n" +
-                    "Почта: $mail\n\n" +
-                    "Программа бесплатная, без рекламы и сбора данных. " +
-                    "Замечания и идеи — пишите.",
-            )
+            .setMessage(getString(R.string.author_message, mail))
             .setItems(links) { _, which ->
                 if (which == 2) {
                     startActivity(
@@ -270,7 +265,7 @@ class MainActivity : Activity() {
                     startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
                 }
             }
-            .setNegativeButton("Закрыть", null)
+            .setNegativeButton(R.string.author_close, null)
             .show()
     }
 
@@ -344,7 +339,7 @@ class MainActivity : Activity() {
             applyStatus(0)
             findViewById<TextView>(R.id.statusText).setText(R.string.status_cable)
             findViewById<TextView>(R.id.statusHint).text =
-                "${UsbPrint.describe(cable)} · 5–6 страниц в минуту"
+                "${UsbPrint.describe(cable)} · ${getString(R.string.pages_per_minute)}"
             return
         }
         if (Prefs.mode(this) == "usb") {
@@ -352,7 +347,7 @@ class MainActivity : Activity() {
             applyStatus(1)
             findViewById<TextView>(R.id.statusText).setText(R.string.status_cable_none)
             findViewById<TextView>(R.id.statusHint).text =
-                "Вставьте принтер в телефон через OTG-переходник"
+                getString(R.string.insert_otg)
             return
         }
         if (!printServiceEnabled()) {

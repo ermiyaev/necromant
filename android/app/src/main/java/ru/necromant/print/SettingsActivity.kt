@@ -53,17 +53,19 @@ class SettingsActivity : Activity() {
                 .map { it[0] }
             val hiscoa = rows.filter { it.getOrNull(1) == "Hi-SCoA" }.map { it[0] }
             buildString {
-                append("Ядро печати: ").append(Core.nativeHello())
-                if (ready.isNotEmpty()) append("\nГотово: ").append(ready.joinToString(", "))
+                append(getString(R.string.diag_core, Core.nativeHello()))
+                if (ready.isNotEmpty()) {
+                    append("\n").append(getString(R.string.diag_ready, ready.joinToString(", ")))
+                }
                 if (untested.isNotEmpty()) {
-                    append("\nТот же протокол, не проверено: ").append(untested.joinToString(", "))
+                    append("\n").append(getString(R.string.diag_untested, untested.joinToString(", ")))
                 }
                 if (hiscoa.isNotEmpty()) {
-                    append("\nНужен Hi-SCoA: ").append(hiscoa.joinToString(", "))
+                    append("\n").append(getString(R.string.diag_hiscoa, hiscoa.joinToString(", ")))
                 }
             }
         } catch (e: Throwable) {
-            "Ядро печати не загрузилось: ${e.message}"
+            getString(R.string.diag_core_failed, e.message ?: "")
         }
 
         val host = findViewById<EditText>(R.id.host)
@@ -82,20 +84,18 @@ class SettingsActivity : Activity() {
         fun showUsb() {
             val device = UsbPrint.attached(this)
             usbStatus.text = when {
-                device == null ->
-                    "Кабель не подключён. Вставьте принтер в телефон через OTG-переходник — " +
-                        "печать пойдёт по кабелю, около 11 секунд на лист."
+                device == null -> getString(R.string.usb_not_connected)
                 UsbPrint.hasPermission(this, device) ->
-                    "Найден: ${UsbPrint.describe(device)}. Доступ разрешён, печать пойдёт по кабелю."
+                    getString(R.string.usb_found_allowed, UsbPrint.describe(device))
                 else ->
-                    "Найден: ${UsbPrint.describe(device)}. Нужно разрешение — нажмите кнопку ниже."
+                    getString(R.string.usb_found_need, UsbPrint.describe(device))
             }
         }
         showUsb()
         findViewById<Button>(R.id.usbAllow).setOnClickListener {
             val device = UsbPrint.attached(this)
             if (device == null) {
-                toast("Принтер не подключён кабелем")
+                toast(getString(R.string.usb_none))
                 return@setOnClickListener
             }
             Thread {
@@ -104,8 +104,8 @@ class SettingsActivity : Activity() {
                     session?.close()
                     showUsb()
                     toast(
-                        if (session != null) "Доступ разрешён"
-                        else "Доступ не получен: $reason",
+                        if (session != null) getString(R.string.access_granted)
+                        else getString(R.string.access_failed, reason),
                     )
                 }
             }.start()
@@ -199,13 +199,13 @@ class SettingsActivity : Activity() {
         val routerFound = findViewById<LinearLayout>(R.id.routerFoundList)
         findViewById<Button>(R.id.routerScan).setOnClickListener {
             routerFound.removeAllViews()
-            routerResult.setText("Ищу принтеры в сети…")
+            routerResult.setText(getString(R.string.scanning_net))
             LanScan.start(
                 onFound = { found, name ->
                     runOnUiThread {
                         val row = TextView(this).apply {
                             val where = if (name != null) "$name\n$found:9100" else "$found:9100"
-                            text = "$where · принтер отвечает\nНажмите, чтобы выбрать"
+                            text = getString(R.string.found_printer, where)
                             textSize = 13f
                             setTextColor(0xFF57D08D.toInt())
                             setPadding(0, dp(8), 0, dp(8))
@@ -222,9 +222,9 @@ class SettingsActivity : Activity() {
                     runOnUiThread {
                         routerResult.setText(
                             if (routerFound.childCount == 0) {
-                                "Принтеров не нашлось. Проверьте, что принтер включён и вставлен в USB-порт роутера."
+                                getString(R.string.no_printers)
                             } else {
-                                "Выберите принтер из списка — адрес подставится и проверится."
+                                getString(R.string.choose_printer)
                             },
                         )
                     }
@@ -266,8 +266,8 @@ class SettingsActivity : Activity() {
             d.start { peer ->
                 runOnUiThread {
                     val row = TextView(this).apply {
-                        val state = if (peer.printer) "с принтером" else "без принтера"
-                        text = "${peer.name} · ${peer.host}:${peer.port} · $state\nНажмите, чтобы выбрать"
+                        val state = if (peer.printer) getString(R.string.with_printer) else getString(R.string.without_printer)
+                        text = getString(R.string.peer_line, peer.name, peer.host, peer.port, state)
                         textSize = 13f
                         setTextColor(if (peer.printer) 0xFF57D08D.toInt() else 0xFFC8B26A.toInt())
                         setPadding(0, dp(8), 0, dp(8))
@@ -341,7 +341,7 @@ class SettingsActivity : Activity() {
     private fun sendTestPage() {
         val host = Prefs.host(this)
         if (host.isBlank()) {
-            toast("Сначала укажите адрес компьютера")
+            toast(getString(R.string.need_host))
             return
         }
         val document = android.graphics.pdf.PdfDocument()
@@ -351,16 +351,16 @@ class SettingsActivity : Activity() {
         val paint = android.graphics.Paint().apply { isAntiAlias = true; textSize = 26f }
         page.canvas.drawText("Necromant", 60f, 110f, paint)
         paint.textSize = 15f
-        page.canvas.drawText("Печать с телефона работает.", 60f, 150f, paint)
-        page.canvas.drawText("Найдено и отправлено приложением Necromant.", 60f, 180f, paint)
+        page.canvas.drawText(getString(R.string.test_line1), 60f, 150f, paint)
+        page.canvas.drawText(getString(R.string.test_line2), 60f, 180f, paint)
         document.finishPage(page)
         val out = java.io.ByteArrayOutputStream()
         document.writeTo(out)
         document.close()
         val pdf = out.toByteArray()
-        toast("Отправляю пробную страницу…")
+        toast(getString(R.string.test_sending))
         Thread {
-            val answer = Ipp.send(host, Prefs.port(this), pdf, "Пробная страница") ?: "Отправлено"
+            val answer = Ipp.send(host, Prefs.port(this), pdf, getString(R.string.test_title)) ?: getString(R.string.sent)
             Prefs.setLastResult(this, answer)
             runOnUiThread { toast(answer) }
         }.start()

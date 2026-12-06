@@ -253,4 +253,55 @@
     <string name="theme_light">Светлая</string>
     <string name="ok">Связь есть</string>
     <string name="fail">Нет связи</string>
+
+    <string name="version_label">версия %1$s</string>
+    <string name="pages_per_minute">5–6 страниц в минуту</string>
+    <string name="insert_otg">Вставьте принтер в телефон через OTG-переходник</string>
+    <string name="author_close">Закрыть</string>
+    <string name="author_mail_item">Почта: %1$s</string>
+    <string name="author_message">Евгений Ермияев (ermiyaev)\n\nTelegram: @stmatrixx\nGitHub: github.com/ermiyaev/necromant\nПочта: %1$s\n\nПрограмма бесплатная, без рекламы и сбора данных. Замечания и идеи — пишите.</string>
+
+    <string name="diag_core">Ядро печати: %1$s</string>
+    <string name="diag_ready">Готово: %1$s</string>
+    <string name="diag_untested">Тот же протокол, не проверено: %1$s</string>
+    <string name="diag_hiscoa">Нужен Hi-SCoA: %1$s</string>
+    <string name="diag_core_failed">Ядро печати не загрузилось: %1$s</string>
+    <string name="usb_not_connected">Кабель не подключён. Вставьте принтер в телефон через OTG-переходник — печать пойдёт по кабелю, около 11 секунд на лист.</string>
+    <string name="usb_found_allowed">Найден: %1$s. Доступ разрешён, печать пойдёт по кабелю.</string>
+    <string name="usb_found_need">Найден: %1$s. Нужно разрешение — нажмите кнопку ниже.</string>
+    <string name="usb_none">Принтер не подключён кабелем</string>
+    <string name="access_granted">Доступ разрешён</string>
+    <string name="access_failed">Доступ не получен: %1$s</string>
+    <string name="scanning_net">Ищу принтеры в сети…</string>
+    <string name="found_printer">%1$s · принтер отвечает\nНажмите, чтобы выбрать</string>
+    <string name="no_printers">Принтеров не нашлось. Проверьте, что принтер включён и вставлен в USB-порт роутера.</string>
+    <string name="choose_printer">Выберите принтер из списка — адрес подставится и проверится.</string>
+    <string name="with_printer">с принтером</string>
+    <string name="without_printer">без принтера</string>
+    <string name="peer_line">%1$s · %2$s:%3$d · %4$s\nНажмите, чтобы выбрать</string>
+    <string name="need_host">Сначала укажите адрес компьютера</string>
+    <string name="test_line1">Печать с телефона работает.</string>
+    <string name="test_line2">Найдено и отправлено приложением Necromant.</string>
+    <string name="test_sending">Отправляю пробную страницу…</string>
+    <string name="test_title">Пробная страница</string>
+    <string name="sent">Отправлено</string>
+
+    <string name="queue_source">Источник: %1$s</string>
+    <string name="queue_pages_short">страниц: %1$d</string>
+    <string name="queue_selected">Выбрано: %1$d</string>
+    <string name="queue_remove_one">Убрать «%1$s» из очереди?</string>
+    <string name="queue_remove_many">Убрать выбранные (%1$d) из очереди?</string>
+    <string name="queue_is_empty">Очередь пуста</string>
+    <string name="queue_clear_confirm">Очистить очередь: %1$d задани(й)? Файлы будут удалены.</string>
+    <string name="queue_added">Добавлено: %1$d</string>
+    <string name="queue_add_failed">Не удалось добавить</string>
+    <string name="queue_printing">Печатаю %1$d из %2$d: %3$s…</string>
+    <string name="queue_printed">Напечатано: %1$d</string>
+    <string name="queue_printed_all">Очередь напечатана</string>
+    <string name="queue_pdf_name">очередь.pdf</string>
+    <string name="queue_selected_pdf">выбранное.pdf</string>
+    <string name="queue_pdf_failed">Не удалось собрать PDF</string>
+    <string name="queue_single">%1$s · %2$d стр.</string>
+    <string name="queue_pdf_saved">PDF сохранён</string>
+    <string name="file_default">файл</string>
 </resources>
