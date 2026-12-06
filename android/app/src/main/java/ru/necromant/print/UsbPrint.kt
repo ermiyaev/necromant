@@ -62,8 +62,8 @@ object UsbPrint {
     }
 
     /** Как назвать устройство человеку. */
-    fun describe(device: UsbDevice): String {
-        val name = device.productName?.takeIf { it.isNotBlank() } ?: "USB-принтер"
+    fun describe(context: Context, device: UsbDevice): String {
+        val name = device.productName?.takeIf { it.isNotBlank() } ?: context.getString(R.string.usb_printer)
         val vendor = device.manufacturerName?.takeIf { it.isNotBlank() }
         return if (vendor != null) "$name · $vendor" else name
     }
@@ -101,17 +101,17 @@ object UsbPrint {
             granted = manager.hasPermission(target)
         }
         if (!granted) {
-            return null to "доступ к устройству USB не разрешён"
+            return null to context.getString(R.string.usb_denied)
         }
         val connection = manager.openDevice(target)
-            ?: return null to "система не отдала устройство (оно занято другим приложением)"
+            ?: return null to context.getString(R.string.usb_busy)
         val iface = (0 until target.interfaceCount)
             .map { target.getInterface(it) }
             .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_PRINTER }
             ?: target.getInterface(0)
         if (!connection.claimInterface(iface, true)) {
             connection.close()
-            return null to "интерфейс принтера занят другим приложением"
+            return null to context.getString(R.string.usb_iface)
         }
         var out: UsbEndpoint? = null
         var back: UsbEndpoint? = null
@@ -129,7 +129,7 @@ object UsbPrint {
         if (write == null) {
             connection.releaseInterface(iface)
             connection.close()
-            return null to "у устройства нет канала передачи данных"
+            return null to context.getString(R.string.usb_no_channel)
         }
         return Session(target, connection, iface, write, back) to ""
     }

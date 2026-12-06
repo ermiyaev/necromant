@@ -3,6 +3,7 @@ package ru.necromant.print
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import android.content.Context
 
 /**
  * The same IPP request the desktop receiver answers: a Print-Job with one PDF.
@@ -91,16 +92,16 @@ object Ipp {
 
     /** `null` when the page was accepted, otherwise a human-readable reason. */
     fun send(
+        context: Context,
         host: String,
         port: Int,
         pdf: ByteArray,
         name: String,
         options: Options = Options(),
     ): String? {
-        if (host.isBlank()) return "Не указан адрес компьютера с «Некромантом»."
+        if (host.isBlank()) return context.getString(R.string.ipp_no_host)
         if (port == 9100) {
-            return "9100 — это порт принтера, а не компьютера. " +
-                "Для компьютера обычно 6310; адрес роутера задаётся в режиме «Прямая печать»."
+            return context.getString(R.string.ipp_port)
         }
         return try {
             val url = URL("http://$host:$port/ipp/print")
@@ -117,13 +118,13 @@ object Ipp {
             val reply = conn.inputStream.use { it.readBytes() }
             conn.disconnect()
             when {
-                code != 200 -> "Компьютер ответил кодом $code."
+                code != 200 -> context.getString(R.string.ipp_code, code)
                 reply.size >= 4 && (reply[2].toInt() != 0 || reply[3].toInt() != 0) ->
-                    "Принтер отказал: код ${reply[2].toInt()}/${reply[3].toInt()}."
+                    context.getString(R.string.ipp_refused, reply[2].toInt(), reply[3].toInt())
                 else -> null
             }
         } catch (e: Exception) {
-            "Нет связи с $host:$port — ${e.message ?: "ошибка сети"}"
+            context.getString(R.string.ipp_no_link, host, port, e.message ?: context.getString(R.string.ipp_net_error))
         }
     }
 

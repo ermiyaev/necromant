@@ -178,7 +178,7 @@ object Office {
             lower.endsWith(".html") || lower.endsWith(".htm") -> "html"
             lower.endsWith(".txt") || lower.endsWith(".text") || lower.endsWith(".log") -> "txt"
             else -> {
-                done(null, "Этот формат пока не печатается.")
+                done(null, activity.getString(R.string.off_format))
                 return
             }
         }
@@ -267,11 +267,11 @@ object Office {
         done: (Converted?, String?) -> Unit,
     ) {
         if (sheet !in current.parts.indices) {
-            done(null, "Лист не найден")
+            done(null, activity.getString(R.string.off_no_sheet))
             return
         }
         if (!current.perSheet) {
-            done(null, "Этот формат не умеет менять лист")
+            done(null, activity.getString(R.string.off_no_change))
             return
         }
         val kind = if (name.endsWith(".xlsx", true)) "xlsx" else "xls"
@@ -328,7 +328,7 @@ object Office {
                     )
                 }
             } catch (e: Exception) {
-                handler.post { done(null, "Склейка PDF не удалась: ${e.message}") }
+                handler.post { done(null, activity.getString(R.string.off_merge_failed, e.message ?: "")) }
             }
         }.start()
     }
@@ -370,7 +370,7 @@ object Office {
             done(file, error)
         }
 
-        ui.postDelayed({ finish(null, "Конвертация не уложилась в минуту") }, 60_000)
+        ui.postDelayed({ finish(null, activity.getString(R.string.off_timeout)) }, 60_000)
 
         web.webViewClient = object : WebViewClient() {
             /** Serves the converter page and its files from the app itself. */
@@ -408,7 +408,7 @@ object Office {
                     null
                 }
                 if (bytes == null) {
-                    finish(null, "Файл не читается")
+                    finish(null, activity.getString(R.string.off_unreadable))
                     return
                 }
                 val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
@@ -446,7 +446,7 @@ object Office {
         answer: (String?) -> Unit,
     ) {
         if (tries > 150) {
-            answer("Конвертация не ответила")
+            answer(web.context.getString(R.string.off_no_answer))
             return
         }
         web.evaluateJavascript("window.__done") { value ->
@@ -509,14 +509,14 @@ object Office {
                             }
 
                             override fun onFailed(error: CharSequence?) {
-                                done(null, "PDF не записался: $error")
+                                done(null, activity.getString(R.string.off_pdf_failed, error ?: ""))
                             }
                         }),
                     )
                 }
 
                 override fun onFailed(error: CharSequence?) {
-                    done(null, "Разметка не удалась: $error")
+                    done(null, activity.getString(R.string.off_layout_failed, error ?: ""))
                 }
             }),
             Bundle(),

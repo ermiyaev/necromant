@@ -55,7 +55,7 @@ object QueuePrinter {
     /** Название источника, по которому пойдёт печать сейчас. */
     fun source(context: Context): String {
         val device = UsbPrint.attached(context)
-        if (device != null) return context.getString(R.string.source_cable, UsbPrint.describe(device))
+        if (device != null) return context.getString(R.string.source_cable, UsbPrint.describe(context, device))
         val host = Prefs.routerHost(context)
         return if (host.isBlank()) {
             context.getString(R.string.source_no_printer)

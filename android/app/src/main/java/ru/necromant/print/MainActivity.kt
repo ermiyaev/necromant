@@ -364,7 +364,7 @@ class MainActivity : Activity() {
             applyStatus(0)
             findViewById<TextView>(R.id.statusText).setText(R.string.status_cable)
             findViewById<TextView>(R.id.statusHint).text =
-                "${UsbPrint.describe(cable)} · ${getString(R.string.pages_per_minute)}"
+                "${UsbPrint.describe(this, cable)} · ${getString(R.string.pages_per_minute)}"
             return
         }
         if (Prefs.mode(this) == "usb") {

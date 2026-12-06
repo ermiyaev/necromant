@@ -274,8 +274,8 @@ class PrintActivity : Activity() {
         val device = UsbPrint.attached(this) ?: return
         val allowed = UsbPrint.hasPermission(this, device)
         findViewById<TextView>(R.id.result).text =
-            if (allowed) getString(R.string.print_cable_printer, UsbPrint.describe(device))
-            else getString(R.string.print_cable_need, UsbPrint.describe(device))
+            if (allowed) getString(R.string.print_cable_printer, UsbPrint.describe(this, device))
+            else getString(R.string.print_cable_need, UsbPrint.describe(this, device))
     }
 
     override fun onResume() {
@@ -1486,7 +1486,7 @@ class PrintActivity : Activity() {
                     val perItem = options.copy(
                         pages = if (items.size == 1 && (item.isPdf || item.isOffice)) pages else emptyList(),
                     )
-                    val answer = Ipp.send(host, Prefs.port(this), pdf, item.name, perItem)
+                    val answer = Ipp.send(this, host, Prefs.port(this), pdf, item.name, perItem)
                     if (answer != null) {
                         failure = "${item.name}: $answer"
                         break
@@ -1676,6 +1676,7 @@ class PrintActivity : Activity() {
             try {
                 val pdf = composeCollage(layer)
                 failure = Ipp.send(
+                    this,
                     host,
                     Prefs.port(this),
                     pdf,

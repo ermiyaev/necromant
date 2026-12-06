@@ -94,7 +94,7 @@ class NecromantPrintService : PrintService() {
                     failure = getString(R.string.port_9100)
                 } else if (!Ipp.identity(target.host, target.port)) {
                     failure = getString(R.string.svc_wrong_host, target.host, target.port)
-                } else failure = Ipp.send(target.host, target.port, pdf, name, options)
+                } else failure = Ipp.send(this, target.host, target.port, pdf, name, options)
             } catch (e: Exception) {
                 failure = e.message ?: getString(R.string.svc_error)
             }

@@ -91,9 +91,9 @@ class SettingsActivity : Activity() {
             usbStatus.text = when {
                 device == null -> getString(R.string.usb_not_connected)
                 UsbPrint.hasPermission(this, device) ->
-                    getString(R.string.usb_found_allowed, UsbPrint.describe(device))
+                    getString(R.string.usb_found_allowed, UsbPrint.describe(this, device))
                 else ->
-                    getString(R.string.usb_found_need, UsbPrint.describe(device))
+                    getString(R.string.usb_found_need, UsbPrint.describe(this, device))
             }
         }
         showUsb()
@@ -395,7 +395,7 @@ class SettingsActivity : Activity() {
         val pdf = out.toByteArray()
         toast(getString(R.string.test_sending))
         Thread {
-            val answer = Ipp.send(host, Prefs.port(this), pdf, getString(R.string.test_title)) ?: getString(R.string.sent)
+            val answer = Ipp.send(this, host, Prefs.port(this), pdf, getString(R.string.test_title)) ?: getString(R.string.sent)
             Prefs.setLastResult(this, answer)
             runOnUiThread { toast(answer) }
         }.start()
