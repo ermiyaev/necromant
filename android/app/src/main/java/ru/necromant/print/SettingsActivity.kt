@@ -1,6 +1,7 @@
 package ru.necromant.print
 
 import android.app.Activity
+import android.content.Intent
 import android.app.AlertDialog
 import android.content.res.Configuration
 import android.os.Bundle
@@ -324,7 +325,17 @@ class SettingsActivity : Activity() {
                     else -> "system"
                 },
             )
-            recreate()
+            // Every screen above this one was built with the old language, and
+            // recreate() would only rebuild settings. Starting the root again
+            // with a cleared task gives all of them the new locale at once.
+            startActivity(
+                Intent(this, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                ),
+            )
+            finish()
         }
     }
 
