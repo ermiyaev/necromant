@@ -36,6 +36,10 @@ class QueueViewerActivity : Activity() {
     private lateinit var gestures: GestureDetector
     private lateinit var stage: LinearLayout
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(Lang.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)

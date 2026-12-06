@@ -25,6 +25,12 @@ object Prefs {
         p(c).edit().putInt("theme", mode).apply()
     }
 
+    /** «system», «ru» or «en»: the app language, independent of the phone. */
+    fun lang(c: Context): String = p(c).getString("lang", "system") ?: "system"
+    fun setLang(c: Context, lang: String) {
+        p(c).edit().putString("lang", lang).apply()
+    }
+
     /** «host» — через компьютер, «direct» — телефон сразу в принтер на роутере. */
     fun mode(c: Context): String = p(c).getString("mode", "host") ?: "host"
     fun setMode(c: Context, mode: String) {

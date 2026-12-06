@@ -427,6 +427,38 @@
                     android:layout_height="48dp"
                     android:text="@string/theme_light" />
             </RadioGroup>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="@string/language"
+                android:textStyle="bold" />
+
+            <RadioGroup
+                android:id="@+id/langGroup"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp">
+
+                <RadioButton
+                    android:id="@+id/langSystem"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="@string/lang_system" />
+
+                <RadioButton
+                    android:id="@+id/langRu"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="@string/lang_ru" />
+
+                <RadioButton
+                    android:id="@+id/langEn"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:text="@string/lang_en" />
+            </RadioGroup>
         </LinearLayout>
         <TextView
             android:id="@+id/coreInfo"

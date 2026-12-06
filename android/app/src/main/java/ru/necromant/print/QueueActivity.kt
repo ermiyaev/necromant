@@ -34,6 +34,10 @@ class QueueActivity : Activity() {
     private var busy = false
     private var items: List<QueueStore.Item> = emptyList()
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(Lang.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)

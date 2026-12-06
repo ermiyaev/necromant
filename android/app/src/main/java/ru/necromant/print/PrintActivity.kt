@@ -99,6 +99,10 @@ class PrintActivity : Activity() {
     /** Two or more photos can become one page. */
     private fun canCollage(): Boolean = items.size > 1 && items.all { it.isImage }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(Lang.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)

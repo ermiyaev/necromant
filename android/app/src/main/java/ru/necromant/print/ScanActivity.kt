@@ -88,6 +88,10 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     private var shutterPool: SoundPool? = null
     private var shutterId = 0
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(Lang.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         // Keep the orientation the person came in with: turning the phone

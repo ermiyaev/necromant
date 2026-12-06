@@ -16,6 +16,10 @@ import android.widget.Toast
 class SettingsActivity : Activity() {
     private var discovery: Discovery? = null
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(Lang.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         applyTheme()
         super.onCreate(savedInstanceState)
@@ -298,6 +302,26 @@ class SettingsActivity : Activity() {
                     R.id.themeDark -> 1
                     R.id.themeLight -> 2
                     else -> 0
+                },
+            )
+            recreate()
+        }
+
+        // The app language, independent of the phone: the screen is rebuilt
+        // with the chosen locale, everything else keeps working.
+        val langGroup = findViewById<RadioGroup>(R.id.langGroup)
+        when (Prefs.lang(this)) {
+            "ru" -> langGroup.check(R.id.langRu)
+            "en" -> langGroup.check(R.id.langEn)
+            else -> langGroup.check(R.id.langSystem)
+        }
+        langGroup.setOnCheckedChangeListener { _, id ->
+            Prefs.setLang(
+                this,
+                when (id) {
+                    R.id.langRu -> "ru"
+                    R.id.langEn -> "en"
+                    else -> "system"
                 },
             )
             recreate()
