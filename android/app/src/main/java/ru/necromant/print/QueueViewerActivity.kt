@@ -185,7 +185,7 @@ class QueueViewerActivity : Activity() {
     private fun show(index: Int) {
         if (count == 0) return
         page = index.coerceIn(0, count - 1)
-        counter.text = "стр. ${page + 1} / $count"
+        counter.text = getString(R.string.qv_page, page + 1, count)
         // The stage may not be measured on the first call: wait for it, then
         // fit the page into the space that is actually there.
         if (stage.width == 0 || stage.height == 0) {

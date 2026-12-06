@@ -327,4 +327,77 @@
     <string name="source_cable">кабель: %1$s</string>
     <string name="source_no_printer">принтер не найден</string>
     <string name="source_router">роутер %1$s</string>
+
+    <string name="print_file_more">%1$s и ещё %2$d</string>
+    <string name="print_cable_printer">Принтер на кабеле: %1$s</string>
+    <string name="print_cable_need">%1$s · разрешите доступ в настройках</string>
+    <string name="print_document">Документ</string>
+    <string name="print_document_lower">документ</string>
+    <string name="print_file_of">%1$s  (%2$d из %3$d)</string>
+    <string name="print_files_count"> · файлов: %1$d</string>
+    <string name="print_converting">Конвертирую %1$s…</string>
+    <string name="print_convert_failed">Не удалось конвертировать</string>
+    <string name="print_queued">В очереди: %1$s, %2$d стр.</string>
+    <string name="print_queue_failed">Не удалось поставить в очередь</string>
+    <string name="print_not_prepared">Этот файл не подготовлен к печати</string>
+    <string name="print_cable_off">Кабель не подключён. Вставьте принтер в телефон через OTG-переходник или выберите «Прямая печать».</string>
+    <string name="print_set_host">Сначала укажите адрес компьютера в настройках</string>
+    <string name="print_wrong_host">По адресу %1$s:%2$d отвечает не «Некромант» — печать отменена, чтобы не попасть на чужой принтер.</string>
+    <string name="print_file_not_converted">файл не сконвертирован</string>
+    <string name="print_file_unreadable">файл не читается</string>
+    <string name="print_format_unsupported">этот формат пока не печатается</string>
+    <string name="print_error">ошибка</string>
+    <string name="print_file_error">%1$s: %2$s</string>
+    <string name="print_sent_files">Отправлено файлов: %1$d</string>
+    <string name="print_sent">Отправлено</string>
+    <string name="print_nothing_sent">Ничего не отправлено</string>
+    <string name="print_set_router">Сначала укажите адрес роутера с принтером в настройках.</string>
+    <string name="print_opening_cable">Открываю принтер на кабеле…</string>
+    <string name="print_checking">Проверяю принтер %1$s:9100…</string>
+    <string name="print_cable_failed">Принтер на кабеле не открылся: %1$s.</string>
+    <string name="print_collage_page">Печатаю коллаж: страница %1$d из %2$d…</string>
+    <string name="print_page_progress">Печатаю «%1$s»: страница %2$d из %3$d…</string>
+    <string name="print_offer_queue">%1$s\n\nПоставить «%2$s» в очередь печати?</string>
+    <string name="print_image_unreadable">картинка не читается</string>
+
+    <string name="cp_empty">документ пуст</string>
+    <string name="cp_no_pages">нет страниц для печати</string>
+    <string name="cp_prepare_failed">не удалось подготовить страницу</string>
+    <string name="ct_failed">Тестовый лист не найден: %1$s</string>
+    <string name="help_no_browser">Не нашлось браузера</string>
+
+    <string name="ipp_no_host">Не указан адрес компьютера с «Некромантом».</string>
+    <string name="ipp_port">9100 — это порт принтера, а не компьютера. Для компьютера обычно 6310; адрес роутера задаётся в режиме «Прямая печать».</string>
+    <string name="ipp_code">Компьютер ответил кодом %1$d.</string>
+    <string name="ipp_refused">Принтер отказал: код %1$d/%2$d.</string>
+    <string name="ipp_no_link">Нет связи с %1$s:%2$d — %3$s</string>
+    <string name="ipp_net_error">ошибка сети</string>
+
+    <string name="svc_no_page">в задании нет страницы</string>
+    <string name="svc_set_router">Укажите адрес роутера с принтером в настройках.</string>
+    <string name="svc_wrong_host">По адресу %1$s:%2$d отвечает не «Некромант» — задание отменено, чтобы не попасть на чужой принтер.</string>
+    <string name="svc_error">ошибка печати</string>
+    <string name="svc_sent">Отправлено: %1$s</string>
+    <string name="svc_not_sent">Не отправлено: %1$s</string>
+    <string name="svc_hint_address">Necromant · укажите адрес в приложении</string>
+    <string name="svc_hint_router">Necromant · роутер %1$s</string>
+
+    <string name="off_format">Этот формат пока не печатается.</string>
+    <string name="off_no_sheet">Лист не найден</string>
+    <string name="off_no_change">Этот формат не умеет менять лист</string>
+    <string name="off_merge_failed">Склейка PDF не удалась: %1$s</string>
+    <string name="off_timeout">Конвертация не уложилась в минуту</string>
+    <string name="off_unreadable">Файл не читается</string>
+    <string name="off_no_answer">Конвертация не ответила</string>
+    <string name="off_pdf_failed">PDF не записался: %1$s</string>
+    <string name="off_layout_failed">Разметка не удалась: %1$s</string>
+
+    <string name="qs_temp">очередь-%1$d.pdf</string>
+    <string name="qv_page">стр. %1$d / %2$d</string>
+    <string name="scan_limit">Не больше %1$d страниц</string>
+    <string name="usb_printer">USB-принтер</string>
+    <string name="usb_denied">доступ к устройству USB не разрешён</string>
+    <string name="usb_busy">система не отдала устройство (оно занято другим приложением)</string>
+    <string name="usb_iface">интерфейс принтера занят другим приложением</string>
+    <string name="usb_no_channel">у устройства нет канала передачи данных</string>
 </resources>

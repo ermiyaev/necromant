@@ -83,7 +83,7 @@ class HelpActivity : Activity() {
             try {
                 startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
             } catch (e: Exception) {
-                Toast.makeText(this, "Не нашлось браузера", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.help_no_browser, Toast.LENGTH_SHORT).show()
             }
         }
     }

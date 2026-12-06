@@ -53,7 +53,7 @@ object CaptPrint {
         usb: UsbPrint.Session? = null,
         onPage: (Int, Int) -> Unit,
     ): String {
-        if (pdf.isEmpty()) return "документ пуст"
+        if (pdf.isEmpty()) return context.getString(R.string.cp_empty)
         // Exchange journal: without it a failed job says nothing about where it
         // broke, and the phone has no console to ask.
         val journal = java.io.File(
@@ -77,7 +77,7 @@ object CaptPrint {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
                     val chosen = choosePages(renderer.pageCount, pages)
-                    if (chosen.isEmpty()) return "нет страниц для печати"
+                    if (chosen.isEmpty()) return context.getString(R.string.cp_no_pages)
                     // Half the printer window: 300 dpi, the same raster the
                     // desktop capsule sends. The full window would be four
                     // times the bytes, and the print server resets the
@@ -119,7 +119,7 @@ object CaptPrint {
             }
             ""
         } catch (e: Exception) {
-            e.message ?: "не удалось подготовить страницу"
+            e.message ?: context.getString(R.string.cp_prepare_failed)
         } finally {
             if (lock.isHeld) lock.release()
             file.delete()

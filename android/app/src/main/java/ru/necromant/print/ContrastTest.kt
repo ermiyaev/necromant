@@ -18,7 +18,7 @@ object ContrastTest {
         val pdf = try {
             context.assets.open(ASSET).use { it.readBytes() }
         } catch (e: Exception) {
-            return "Тестовый лист не найден: ${e.message ?: "ошибка"}"
+            return context.getString(R.string.ct_failed, e.message ?: context.getString(R.string.print_error))
         }
         // The gamma is already baked into every cell: no extra contrast.
         return CaptPrint.printPdf(

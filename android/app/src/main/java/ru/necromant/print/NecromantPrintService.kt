@@ -43,7 +43,7 @@ class NecromantPrintService : PrintService() {
 
     override fun onPrintJobQueued(printJob: PrintJob) {
         val info = printJob.info ?: return
-        val name = info.label ?: "Документ"
+        val name = info.label ?: getString(R.string.print_document)
         val target = target(info.printerId?.localId ?: "")
         val localId = info.printerId?.localId ?: ""
         val direct = Prefs.mode(this) == "direct" && !localId.startsWith("ipp://")
@@ -65,7 +65,7 @@ class NecromantPrintService : PrintService() {
 
         val parcel = runCatching { printJob.document?.data }.getOrNull()
         if (parcel == null) {
-            runCatching { printJob.fail("в задании нет страницы") }
+            runCatching { printJob.fail(getString(R.string.svc_no_page)) }
             return
         }
 
@@ -76,13 +76,13 @@ class NecromantPrintService : PrintService() {
                 val input = FileInputStream(parcel.fileDescriptor)
                 val pdf = input.readBytes()
                 ui { runCatching { printJob.setProgress(0.6f) } }
-                if (pdf.isEmpty()) failure = "документ пуст"
+                if (pdf.isEmpty()) failure = getString(R.string.cp_empty)
                 else if (direct) {
                     // Straight to the printer in the router's USB port: the
                     // same CAPT core the print screen uses, no computer.
                     val host = Prefs.routerHost(this)
                     if (host.isBlank()) {
-                        failure = "Укажите адрес роутера с принтером в настройках."
+                        failure = getString(R.string.svc_set_router)
                     } else {
                         val answer = CaptPrint.printPdf(this, pdf, host, options.pages, "text") { n, total ->
                             val progress = 0.1f + 0.8f * n / total.coerceAtLeast(1)
@@ -91,14 +91,12 @@ class NecromantPrintService : PrintService() {
                         failure = answer.ifEmpty { null }
                     }
                 } else if (target.port == 9100) {
-                    failure = "9100 — это порт принтера, а не компьютера. " +
-                        "Для компьютера оставьте 6310."
+                    failure = getString(R.string.port_9100)
                 } else if (!Ipp.identity(target.host, target.port)) {
-                    failure = "По адресу ${target.host}:${target.port} отвечает не «Некромант» — " +
-                        "задание отменено, чтобы не попасть на чужой принтер."
+                    failure = getString(R.string.svc_wrong_host, target.host, target.port)
                 } else failure = Ipp.send(target.host, target.port, pdf, name, options)
             } catch (e: Exception) {
-                failure = e.message ?: "ошибка печати"
+                failure = e.message ?: getString(R.string.svc_error)
             }
             val result = failure
             ui {
@@ -106,7 +104,7 @@ class NecromantPrintService : PrintService() {
                 runCatching { if (result == null) printJob.complete() else printJob.fail(result) }
                 Prefs.setLastResult(
                     this,
-                    if (result == null) "Отправлено: $name" else "Не отправлено: $result",
+                    if (result == null) getString(R.string.svc_sent, name) else getString(R.string.svc_not_sent, result),
                 )
             }
         }.start()
@@ -165,8 +163,8 @@ class NecromantPrintService : PrintService() {
     private fun ownInfo(): PrinterInfo {
         val target = target("")
         val label = when {
-            target.host.isBlank() -> "Necromant · укажите адрес в приложении"
-            Prefs.mode(this) == "direct" -> "Necromant · роутер ${target.host}"
+            target.host.isBlank() -> getString(R.string.svc_hint_address)
+            Prefs.mode(this) == "direct" -> getString(R.string.svc_hint_router, target.host)
             else -> "Necromant · ${target.host}"
         }
         return info(ownId, label)

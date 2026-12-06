@@ -65,7 +65,7 @@ object QueueStore {
 
     /** A job the app already prepared (print preview) goes straight to the queue. */
     fun addBytes(context: Context, pdf: ByteArray, displayName: String): Item? {
-        val clean = displayName.substringBeforeLast('.').ifBlank { "документ" }
+        val clean = displayName.substringBeforeLast('.').ifBlank { context.getString(R.string.print_document_lower) }
         val id = System.currentTimeMillis().toString()
         val file = File(dir(context), id + "__" + clean.replace(Regex("[/\\\\:*?\"<>|]"), "_") + ".pdf")
         file.writeBytes(pdf)
@@ -113,7 +113,7 @@ object QueueStore {
     /** All jobs as one file, page after page. */
     fun merge(context: Context, list: List<Item>): File? {
         if (list.isEmpty()) return null
-        val target = File(context.cacheDir, "очередь-${System.currentTimeMillis()}.pdf")
+        val target = File(context.cacheDir, context.getString(R.string.qs_temp, System.currentTimeMillis()))
         val merger = PDFMergerUtility()
         list.forEach { merger.addSource(it.file) }
         merger.destinationFileName = target.absolutePath

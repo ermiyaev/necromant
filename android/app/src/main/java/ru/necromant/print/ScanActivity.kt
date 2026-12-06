@@ -358,7 +358,7 @@ class ScanActivity : androidx.activity.ComponentActivity() {
     private fun addPage(file: File) {
         if (pages.size >= maxPages) {
             file.delete()
-            toast("Не больше $maxPages страниц")
+            toast(getString(R.string.scan_limit, maxPages))
             return
         }
         pages.add(file)

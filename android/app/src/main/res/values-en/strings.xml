@@ -327,4 +327,77 @@
     <string name="source_cable">cable: %1$s</string>
     <string name="source_no_printer">printer not found</string>
     <string name="source_router">router %1$s</string>
+
+    <string name="print_file_more">%1$s and %2$d more</string>
+    <string name="print_cable_printer">Printer on the cable: %1$s</string>
+    <string name="print_cable_need">%1$s · allow access in settings</string>
+    <string name="print_document">Document</string>
+    <string name="print_document_lower">document</string>
+    <string name="print_file_of">%1$s  (%2$d of %3$d)</string>
+    <string name="print_files_count"> · files: %1$d</string>
+    <string name="print_converting">Converting %1$s…</string>
+    <string name="print_convert_failed">Could not convert</string>
+    <string name="print_queued">Queued: %1$s, %2$d pages</string>
+    <string name="print_queue_failed">Could not put into the queue</string>
+    <string name="print_not_prepared">This file is not prepared for printing</string>
+    <string name="print_cable_off">The cable is not connected. Plug the printer into the phone with an OTG adapter or choose Direct printing.</string>
+    <string name="print_set_host">Set the computer address in settings first</string>
+    <string name="print_wrong_host">At %1$s:%2$d the answer is not Necromant — printing cancelled so the page does not go to a stranger\'s printer.</string>
+    <string name="print_file_not_converted">the file was not converted</string>
+    <string name="print_file_unreadable">the file cannot be read</string>
+    <string name="print_format_unsupported">this format is not printable yet</string>
+    <string name="print_error">error</string>
+    <string name="print_file_error">%1$s: %2$s</string>
+    <string name="print_sent_files">Files sent: %1$d</string>
+    <string name="print_sent">Sent</string>
+    <string name="print_nothing_sent">Nothing sent</string>
+    <string name="print_set_router">Set the router address with the printer in settings first.</string>
+    <string name="print_opening_cable">Opening the printer on the cable…</string>
+    <string name="print_checking">Checking the printer %1$s:9100…</string>
+    <string name="print_cable_failed">The printer on the cable did not open: %1$s.</string>
+    <string name="print_collage_page">Printing the collage: page %1$d of %2$d…</string>
+    <string name="print_page_progress">Printing “%1$s”: page %2$d of %3$d…</string>
+    <string name="print_offer_queue">%1$s\n\nPut “%2$s” into the print queue?</string>
+    <string name="print_image_unreadable">the image cannot be read</string>
+
+    <string name="cp_empty">the document is empty</string>
+    <string name="cp_no_pages">no pages to print</string>
+    <string name="cp_prepare_failed">could not prepare the page</string>
+    <string name="ct_failed">Test sheet not found: %1$s</string>
+    <string name="help_no_browser">No browser found</string>
+
+    <string name="ipp_no_host">The computer with Necromant is not set.</string>
+    <string name="ipp_port">9100 is the printer port, not the computer one. For a computer it is usually 6310; the router address is set in Direct printing mode.</string>
+    <string name="ipp_code">The computer answered with code %1$d.</string>
+    <string name="ipp_refused">The printer refused: code %1$d/%2$d.</string>
+    <string name="ipp_no_link">No link to %1$s:%2$d — %3$s</string>
+    <string name="ipp_net_error">network error</string>
+
+    <string name="svc_no_page">the job has no page</string>
+    <string name="svc_set_router">Set the router address with the printer in settings.</string>
+    <string name="svc_wrong_host">At %1$s:%2$d the answer is not Necromant — the job is cancelled so the page does not go to a stranger\'s printer.</string>
+    <string name="svc_error">print error</string>
+    <string name="svc_sent">Sent: %1$s</string>
+    <string name="svc_not_sent">Not sent: %1$s</string>
+    <string name="svc_hint_address">Necromant · set the address in the app</string>
+    <string name="svc_hint_router">Necromant · router %1$s</string>
+
+    <string name="off_format">This format is not printable yet.</string>
+    <string name="off_no_sheet">Sheet not found</string>
+    <string name="off_no_change">This format cannot change the sheet</string>
+    <string name="off_merge_failed">PDF merge failed: %1$s</string>
+    <string name="off_timeout">Conversion did not finish in a minute</string>
+    <string name="off_unreadable">The file cannot be read</string>
+    <string name="off_no_answer">Conversion did not answer</string>
+    <string name="off_pdf_failed">The PDF was not written: %1$s</string>
+    <string name="off_layout_failed">Layout failed: %1$s</string>
+
+    <string name="qs_temp">queue-%1$d.pdf</string>
+    <string name="qv_page">page %1$d / %2$d</string>
+    <string name="scan_limit">No more than %1$d pages</string>
+    <string name="usb_printer">USB printer</string>
+    <string name="usb_denied">USB device access is not granted</string>
+    <string name="usb_busy">the system did not hand the device over (another app holds it)</string>
+    <string name="usb_iface">the printer interface is held by another app</string>
+    <string name="usb_no_channel">the device has no data channel</string>
 </resources>

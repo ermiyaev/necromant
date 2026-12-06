@@ -124,7 +124,7 @@ class PrintActivity : Activity() {
 
         findViewById<TextView>(R.id.back).setOnClickListener { finish() }
         findViewById<TextView>(R.id.fileName).text =
-            if (items.size > 1) "$name и ещё ${items.size - 1}" else name
+            if (items.size > 1) getString(R.string.print_file_more, name, items.size - 1) else name
         findViewById<TextView>(R.id.pageCountText).text = getString(R.string.print_preparing)
 
         preview = findViewById(R.id.preview)
@@ -274,8 +274,8 @@ class PrintActivity : Activity() {
         val device = UsbPrint.attached(this) ?: return
         val allowed = UsbPrint.hasPermission(this, device)
         findViewById<TextView>(R.id.result).text =
-            if (allowed) "Принтер на кабеле: ${UsbPrint.describe(device)}"
-            else "Принтер на кабеле: ${UsbPrint.describe(device)} · разрешите доступ в настройках"
+            if (allowed) getString(R.string.print_cable_printer, UsbPrint.describe(device))
+            else getString(R.string.print_cable_need, UsbPrint.describe(device))
     }
 
     override fun onResume() {
@@ -299,7 +299,7 @@ class PrintActivity : Activity() {
         } catch (e: Exception) {
             // A plain file:// URI has no content provider behind it.
         }
-        return uri.lastPathSegment ?: "Документ"
+        return uri.lastPathSegment ?: getString(R.string.print_document)
     }
 
     private fun raw(uri: Uri): ByteArray? = try {
@@ -329,7 +329,7 @@ class PrintActivity : Activity() {
             if (doc) View.GONE else View.VISIBLE
         applyLock()
         findViewById<TextView>(R.id.fileName).text =
-            if (items.size > 1) "${item.name}  (${current + 1} из ${items.size})" else item.name
+            if (items.size > 1) getString(R.string.print_file_of, item.name, current + 1, items.size) else item.name
         findViewById<TextView>(R.id.itemIndex).text = "${current + 1} / ${items.size}"
         if (item.isOffice) {
             // A document prints cleanest without halftone; set it before the
@@ -353,7 +353,7 @@ class PrintActivity : Activity() {
     private fun showCount(count: Int) {
         findViewById<TextView>(R.id.pageCountText).text =
             getString(R.string.print_pages_count, count) +
-                if (items.size > 1) " · файлов: ${items.size}" else ""
+                if (items.size > 1) getString(R.string.print_files_count, items.size) else ""
     }
 
     /**
@@ -480,12 +480,12 @@ class PrintActivity : Activity() {
     private fun convertItem(index: Int) {
         val item = items[index]
         findViewById<TextView>(R.id.pageCountText).text =
-            "Конвертирую ${item.name}…"
+            getString(R.string.print_converting, item.name)
         Office.convert(this, item.uri, item.name) { converted, error ->
             if (converted == null) {
                 if (index == current) {
                     findViewById<TextView>(R.id.pageCountText).text =
-                        error ?: "Не удалось конвертировать"
+                        error ?: getString(R.string.print_convert_failed)
                 }
                 return@convert
             }
@@ -1365,22 +1365,22 @@ class PrintActivity : Activity() {
                 runOnUiThread {
                     busy = false
                     toast(
-                        if (added != null) "В очереди: ${added.name}, ${added.pages} стр."
-                        else "Не удалось поставить в очередь",
+                        if (added != null) getString(R.string.print_queued, added.name, added.pages)
+                        else getString(R.string.print_queue_failed),
                     )
                 }
             }.start()
             return
         }
         val pdf = currentPdf() ?: run {
-            toast("Этот файл не подготовлен к печати")
+            toast(getString(R.string.print_not_prepared))
             return
         }
-        val name = items.getOrNull(current)?.name ?: "документ"
+        val name = items.getOrNull(current)?.name ?: getString(R.string.print_document_lower)
         val added = QueueStore.addBytes(this, pdf, name)
         toast(
-            if (added != null) "В очереди: ${added.name}, ${added.pages} стр."
-            else "Не удалось поставить в очередь",
+            if (added != null) getString(R.string.print_queued, added.name, added.pages)
+            else getString(R.string.print_queue_failed),
         )
     }
 
@@ -1414,8 +1414,7 @@ class PrintActivity : Activity() {
         val mode = Prefs.mode(this)
         if (mode == "direct" || mode == "usb") {
             if (mode == "usb" && UsbPrint.attached(this) == null) {
-                val text = "Кабель не подключён. Вставьте принтер в телефон через OTG-переходник " +
-                    "или выберите «Прямая печать»."
+                val text = getString(R.string.print_cable_off)
                 findViewById<TextView>(R.id.result).text = text
                 toast(text)
                 return
@@ -1424,8 +1423,7 @@ class PrintActivity : Activity() {
             return
         }
         if (Prefs.port(this) == 9100) {
-            val text = "Порт 9100 — это порт принтера, а не компьютера. " +
-                "В настройках компьютера оставьте 6310."
+            val text = getString(R.string.port_9100)
             findViewById<TextView>(R.id.result).text = text
             toast(text)
             return
@@ -1441,7 +1439,7 @@ class PrintActivity : Activity() {
         }
         val host = Prefs.host(this)
         if (host.isBlank()) {
-            toast("Сначала укажите адрес компьютера в настройках")
+            toast(getString(R.string.print_set_host))
             return
         }
 
@@ -1474,17 +1472,16 @@ class PrintActivity : Activity() {
             var sent = 0
             var failure: String? = null
             if (!Ipp.identity(host, Prefs.port(this))) {
-                failure = "По адресу $host:${Prefs.port(this)} отвечает не «Некромант» — " +
-                    "печать отменена, чтобы не попасть на чужой принтер."
+                failure = getString(R.string.print_wrong_host, host, Prefs.port(this))
             } else for ((index, item) in items.withIndex()) {
                 try {
                     val pdf = when {
                         item.isOffice -> item.converted?.readBytes()
-                            ?: throw IllegalStateException("файл не сконвертирован")
+                            ?: throw IllegalStateException(getString(R.string.print_file_not_converted))
                         item.isPdf -> raw(item.uri)
-                            ?: throw IllegalStateException("файл не читается")
+                            ?: throw IllegalStateException(getString(R.string.print_file_unreadable))
                         item.isImage -> composeSheet(index)
-                        else -> throw IllegalStateException("этот формат пока не печатается")
+                        else -> throw IllegalStateException(getString(R.string.print_format_unsupported))
                     }
                     val perItem = options.copy(
                         pages = if (items.size == 1 && (item.isPdf || item.isOffice)) pages else emptyList(),
@@ -1496,14 +1493,14 @@ class PrintActivity : Activity() {
                     }
                     sent++
                 } catch (e: Exception) {
-                    failure = "${item.name}: ${e.message ?: "ошибка"}"
+                    failure = "${item.name}: ${e.message ?: getString(R.string.print_error)}"
                     break
                 }
             }
             val answer = failure ?: when {
-                sent > 1 -> "Отправлено файлов: $sent"
-                sent == 1 -> "Отправлено"
-                else -> "Ничего не отправлено"
+                sent > 1 -> getString(R.string.print_sent_files, sent)
+                sent == 1 -> getString(R.string.print_sent)
+                else -> getString(R.string.print_nothing_sent)
             }
             Prefs.setLastResult(this, answer)
             runOnUiThread {
@@ -1536,7 +1533,7 @@ class PrintActivity : Activity() {
         // print without stopping between sheets, and no network is involved.
         val usbDevice = UsbPrint.attached(this)
         if (usbDevice == null && host.isBlank()) {
-            val text = "Сначала укажите адрес роутера с принтером в настройках."
+            val text = getString(R.string.print_set_router)
             findViewById<TextView>(R.id.result).text = text
             toast(text)
             return
@@ -1558,8 +1555,8 @@ class PrintActivity : Activity() {
         Prefs.setQuality(this, quality)
         val result = findViewById<TextView>(R.id.result)
         result.text =
-            if (usbDevice != null) "Открываю принтер на кабеле…"
-            else "Проверяю принтер $host:9100…"
+            if (usbDevice != null) getString(R.string.print_opening_cable)
+            else getString(R.string.print_checking, host)
         setPrinting(true)
 
         val perItemPages = if (items.size == 1 && (items[0].isPdf || items[0].isOffice)) {
@@ -1583,35 +1580,35 @@ class PrintActivity : Activity() {
             }
             val session = opened
             if (usbDevice != null && session == null) {
-                failure = "Принтер на кабеле не открылся: $openError."
+                failure = getString(R.string.print_cable_failed, openError)
             } else {
                 try {
                     if (collage != null) {
                         if (collage.photos.isEmpty()) {
-                            failure = "Ничего не отправлено"
+                            failure = getString(R.string.print_nothing_sent)
                         } else {
                             val pdf = composeCollage(collage)
                             val answer =
                                 CaptPrint.printPdf(this, pdf, host, emptyList(), quality, cv, session) { n, total ->
-                                    runOnUiThread { result.text = "Печатаю коллаж: страница $n из $total…" }
+                                    runOnUiThread { result.text = getString(R.string.print_collage_page, n, total) }
                                 }
                             if (answer.isNotEmpty()) failure = answer else sent = 1
                         }
                     } else for ((index, item) in items.withIndex()) {
                         val pdf = when {
                             item.isOffice -> item.converted?.readBytes()
-                                ?: throw IllegalStateException("файл не сконвертирован")
+                                ?: throw IllegalStateException(getString(R.string.print_file_not_converted))
                             item.isPdf -> raw(item.uri)
-                                ?: throw IllegalStateException("файл не читается")
+                                ?: throw IllegalStateException(getString(R.string.print_file_unreadable))
                             item.isImage -> composeSheet(index)
-                            else -> throw IllegalStateException("этот формат пока не печатается")
+                            else -> throw IllegalStateException(getString(R.string.print_format_unsupported))
                         }
                         pendingPdf = pdf
                         pendingName = item.name
                         val answer =
                             CaptPrint.printPdf(this, pdf, host, perItemPages, quality, cv, session) { n, total ->
                                 runOnUiThread {
-                                    result.text = "Печатаю «${item.name}»: страница $n из $total…"
+                                    result.text = getString(R.string.print_page_progress, item.name, n, total)
                                 }
                             }
                         if (answer.isNotEmpty()) {
@@ -1621,14 +1618,14 @@ class PrintActivity : Activity() {
                         sent++
                     }
                 } catch (e: Exception) {
-                    failure = e.message ?: "ошибка"
+                    failure = e.message ?: getString(R.string.print_error)
                 }
             }
             session?.close()
             val answer = failure ?: when {
-                sent > 1 -> "Отправлено файлов: $sent"
-                sent == 1 -> "Отправлено"
-                else -> "Ничего не отправлено"
+                sent > 1 -> getString(R.string.print_sent_files, sent)
+                sent == 1 -> getString(R.string.print_sent)
+                else -> getString(R.string.print_nothing_sent)
             }
             Prefs.setLastResult(this, answer)
             runOnUiThread {
@@ -1653,12 +1650,12 @@ class PrintActivity : Activity() {
         if (isFinishing || isDestroyed) return
         android.app.AlertDialog.Builder(this)
             .setTitle(R.string.queue_offer_title)
-            .setMessage("$reason\n\nПоставить «$name» в очередь печати?")
+            .setMessage(getString(R.string.print_offer_queue, reason, name))
             .setPositiveButton(R.string.queue_offer_add) { _, _ ->
                 val added = QueueStore.addBytes(this, pdf, name)
                 toast(
-                    if (added != null) "В очереди: ${added.name}, ${added.pages} стр."
-                    else "Не удалось поставить в очередь",
+                    if (added != null) getString(R.string.print_queued, added.name, added.pages)
+                    else getString(R.string.print_queue_failed),
                 )
             }
             .setNegativeButton(R.string.queue_offer_skip, null)
@@ -1670,7 +1667,7 @@ class PrintActivity : Activity() {
         val result = findViewById<TextView>(R.id.result)
         val layer = collagePreview.snapshot()
         if (layer.photos.isEmpty()) {
-            result.text = "Ничего не отправлено"
+            result.text = getString(R.string.print_nothing_sent)
             setPrinting(false)
             return
         }
@@ -1686,9 +1683,9 @@ class PrintActivity : Activity() {
                     options.copy(pages = emptyList(), landscape = false),
                 )
             } catch (e: Exception) {
-                failure = e.message ?: "ошибка"
+                failure = e.message ?: getString(R.string.print_error)
             }
-            val answer = failure ?: "Отправлено"
+            val answer = failure ?: getString(R.string.print_sent)
             Prefs.setLastResult(this, answer)
             runOnUiThread {
                 result.text = answer
@@ -1732,7 +1729,7 @@ class PrintActivity : Activity() {
 
     /** A photo at a size that keeps it sharp without eating memory. */
     private fun decode(uri: Uri, max: Int = 2480): Bitmap {
-        val bytes = raw(uri) ?: throw IllegalStateException("файл не читается")
+        val bytes = raw(uri) ?: throw IllegalStateException(getString(R.string.print_file_unreadable))
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
@@ -1744,7 +1741,7 @@ class PrintActivity : Activity() {
             inPreferredConfig = decodeConfig()
         }
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decode)
-            ?: throw IllegalStateException("картинка не читается")
+            ?: throw IllegalStateException(getString(R.string.print_image_unreadable))
     }
 
     /** The sheet exactly as the preview shows it, on an A4 PDF page at 300 dpi. */
