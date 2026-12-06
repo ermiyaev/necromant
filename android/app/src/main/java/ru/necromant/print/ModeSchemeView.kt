@@ -80,16 +80,20 @@ class ModeSchemeView @JvmOverloads constructor(
         link.color = muted
         link.alpha = alpha
 
+        val phone = context.getString(R.string.scheme_phone)
+        val router = context.getString(R.string.scheme_router)
+        val computer = context.getString(R.string.scheme_computer)
+        val printer = context.getString(R.string.scheme_printer)
         val nodes = if (usb) {
-            listOf(Kind.PHONE to "Телефон", Kind.OTG to "OTG", Kind.PRINTER to "Принтер")
+            listOf(Kind.PHONE to phone, Kind.OTG to "OTG", Kind.PRINTER to printer)
         } else if (direct) {
-            listOf(Kind.PHONE to "Телефон", Kind.ROUTER to "Роутер", Kind.PRINTER to "Принтер")
+            listOf(Kind.PHONE to phone, Kind.ROUTER to router, Kind.PRINTER to printer)
         } else {
             listOf(
-                Kind.PHONE to "Телефон",
-                Kind.ROUTER to "Роутер",
-                Kind.COMPUTER to "Компьютер",
-                Kind.PRINTER to "Принтер",
+                Kind.PHONE to phone,
+                Kind.ROUTER to router,
+                Kind.COMPUTER to computer,
+                Kind.PRINTER to printer,
             )
         }
 
@@ -125,7 +129,7 @@ class ModeSchemeView @JvmOverloads constructor(
                 }
                 link.alpha = alpha
                 canvas.drawText(
-                    if (wireless) "Wi-Fi" else "кабель",
+                    if (wireless) "Wi-Fi" else context.getString(R.string.scheme_cable),
                     (fromX + toX) / 2f,
                     cy - dp(7f),
                     link,

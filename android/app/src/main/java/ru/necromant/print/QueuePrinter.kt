@@ -14,17 +14,17 @@ object QueuePrinter {
         items: List<QueueStore.Item>,
         onProgress: (done: Int, total: Int, name: String) -> Unit,
     ): String {
-        if (items.isEmpty()) return "очередь пуста"
+        if (items.isEmpty()) return context.getString(R.string.source_empty)
         val mode = Prefs.mode(context)
         val device = UsbPrint.attached(context)
         val host = Prefs.routerHost(context)
-        if (mode == "usb" && device == null) return "кабель не подключён"
+        if (mode == "usb" && device == null) return context.getString(R.string.source_no_cable)
         if (mode != "usb" && device == null && host.isBlank()) {
-            return "не указан адрес роутера с принтером"
+            return context.getString(R.string.source_no_router)
         }
         val usb = if (device != null) {
             val (session, reason) = UsbPrint.open(context, device)
-            if (session == null) return "кабель не открылся: $reason"
+            if (session == null) return context.getString(R.string.source_cable_failed, reason)
             session
         } else {
             null
@@ -55,8 +55,12 @@ object QueuePrinter {
     /** Название источника, по которому пойдёт печать сейчас. */
     fun source(context: Context): String {
         val device = UsbPrint.attached(context)
-        if (device != null) return "кабель: ${UsbPrint.describe(device)}"
+        if (device != null) return context.getString(R.string.source_cable, UsbPrint.describe(device))
         val host = Prefs.routerHost(context)
-        return if (host.isBlank()) "принтер не найден" else "роутер $host"
+        return if (host.isBlank()) {
+            context.getString(R.string.source_no_printer)
+        } else {
+            context.getString(R.string.source_router, host)
+        }
     }
 }

@@ -252,9 +252,27 @@ class MainActivity : Activity() {
             "GitHub: github.com/ermiyaev/necromant",
             getString(R.string.author_mail_item, mail),
         )
-        android.app.AlertDialog.Builder(this)
+        // The addresses in the message are links too: a person copies them far
+        // more often than he taps a list row under the text.
+        val message = android.text.SpannableString(getString(R.string.author_message, mail))
+        fun link(text: String, url: String) {
+            val at = message.indexOf(text)
+            if (at >= 0) {
+                message.setSpan(
+                    android.text.style.URLSpan(url),
+                    at,
+                    at + text.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+        link("Telegram: @stmatrixx", "https://t.me/stmatrixx")
+        link("github.com/ermiyaev/necromant", "https://github.com/ermiyaev/necromant")
+        link(mail, "mailto:$mail")
+
+        val dialog = android.app.AlertDialog.Builder(this)
             .setTitle(getString(R.string.app_name))
-            .setMessage(getString(R.string.author_message, mail))
+            .setMessage(message)
             .setItems(links) { _, which ->
                 if (which == 2) {
                     startActivity(
@@ -270,7 +288,10 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton(R.string.author_close, null)
-            .show()
+            .create()
+        dialog.show()
+        (dialog.findViewById<TextView>(android.R.id.message))?.movementMethod =
+            android.text.method.LinkMovementMethod.getInstance()
     }
 
     /**

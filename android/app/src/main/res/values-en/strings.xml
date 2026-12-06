@@ -309,4 +309,22 @@
     <string name="lang_system">As in the system</string>
     <string name="lang_ru">Русский</string>
     <string name="lang_en">English</string>
+
+    <string name="print_collage_name">Collage · %1$d photos</string>
+    <string name="print_collage_empty">No photos in the collage</string>
+    <string name="print_collage_title">Collage (%1$d)</string>
+
+    <string name="scheme_phone">Phone</string>
+    <string name="scheme_router">Router</string>
+    <string name="scheme_computer">Computer</string>
+    <string name="scheme_printer">Printer</string>
+    <string name="scheme_cable">cable</string>
+
+    <string name="source_empty">the queue is empty</string>
+    <string name="source_no_cable">the cable is not connected</string>
+    <string name="source_no_router">the router with the printer is not set</string>
+    <string name="source_cable_failed">the cable did not open: %1$s</string>
+    <string name="source_cable">cable: %1$s</string>
+    <string name="source_no_printer">printer not found</string>
+    <string name="source_router">router %1$s</string>
 </resources>

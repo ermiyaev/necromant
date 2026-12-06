@@ -1234,7 +1234,7 @@ class PrintActivity : Activity() {
             findViewById<TextView>(R.id.pageCountText).text =
                 getString(R.string.collage_gesture)
             findViewById<TextView>(R.id.fileName).text =
-                "Коллаж · ${collagePreview.photos.size} фото"
+                getString(R.string.print_collage_name, collagePreview.photos.size)
         }
         fullSync?.invoke()
     }
@@ -1348,7 +1348,7 @@ class PrintActivity : Activity() {
         val collage = if (collageOn) collagePreview.snapshot() else null
         if (collage != null) {
             if (collage.photos.isEmpty()) {
-                toast("В коллаже нет фотографий")
+                toast(getString(R.string.print_collage_empty))
                 return
             }
             if (busy || collageBusy) return
@@ -1360,7 +1360,7 @@ class PrintActivity : Activity() {
                     null
                 }
                 val added = pdf?.let {
-                    QueueStore.addBytes(this, it, "Коллаж · ${collage.photos.size} фото")
+                    QueueStore.addBytes(this, it, getString(R.string.print_collage_name, collage.photos.size))
                 }
                 runOnUiThread {
                     busy = false
@@ -1682,7 +1682,7 @@ class PrintActivity : Activity() {
                     host,
                     Prefs.port(this),
                     pdf,
-                    "Коллаж (${layer.photos.size})",
+                    getString(R.string.print_collage_title, layer.photos.size),
                     options.copy(pages = emptyList(), landscape = false),
                 )
             } catch (e: Exception) {
