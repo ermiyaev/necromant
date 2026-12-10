@@ -274,6 +274,27 @@ Canon Inc.; the project is not affiliated with Canon.
 Author: Evgeny Ermiyaev (ermiyaev), Telegram
 [@stmatrixx](https://t.me/stmatrixx), eugene.ermiyaev@gmail.com.
 
+### Feedback
+
+- **Bugs and things that do not print** — [Issues](https://github.com/ermiyaev/necromant/issues),
+  with the log from the capsule or the app.
+- **Thanks, questions, "how do I set up my router"** — [Discussions](https://github.com/ermiyaev/necromant/discussions).
+  A photo of a working LBP-810 is welcome there.
+
+The repository is also the place where new CAPT printer models get added: if
+your model is not in the list, open an issue with the model name and what the
+printer answers.
+
+## Обратная связь
+
+- **Ошибка, не печатает, падает** — [Issues](https://github.com/ermiyaev/necromant/issues):
+  приложите журнал из капсулы или приложения.
+- **Спасибо, вопросы, «как настроить роутер»** — [Discussions](https://github.com/ermiyaev/necromant/discussions).
+  Фотография работающего LBP-810 там приветствуется.
+
+Там же добавляются новые модели CAPT-принтеров: если вашей нет в списке —
+откройте issue с названием модели и тем, что отвечает принтер.
+
 ## Материалы для публикации
 
 - скриншоты и фото — `art/publishing/`;
