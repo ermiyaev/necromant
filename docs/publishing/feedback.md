@@ -110,3 +110,19 @@
 4. Русские форумы: начать с a3print и ixbt, там аудитория ближе всего.
 5. Не создавать отдельных рекламных тем; отвечать по делу и с раскрытием
    авторства.
+
+## Опубликовано (17.12.2026)
+
+- **4PDA, Android — Программы:** тема `Necromant` —
+  https://4pda.to/forum/index.php?showtopic=1131847 (аккаунт `stmatrix`;
+  APK 0.11.103 загружен на сервер 4PDA, 6 скриншотов, RuStore + GitHub).
+- **Reddit, r/coolgithubprojects:** пост про репозиторий —
+  https://www.reddit.com/r/coolgithubprojects/comments/1ymku7r/necromant_print_to_a_canon_lbp810_on_windows_and/
+  (аккаунт `stMatrix`).
+
+Заметки по Reddit: темы из списка выше сейчас не подходят для ссылки —
+`r/printers/1o9cxqz` в архиве, `r/canon/ttc07e` про старые PIXMA и общий
+совет с драйверами, `r/printers/1v58sqq` про MF8050Cn. В r/canon и r/printers
+правила запрещают рекламу/саморекламу (в r/printers — «zero tolerance»).
+Свежие темы про LBP-1120: `r/printers/1yjyxbm` и `r/canon/1rt2knr` — туда
+можно отвечать только по делу, без ссылки, или не трогать.
