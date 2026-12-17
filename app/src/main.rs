@@ -2091,7 +2091,7 @@ impl App {
             ));
             return false;
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
         self.tray_hidden = true;
         self.note(Level::Info, "Свёрнуто в трей — значок у часов");
         true
@@ -2102,12 +2102,12 @@ impl App {
     fn poll_tray(&mut self, ctx: &egui::Context) {
         match tray::take_action() {
             tray::SHOW => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 self.tray_hidden = false;
             }
             tray::PRINT => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 self.tray_hidden = false;
                 self.add_files_dialog();
@@ -4834,8 +4834,20 @@ impl eframe::App for App {
         if self.ticks == 1 {
             self.fit_to_screen(ctx);
         }
-        keep_ticking(ctx);
         self.poll_tray(ctx);
+        // A window hidden in the tray renders nothing and schedules no frames.
+        // Printing from the receiving folder is done by its own worker thread;
+        // the tray thread shows the window and poll_tray turns that into SHOW/PRINT.
+        if self.tray_hidden {
+            // The tray thread calls ShowWindow(SW_RESTORE) itself; if the window
+            // was restored by any other route, pick that up as well instead of
+            // staying hidden from our point of view.
+            let still_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(true));
+            if still_minimized {
+                return;
+            }
+            self.tray_hidden = false;
+        }
         // Started by the Run key: leave only the icon by the clock.
         if self.start_minimized && self.ticks > 3 {
             self.start_minimized = false;
@@ -4914,10 +4926,12 @@ impl eframe::App for App {
                 }
             });
 
-        if self.auto_running || self.mon_rx.is_some() || self.printing() {
-            ctx.request_repaint_after(Duration::from_millis(250));
-        } else if self.screenshot.is_none() {
-            ctx.request_repaint_after(Duration::from_millis(500));
+        if !self.tray_hidden {
+            if self.auto_running || self.mon_rx.is_some() || self.printing() {
+                ctx.request_repaint_after(Duration::from_millis(250));
+            } else if self.screenshot.is_none() {
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
         }
         if self.hover_files {
             self.drop_overlay(ctx);
@@ -5077,23 +5091,6 @@ fn sample_sheet() -> String {
     } else {
         print::sample_text()
     }
-}
-
-/// A window hidden to the tray stops asking for frames, and then the receiving
-/// folder is never looked at: a page printed from Word would wait on disk until
-/// somebody opened the window. One helper thread asks for a frame twice a
-/// second for as long as the program runs, so the folder is polled in the tray
-/// exactly as it is on screen.
-fn keep_ticking(ctx: &egui::Context) {
-    use std::sync::Once;
-    static STARTED: Once = Once::new();
-    STARTED.call_once(|| {
-        let ctx = ctx.clone();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(250));
-            ctx.request_repaint();
-        });
-    });
 }
 
 fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
@@ -6549,6 +6546,7 @@ fn main() -> eframe::Result<()> {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size(size.unwrap_or([1120.0, 720.0]))
         .with_min_inner_size([760.0, 560.0])
+        .with_taskbar(false)
         .with_title("Некромант — LBP810");
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
