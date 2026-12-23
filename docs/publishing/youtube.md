@@ -1,6 +1,6 @@
 # YouTube: публикация финального видео «Некромант»
 
-> **Статус на 19.12.2026:** ролик загружен на YouTube и сохранён как **«Доступ по ссылке»** (unlisted): https://youtu.be/etu5MwjS6kE. Заполнены название, описание со ссылками, 30 тегов, обложка, плейлист «Некромант — печать на Canon LBP-810», категория «Наука и техника», язык «Русский», аудитория «Не для детей», комментарии включены. Ждёт проверки перед переводом в «Открытый доступ»; закреплённый комментарий добавить после публикации.
+> **Статус на 23.12.2026:** ролик загружен на YouTube и сохранён как **«Доступ по ссылке»** (unlisted): https://youtu.be/etu5MwjS6kE. Заполнены название, описание со ссылками, 30 тегов, обложка, плейлист «Некромант — печать на Canon LBP-810», категория «Наука и техника», язык «Русский», аудитория «Не для детей», комментарии включены. APKPure опубликован: https://apkpure.com/p/ru.necromant.print, ссылка в описании YouTube обновлена. Ждёт проверки перед переводом в «Открытый доступ»; закреплённый комментарий добавить после публикации.
 
 Готовые файлы для загрузки лежат в папке `YouTube-публикация` на рабочем столе:
 `youtube-title.txt`, `youtube-description.txt`, `youtube-tags.txt`,
@@ -29,7 +29,7 @@
 • Windows portable ZIP: https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-portable.zip
 • Android APK (0.11.103): https://github.com/ermiyaev/necromant/releases/latest/download/Necromant.apk
 • RuStore: https://www.rustore.ru/catalog/app/ru.necromant.print
-• APKPure: пока на проверке, ссылка появится после публикации.
+• APKPure: https://apkpure.com/p/ru.necromant.print
 • Вопросы и отчёты «не печатает»: https://github.com/ermiyaev/necromant/issues и https://github.com/ermiyaev/necromant/discussions
 • Политика конфиденциальности: https://github.com/ermiyaev/necromant/blob/main/PRIVACY.md
 
@@ -97,14 +97,10 @@ Canon LBP-810, Canon LBP810, LBP-810, драйвер Canon LBP-810, драйве
 ## Закреплённый комментарий (после публикации)
 
 ```text
-Ссылки из видео: GitHub — https://github.com/ermiyaev/necromant · RuStore — https://www.rustore.ru/catalog/app/ru.necromant.print · APKPure — скоро (сейчас на проверке). Если что-то не печатает — откройте Issue в GitHub с моделью принтера, версией Android/Windows и журналом: https://github.com/ermiyaev/necromant/issues. Я автор, программа бесплатная, без рекламы и платных версий.
+Ссылки из видео: GitHub — https://github.com/ermiyaev/necromant · RuStore — https://www.rustore.ru/catalog/app/ru.necromant.print · APKPure — https://apkpure.com/p/ru.necromant.print. Если что-то не печатает — откройте Issue в GitHub с моделью принтера, версией Android/Windows и журналом: https://github.com/ermiyaev/necromant/issues. Я автор, программа бесплатная, без рекламы и платных версий.
 ```
 
-## После одобрения APKPure
+## APKPure
 
-В описании заменить строку
-`• APKPure: пока на проверке, ссылка появится после публикации.`
-на
-`• APKPure: https://apkpure.com/p/ru.necromant.print`
-(и при необходимости добавить ссылку в закреплённый комментарий).
+Опубликован 23.12.2026: https://apkpure.com/p/ru.necromant.print — ссылка добавлена в описание YouTube и закреплённый комментарий.
 
