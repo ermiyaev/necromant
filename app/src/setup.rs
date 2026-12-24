@@ -148,7 +148,7 @@ try {
            Where-Object { $_.InstanceId -like 'USBPRINT*' } |
            ForEach-Object { $_.InstanceId })
   foreach ($iid in $ids) {
-    if ($iid -notmatch 'LBP-?810') { continue }
+    if ($iid -notmatch 'LBP-?(800|810|1120|1210|3200)') { continue }
     $path = 'HKLM:\SYSTEM\CurrentControlSet\Enum\' + $iid
     $pn = (Get-ItemProperty -LiteralPath $path -Name PortName -ErrorAction SilentlyContinue).PortName
     if (-not $pn) {
@@ -165,7 +165,7 @@ if (-not $devicePort) {
       foreach ($inst in Get-ChildItem -LiteralPath $dev.PSPath -ErrorAction SilentlyContinue) {
         $pn = (Get-ItemProperty -LiteralPath (Join-Path $inst.PSPath 'Device Parameters') -Name PortName -ErrorAction SilentlyContinue).PortName
         if (-not $pn) { continue }
-        if ($dev.PSChildName -match 'LBP-?810' -or $inst.PSChildName -match 'LBP-?810') {
+        if ($dev.PSChildName -match 'LBP-?(800|810|1120|1210|3200)' -or $inst.PSChildName -match 'LBP-?(800|810|1120|1210|3200)') {
           if (-not $port) { $port = $pn }
         }
       }

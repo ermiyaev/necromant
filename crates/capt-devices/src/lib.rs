@@ -19,7 +19,9 @@
 //!
 //! `tested` is deliberately separate from the protocol: a model can share the
 //! encoder and still have different margins, status bits or feeder behaviour.
-//! Only a model that has actually put a sheet through is marked tested.
+//! Only a model that has actually put a sheet through is marked tested; the
+//! flag is informational and does not block printing on the same SCoA encoder.
+//! Printing on an untested model is allowed at the user's own risk.
 
 #![forbid(unsafe_code)]
 
@@ -57,13 +59,17 @@ pub struct Device {
     /// Native raster resolution, dots per inch.
     pub dpi: u32,
     /// A sheet of this model has actually come out of this project.
+    /// Informational only: untested models with an implemented encoder are
+    /// still allowed to print at the user's own risk.
     pub tested: bool,
 }
 
 impl Device {
     /// Can the capsule send a page to this model right now?
+    /// Any model whose page encoder exists may print; testing status is shown
+    /// in the UI and documentation, not used as a hard block.
     pub fn ready(&self) -> bool {
-        self.protocol.implemented() && self.tested
+        self.protocol.implemented()
     }
 }
 
@@ -153,8 +159,12 @@ pub fn from_instance_id(text: &str) -> Option<&'static Device> {
 }
 
 /// The model this build prints on when nothing more specific is chosen.
+/// Prefer a model that has actually been tested with this project.
 pub fn ready_default() -> Option<&'static Device> {
-    DEVICES.iter().find(|device| device.ready())
+    DEVICES
+        .iter()
+        .find(|device| device.ready() && device.tested)
+        .or_else(|| DEVICES.iter().find(|device| device.ready()))
 }
 
 #[cfg(test)]
@@ -187,9 +197,9 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_scoa_family_is_recognised_but_not_yet_trusted() {
-        // LBP-1120, LBP-1210, LBP-3200: same encoder as the 810, no sheet
-        // through any of them yet.
+    fn the_whole_scoa_family_is_ready_but_untested_models_are_marked() {
+        // LBP-1120, LBP-1210, LBP-3200: same encoder as the 810. They are
+        // allowed to print; only the "tested on paper" flag stays false.
         for (pid, name) in [
             (0x262b, "Canon LBP-1120"),
             (0x2617, "Canon LBP-1210"),
@@ -199,7 +209,8 @@ mod tests {
             let device = from_instance_id(&path).expect(name);
             assert_eq!(device.name, name);
             assert_eq!(device.protocol, Protocol::Scoa);
-            assert!(!device.ready(), "{name} must not be called ready");
+            assert!(device.ready(), "{name} shares the SCoA encoder and must print");
+            assert!(!device.tested, "{name} has not been tested on paper yet");
         }
     }
 

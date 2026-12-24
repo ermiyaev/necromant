@@ -404,8 +404,8 @@ fn answer(env: &mut JNIEnv<'_>, text: &str) -> jstring {
 }
 
 /// The models the shared table knows, one per line as `name|protocol|state`.
-/// The settings screen prints them, so it is obvious which printers count as
-/// supported and which are only detected.
+/// `ready` = tested on paper, `untested` = same encoder and allowed to print
+/// at the user's risk, `planned` = no encoder yet (Hi-SCoA).
 #[no_mangle]
 pub extern "system" fn Java_ru_necromant_print_Core_nativeModels<'local>(
     mut env: JNIEnv<'local>,
@@ -414,12 +414,14 @@ pub extern "system" fn Java_ru_necromant_print_Core_nativeModels<'local>(
     let text = capt_devices::DEVICES
         .iter()
         .map(|device| {
-            format!(
-                "{}|{}|{}",
-                device.name,
-                device.protocol.label(),
-                if device.ready() { "ready" } else { "planned" }
-            )
+            let state = if device.ready() && device.tested {
+                "ready"
+            } else if device.ready() {
+                "untested"
+            } else {
+                "planned"
+            };
+            format!("{}|{}|{}", device.name, device.protocol.label(), state)
         })
         .collect::<Vec<_>>()
         .join("\n");

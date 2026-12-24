@@ -27,10 +27,10 @@ Word, Excel и браузер, забирает готовые страницы 
 3. Разрешить проверку обновлений. Дальше новые версии приходят сами, без магазина и без аккаунта.
 
 
-> **Не только LBP-810.** Движок рассчитан на всё семейство CAPT 1 (SCoA), и в
-> таблице моделей уже есть **LBP-800, LBP-810, LBP-1120, LBP-1210, LBP-3200**.
-> На живом принтере проверен только **LBP-810**; остальные должны печатать, но
-> не проверялись — если у вас такая модель, напишите, добавим её в проверенные.
+> **Не только LBP-810.** Движок рассчитан на всё семейство CAPT 1 (SCoA), и
+> печать включена для **LBP-800, LBP-810, LBP-1120, LBP-1210, LBP-3200**.
+> На живом принтере проверен только **LBP-810**; остальные модели печатают на
+> ваш страх и риск — если у вас такая модель, напишите, добавим её в проверенные.
 > Серия Hi-SCoA (**LBP-2900, LBP-3000, LBP-3010** и новее) не поддерживается:
 > другой формат страницы, для неё нужен отдельный кодировщик.
 
@@ -202,8 +202,9 @@ and sent to the printer as a compressed raster stream, with a short status
 exchange before every page. Canon's last driver is 32-bit; a 64-bit Windows
 spooler cannot load it, so a working laser printer turns into a brick. The
 protocol, however, is simple and documented well enough to speak it from our own
-code — for SCoA models (LBP-800/810/1120/1210/3200) the whole pipeline is
-implemented and tested on real hardware.
+code - for SCoA models (LBP-800/810/1120/1210/3200) the whole pipeline is
+implemented and printing is enabled. Only the LBP-810 has been tested on real
+hardware so far; the other SCoA models are used at your own risk.
 
 ### How the Windows capsule prints
 

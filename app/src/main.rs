@@ -775,7 +775,7 @@ impl App {
                     .live
                     .device_ids
                     .iter()
-                    .any(|id| id.to_ascii_uppercase().contains("LBP-810")),
+                    .any(|id| capt_devices::from_instance_id(id).is_some_and(|device| device.ready())),
         )
     }
 

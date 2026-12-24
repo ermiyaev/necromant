@@ -70,11 +70,10 @@ pub fn lbp810_ports() -> Vec<PortInfo> {
                 .unwrap_or_default();
             let desc: String = key.get_value("DeviceDesc").unwrap_or_default();
             let friendly: String = key.get_value("FriendlyName").unwrap_or_default();
-            let upper = id.to_ascii_uppercase();
-            let is_ours = upper.contains("LBP-810")
-                || desc.to_ascii_uppercase().contains("LBP-810")
-                || friendly.to_ascii_uppercase().contains("LBP-810");
-            if !is_ours {
+            let key_text = format!("{} {} {}", id, desc, friendly);
+            let known = capt_devices::from_instance_id(&key_text)
+                .is_some_and(|device| device.ready());
+            if !known {
                 continue;
             }
             out.push(PortInfo {

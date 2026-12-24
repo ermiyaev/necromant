@@ -206,8 +206,9 @@ fn is_supported(path: &str) -> bool {
     capt_devices::from_instance_id(path).map_or(false, |device| device.ready())
 }
 
-/// A known CAPT printer that is plugged in but cannot be used yet. Saying which
-/// model it is beats "printer not found" about a printer the person can see.
+/// A known CAPT printer that is plugged in but has no encoder in this build
+/// yet (Hi-SCoA). Saying which model it is beats "printer not found" about a
+/// printer the person can see.
 fn refusal(paths: &[String]) -> Option<String> {
     let device = paths
         .iter()
@@ -220,8 +221,7 @@ fn refusal(paths: &[String]) -> Option<String> {
             device.name
         ),
         capt_devices::Protocol::Scoa => format!(
-            "Найден {}, но эта модель ещё не проверена на бумаге: печать включена только \
-             для моделей, которые действительно печатали.",
+            "Найден {}, но у этой сборки нет кодировщика SCoA.",
             device.name
         ),
     })
@@ -659,8 +659,11 @@ pub fn open() -> Result<Printer, String> {
         let path = match paths.iter().find(|p| is_supported(p)).cloned() {
             Some(path) => path,
             None => {
-                return Err(refusal(&paths)
-                    .unwrap_or_else(|| "LBP-810 не найден среди USB-устройств печати.".to_string()))
+                return Err(refusal(&paths).unwrap_or_else(|| {
+                    "Совместимый принтер Canon CAPT 1 (SCoA) не найден среди USB-устройств \
+                     печати. Подключите принтер кабелем USB и проверьте Диспетчер устройств."
+                        .to_string()
+                }))
             }
         };
         let name = wide(&path);

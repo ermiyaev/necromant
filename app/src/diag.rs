@@ -135,7 +135,7 @@ pub fn live_check() -> Live {
 'DEVICES=' + ((Get-PnpDevice -Class Printer -PresentOnly | ForEach-Object { "$($_.FriendlyName)|$($_.Status)|$($_.InstanceId)" }) -join ';')
 'DRIVERS=' + ((Get-PrinterDriver | ForEach-Object { "$($_.Name)|$($_.DriverVersion)" }) -join ';')
 'USBCABLE=' + [string](@(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue |
-    Where-Object { $_.InstanceId -like 'USB\VID_04A9&PID_260A*' }).Count)
+    Where-Object { $_.InstanceId -match 'USB\\VID_04A9&PID_(260A|2617|262B|2636)' }).Count)
 "#;
     match crate::sys::run_ps(script, std::time::Duration::from_secs(20)) {
         Ok(text) => {
