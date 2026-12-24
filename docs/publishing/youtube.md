@@ -27,7 +27,7 @@
 • GitHub (исходный код, обновления, все версии): https://github.com/ermiyaev/necromant
 • Windows 10/11 (капсула, без установки): https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-capsule.exe
 • Windows portable ZIP: https://github.com/ermiyaev/necromant/releases/latest/download/Necromant-portable.zip
-• Android APK (0.11.103): https://github.com/ermiyaev/necromant/releases/latest/download/Necromant.apk
+• Android APK (0.11.104): https://github.com/ermiyaev/necromant/releases/latest/download/Necromant.apk
 • RuStore: https://www.rustore.ru/catalog/app/ru.necromant.print
 • APKPure: https://apkpure.com/p/ru.necromant.print
 • Вопросы и отчёты «не печатает»: https://github.com/ermiyaev/necromant/issues и https://github.com/ermiyaev/necromant/discussions
