@@ -116,6 +116,8 @@
 - **4PDA, Android — Программы:** тема `Necromant` —
   https://4pda.to/forum/index.php?showtopic=1131847 (аккаунт `stmatrix`;
   APK 0.11.103 загружен на сервер 4PDA, 6 скриншотов, RuStore + GitHub).
+  Шапка обновлена 24.12.2026: версия 0.11.104, APK id `36842872`,
+  Windows-капсула 0.13.60 id `36842875`, старый APK 0.11.103 удалён.
 - **Reddit, r/coolgithubprojects:** пост про репозиторий —
   https://www.reddit.com/r/coolgithubprojects/comments/1ymku7r/necromant_print_to_a_canon_lbp810_on_windows_and/
   (аккаунт `stMatrix`).
